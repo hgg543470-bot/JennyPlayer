@@ -5138,14 +5138,14 @@
         if (!overlay) {
             overlay = document.createElement('div');
             overlay.id = 'scrubOverlayDeckB';
-            overlay.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:5999;display:none;touch-action:none;';
+            overlay.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:2147483646 !important;display:none;touch-action:none;';
             document.body.appendChild(overlay);
         }
         var arcContainer = document.getElementById('speedArcContainerDeckB');
         if (!arcContainer) {
             arcContainer = document.createElement('div');
             arcContainer.id = 'speedArcContainerDeckB';
-            arcContainer.style.cssText = 'position:fixed;inset:0;z-index:6000;pointer-events:none;transition:opacity 0.1s ease-out;opacity:0;display:none;';
+            arcContainer.style.cssText = 'position:fixed;inset:0;z-index:2147483647 !important;pointer-events:none;transition:opacity 0.1s ease-out;opacity:0;display:none;';
             document.body.appendChild(arcContainer);
         }
         var debugCanvas = document.getElementById('debugZoneCanvasDeckB');
@@ -5270,6 +5270,14 @@
                 arcItems.push(el);
             });
 
+            if (overlay.parentNode !== document.body || overlay.nextSibling !== arcContainer || arcContainer.nextSibling !== null) {
+                try {
+                    document.body.appendChild(overlay);
+                    document.body.appendChild(arcContainer);
+                } catch (e) {}
+            }
+            overlay.style.setProperty('z-index', '2147483646', 'important');
+            arcContainer.style.setProperty('z-index', '2147483647', 'important');
             arcContainer.style.display = 'block';
             setTimeout(function() { arcContainer.style.opacity = '1'; }, 10);
 
@@ -6467,29 +6475,38 @@
             if (dur <= 0 || mySess !== vd.ramDecodeSession) return null;
             if (window._vidStateV130) window._vidStateV130.trueDuration = dur;
 
-            var srCandidates = (dur > 5400) ? [24000, 16000] : ((dur > 2400) ? [32000, 24000] : [44100, 32000]);
+            var ctxSrB = (vd.ctx && vd.ctx.sampleRate >= 44100) ? vd.ctx.sampleRate : 48000;
+            var srCandidates = [ctxSrB, 48000, 44100];
             var sr = srCandidates[0], totalFrames = 0, audioBuf = null, revAudioBuf = null;
             for (var sIdx = 0; sIdx < srCandidates.length; sIdx++) {
                 try {
                     sr = srCandidates[sIdx];
                     totalFrames = Math.floor(dur * sr);
                     audioBuf = vd.ctx.createBuffer(2, totalFrames, sr);
-                    revAudioBuf = vd.ctx.createBuffer(2, totalFrames, sr);
-                    if (audioBuf && revAudioBuf) break;
+                    try {
+                        revAudioBuf = vd.ctx.createBuffer(2, totalFrames, sr);
+                    } catch (eRev) {
+                        revAudioBuf = null;
+                    }
+                    if (audioBuf) break;
                 } catch (e) {
                     audioBuf = null;
                     revAudioBuf = null;
                 }
             }
             if (!audioBuf) {
-                var fallbackSrs = [24000, 16000, 12000];
-                for (var fIdx = 0; fIdx < fallbackSrs.length; fIdx++) {
+                var capListB = [10800, 7200, 5400, 3600, 2400];
+                for (var fIdx = 0; fIdx < capListB.length; fIdx++) {
                     try {
-                        sr = fallbackSrs[fIdx];
-                        totalFrames = Math.floor(dur * sr);
+                        sr = 48000;
+                        totalFrames = Math.floor(Math.min(dur, capListB[fIdx]) * sr);
                         audioBuf = vd.ctx.createBuffer(2, totalFrames, sr);
-                        revAudioBuf = vd.ctx.createBuffer(2, totalFrames, sr);
-                        if (audioBuf && revAudioBuf) break;
+                        try {
+                            revAudioBuf = vd.ctx.createBuffer(2, totalFrames, sr);
+                        } catch (eRev2) {
+                            revAudioBuf = null;
+                        }
+                        if (audioBuf) break;
                     } catch (e) {}
                 }
             }
@@ -8057,3 +8074,122 @@
         };
     }
 })();
+
+/* ================= [FIX-YOUTUBE-COMPLETE-V252] YOUTUBE VIDEO DECK B & MP4 DOWNLOAD ================= */
+(function() {
+    var _origGetEffVidDurV253 = window.getEffectiveVideoDurationV210;
+    if (typeof _origGetEffVidDurV253 === 'function') {
+        window.getEffectiveVideoDurationV210 = function(vidEl) {
+            var d = _origGetEffVidDurV253.apply(this, arguments);
+            if (d && isFinite(d) && d > 1) return d;
+            if (Number(window._ytDeckBKnownDurationSecV253 || 0) > 0) {
+                return Number(window._ytDeckBKnownDurationSecV253);
+            }
+            return d;
+        };
+    }
+
+    window.playYoutubeVideoInDeckBV230 = async function(videoId, title, preferredHeight, btnEl) {
+        var vid = String(videoId || '').trim();
+        if (!vid) return;
+        var prefH = parseInt(preferredHeight, 10) || (window._ytStudioStateV252 && window._ytStudioStateV252.selectedHeight) || 720;
+        var limitMb = (typeof window.getYtPreloadLimitMbV253 === 'function') ? window.getYtPreloadLimitMbV253() : 300;
+
+        if (typeof window.stopAllExternalPreviewsAndMainDecksV241 === 'function') {
+            window.stopAllExternalPreviewsAndMainDecksV241();
+        }
+        var oldTxt = btnEl ? btnEl.innerText : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerText = '⏳ Подготовка Деки Б...';
+        }
+        if (typeof window.showToast === 'function') {
+            window.showToast('⏳ Подготовка видео (' + prefH + 'p) для Деки Б...');
+        }
+
+        try {
+            var r = await fetch('/api/youtube/resolve_deck_b', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: vid, height: prefH, limit_mb: limitMb })
+            });
+            var rawTxt = await r.text();
+            var j = null;
+            try {
+                j = JSON.parse(rawTxt);
+            } catch (pe) {
+                throw new Error('Некорректный ответ сервера: ' + rawTxt.slice(0, 80));
+            }
+            if (!j || j.status !== 'ok' || !j.stream_url) {
+                throw new Error((j && j.error) ? j.error : 'Не удалось подготовить видео для Деки Б');
+            }
+
+            window._ytDeckBKnownDurationSecV253 = Number(j.duration || 0);
+
+            var ytModal = document.getElementById('jennyYoutubeStudioModalV230');
+            if (ytModal) ytModal.style.setProperty('display', 'none', 'important');
+
+            var modeTag = (j.mode === 'chunked_stream') ? ' [Поток 1.5МБ • ' : ' [';
+            var dispName = (j.title || title || ('YouTube_' + vid)) + modeTag + (j.height || prefH) + 'p].mp4';
+            if (typeof window.openJennyVideoPlayerV130 === 'function') {
+                await window.openJennyVideoPlayerV130(j.stream_url, dispName, {});
+            }
+        } catch (e) {
+            if (typeof window.showToast === 'function') {
+                window.showToast('❌ Ошибка Деки Б: ' + (e.message || e));
+            }
+        } finally {
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerText = oldTxt || '🎬 В Деку Б';
+            }
+        }
+    };
+
+    window.downloadYoutubeVideoV230 = async function(videoId, title, preferredHeight, btnEl) {
+        var vid = String(videoId || '').trim();
+        if (!vid) return;
+        var prefH = parseInt(preferredHeight, 10) || (window._ytStudioStateV252 && window._ytStudioStateV252.selectedHeight) || 720;
+
+        var oldTxt = btnEl ? btnEl.innerText : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerText = '⏳ Скачивание MP4...';
+        }
+        if (typeof window.showToast === 'function') {
+            window.showToast('⏳ Скачивание видео MP4 (' + prefH + 'p): ' + (title || vid));
+        }
+
+        try {
+            var r = await fetch('/api/youtube/download', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: vid, height: prefH })
+            });
+            var rawTxt = await r.text();
+            var j = null;
+            try {
+                j = JSON.parse(rawTxt);
+            } catch (pe) {
+                throw new Error('Ошибка ответа сервера: ' + rawTxt.slice(0, 80));
+            }
+            if (!j || j.status !== 'ok') {
+                throw new Error((j && j.error) ? j.error : 'Ошибка сохранения MP4');
+            }
+            if (typeof window.showToast === 'function') {
+                window.showToast('✅ Видео сохранено (' + (j.size_mb || '?') + ' МБ): ' + (j.filename || j.path));
+            }
+        } catch (e) {
+            if (typeof window.showToast === 'function') {
+                window.showToast('❌ Ошибка скачивания MP4: ' + (e.message || e));
+            }
+        } finally {
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerText = oldTxt || '📹 MP4';
+            }
+        }
+    };
+})();
+/* ================= END [FIX-YOUTUBE-COMPLETE-V252] ================= */
+

@@ -156,8 +156,10 @@ window.calculateAutoMasterPadDb = function(cfg) {
     if (cfg.opt_autoRms) {
         let tRms = parseFloat(cfg.val_autoRms);
         if (isNaN(tRms)) tRms = -10;
+        let hasBuf = Boolean(window.studioBuffer);
         if (tRms > -12) {
-            let v = (tRms + 12) * 0.75;
+            let mult = hasBuf ? 0.75 : 0.25;
+            let v = (tRms + 12) * mult;
             if (v > 0.05) {
                 hotDb += v;
                 parts.push(`⚡RMS -${v.toFixed(1)}`);
@@ -606,8 +608,14 @@ window._buildAudioGraphCore = function() {
 
     const cfg = window.appConfig || {};
     const player = document.getElementById('audioPlayer');
+    try {
+        let nowM = window.audioCtx.currentTime;
+        window.inputMixer.gain.cancelScheduledValues(nowM);
+        window.inputMixer.gain.setValueAtTime(1.0, nowM);
+    } catch (e) {}
     window.inputMixer.gain.value = 1.0;
     window.preAmpNode.gain.value = 0.6;
+    window.preFirPad.gain.value = 0.8;
 
     let currentNode = window.inputMixer;
     currentNode.connect(window.preAmpNode);

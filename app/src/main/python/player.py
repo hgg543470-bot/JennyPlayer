@@ -1,3 +1,11 @@
+import sys
+import io
+import zipfile
+import tempfile
+import compileall
+import importlib
+import platform
+import concurrent.futures
 import threading
 import ctypes
 import lzma
@@ -1227,9 +1235,9 @@ def get_pcm_chunk_v71(filename):
     try:
         st_sec = max(0.0, float(request.query.get('start', 0.0)))
         dur_sec = max(0.1, min(600.0, float(request.query.get('dur', 60.0))))
-        sr = int(request.query.get('sr', 44100))
-        if sr < 8000 or sr > 96000:
-            sr = 44100
+        sr = int(request.query.get('sr', 48000))
+        if sr < 8000 or sr > 384000:
+            sr = 48000
 
         src_path = _ensure_xflac_wav_cache_v87(fp) if filename.lower().endswith('.xflac') else fp
         ffmpeg_bin = find_ffmpeg_binary()
@@ -2770,7 +2778,7 @@ def _mux_clean_sc_stream_v107(src_file: str, base_dst_no_ext: str):
         )
         if not os.path.isfile(tmp_out) or os.path.getsize(tmp_out) < 16384:
             subprocess.run(
-                [ff_bin, '-y', '-i', src_file, '-vn', '-ar', '44100', '-ac', '2', '-b:a', '192k', '-write_xing', '1', tmp_out],
+                [ff_bin, '-y', '-i', src_file, '-vn', '-ar', '48000', '-ac', '2', '-b:a', '320k', '-write_xing', '1', tmp_out],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90
             )
         if os.path.isfile(tmp_out) and os.path.getsize(tmp_out) >= 16384:
@@ -4267,9 +4275,9 @@ def api_video_pcm_chunk_v131():
     try:
         st_sec = max(0.0, float(request.query.get('start', 0.0)))
         dur_sec = max(0.5, min(60.0, float(request.query.get('dur', 30.0))))
-        sr = int(request.query.get('sr', 44100))
-        if sr < 8000 or sr > 48000:
-            sr = 44100
+        sr = int(request.query.get('sr', 48000))
+        if sr < 8000 or sr > 384000:
+            sr = 48000
         src_input = _resolve_video_src_input_v131(src)
         cmd = [
             find_ffmpeg_binary(), '-v', 'error',
@@ -6201,9 +6209,9 @@ def api_video_pcm_chunk_v212():
     try:
         st_sec = max(0.0, float(request.query.get('start', 0.0)))
         dur_sec = max(0.5, min(60.0, float(request.query.get('dur', 30.0))))
-        sr = int(request.query.get('sr', 44100))
-        if sr < 8000 or sr > 48000:
-            sr = 44100
+        sr = int(request.query.get('sr', 48000))
+        if sr < 8000 or sr > 384000:
+            sr = 48000
         cmd = [
             find_ffmpeg_binary(), '-v', 'error',
             '-ss', f"{st_sec:.3f}", '-t', f"{dur_sec:.3f}",
@@ -9455,7 +9463,7 @@ def _build_reverse_ffmpeg_cmd_v223(src_input, seg_start, seg_dur, audio_idx, no_
     if no_audio:
         cmd.extend(['-an'])
     else:
-        cmd.extend(['-map', f'0:a:{int(audio_idx)}?', '-af', 'areverse', '-c:a', 'aac', '-b:a', '128k', '-ac', '2'])
+        cmd.extend(['-map', f'0:a:{int(audio_idx)}?', '-af', 'areverse', '-c:a', 'aac', '-b:a', '320k', '-ac', '2'])
 
     vf_str = f"scale=-2:'min({max_h},trunc(ih/2)*2)':flags=fast_bilinear,fps={encode_fps},reverse"
     cmd.extend([
@@ -9701,9 +9709,9 @@ def api_video_pcm_chunk_v220():
     try:
         st_sec = max(0.0, float(request.query.get('start', 0.0)))
         dur_sec = max(0.5, min(240.0, float(request.query.get('dur', 45.0))))
-        sr = int(request.query.get('sr', 44100))
-        if sr < 8000 or sr > 48000:
-            sr = 44100
+        sr = int(request.query.get('sr', 48000))
+        if sr < 8000 or sr > 384000:
+            sr = 48000
         try:
             aidx = max(0, int(request.query.get('aidx') or 0))
         except Exception:
@@ -15016,220 +15024,634 @@ _override_bottle_route_v212('/api/island/browse_images', 'POST', api_island_brow
 
 
 # ==============================================================================
-# [JENNY-V266] CLEAN YOUTUBE STREAMING ENGINE (PURE RAM STREAM, ZERO SSD WEAR,
-# SINGLE SEQUENTIAL RANGE CONNECTION = 0% HTTP 403, ZERO DECK A RAM CONFLICT)
+# [FIX-YOUTUBE-COMPLETE-V252] NATIVE JS ENGINE (ARM64/ARM32), OFFICIAL UPSTREAM
+# AUTO/1-CLICK UPDATER + ON-DEVICE BYTECODE COMPILER, UNTHROTTLED AUDIO & DECK B
 # ==============================================================================
-import ctypes as _yt_ctypes_v266
-import shutil as _yt_shutil_v266
-import zipfile as _yt_zipfile_v266
-import py_compile as _yt_py_compile_v266
-import urllib.error as _yt_urlerror_v266
 
-_YT_V266_LOCK = threading.RLock()
-_YT_V266_META_CACHE = {}
-_YT_V266_ART_CACHE = {}
-_YT_V266_QJS_LIB = None
-_YT_V266_NODE_BIN_PATH = None
-_YT_V266_STATE = {
+_YT_V252_LOCK = threading.Lock()
+_YT_V252_UPDATER_LOCK = threading.Lock()
+_YT_V252_META_CACHE = {}
+_YT_V252_QJS_CDLL = None
+_YT_V252_NODE_BIN_PATH = None
+_YT_V252_POPEN_HOOKED = False
+_YT_V252_UPDATE_STATE = {
     "updating": False,
-    "last_update_ts": 0,
-    "yt_dlp_version": "builtin",
-    "ejs_version": "builtin",
-    "qjs_ready": False,
-    "abi": "arm64-v8a",
-    "status": "ready",
-    "message": "Встроенное ядро готово",
-}
-_YT_V266_DL_STATUS = {
-    "active": False,
-    "vid": "",
-    "title": "",
-    "pct": 0,
-    "stage": "",
+    "last_check_ts": 0.0,
+    "last_update_ts": 0.0,
+    "yt_dlp_version": "unknown",
+    "ejs_version": "unknown",
+    "js_runtime": "initializing",
+    "abi": "unknown",
+    "source_repo": "bundled",
+    "message": "Готов к работе",
 }
 
 
-def _get_yt_engine_dir_v266() -> str:
-    base = os.path.join(APP_DATA_DIR, "yt_engine_v266")
-    os.makedirs(base, exist_ok=True)
-    return base
-
-
-def _detect_native_lib_dir_v266() -> str:
-    cands = []
-    env_lib = os.environ.get("JENNY_NATIVE_LIB_DIR", "").strip()
-    if env_lib:
-        cands.append(env_lib)
+def _detect_android_abi_v252() -> str:
     try:
-        with open("/proc/self/maps", "r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                if "libxflac.so" in line or "libjenny_vcore.so" in line or "libjenny_qjs.so" in line:
-                    parts = line.strip().split()
-                    if len(parts) >= 6 and parts[-1].startswith("/"):
-                        d = os.path.dirname(parts[-1])
-                        if d not in cands:
-                            cands.append(d)
+        m = (platform.machine() or "").lower()
+        if not m and hasattr(os, "uname"):
+            m = (os.uname().machine or "").lower()
+    except Exception:
+        m = ""
+    if any(k in m for k in ("aarch64", "arm64")):
+        return "arm64-v8a"
+    if any(k in m for k in ("armv7", "armv8l", "arm", "eabihf")):
+        return "armeabi-v7a"
+    if "x86_64" in m or "amd64" in m:
+        return "x86_64"
+    try:
+        out = subprocess.check_output(["getprop", "ro.product.cpu.abi"], timeout=2, text=True).strip().lower()
+        if "arm64" in out:
+            return "arm64-v8a"
+        if "armeabi" in out or "armv7" in out:
+            return "armeabi-v7a"
     except Exception:
         pass
-    for d in cands:
-        if os.path.isdir(d):
-            return d
+    return "arm64-v8a" if (struct.calcsize("P") * 8 >= 64) else "armeabi-v7a"
+
+
+def _normalize_yt_video_id_v252(raw_val: str) -> str:
+    s = str(raw_val or "").strip()
+    if not s:
+        return ""
+    if s.startswith("yt://"):
+        s = s[5:].strip()
+    if s.startswith("yt:"):
+        s = s[3:].strip()
+    m = re.search(r"(?:v=|youtu\.be/|/embed/|/shorts/|/live/)([A-Za-z0-9_-]{11})", s)
+    if m:
+        return m.group(1)
+    m2 = re.match(r"^([A-Za-z0-9_-]{11})(?:[?&].*)?$", s)
+    if m2:
+        return m2.group(1)
     return ""
 
 
-def _init_qjs_runtime_v266():
-    global _YT_V266_QJS_LIB, _YT_V266_NODE_BIN_PATH
-    with _YT_V266_LOCK:
-        if _YT_V266_QJS_LIB is not None and _YT_V266_NODE_BIN_PATH and os.path.exists(_YT_V266_NODE_BIN_PATH):
-            return True
-        lib_dir = _detect_native_lib_dir_v266()
-        eng_dir = _get_yt_engine_dir_v266()
-        bin_dir = os.path.join(eng_dir, "bin")
-        os.makedirs(bin_dir, exist_ok=True)
+def _get_yt_engine_dir_v252() -> str:
+    candidates = [
+        "/data/data/com.jenny.player/files/yt_engine_v252",
+        os.path.join(get_jenny_hub_root_v242(), "yt_engine_v252"),
+        "/tmp/jenny_yt_engine_v252",
+        os.path.join(BASE_DIR, "_yt_engine_v252"),
+    ]
+    for d in candidates:
+        try:
+            os.makedirs(os.path.join(d, "site_pkgs"), exist_ok=True)
+            os.makedirs(os.path.join(d, "ydlp_cache"), exist_ok=True)
+            os.makedirs(os.path.join(d, "bin"), exist_ok=True)
+            test_f = os.path.join(d, ".wtest")
+            with open(test_f, "w", encoding="utf-8") as f:
+                f.write("ok")
+            os.remove(test_f)
+            return d
+        except Exception:
+            continue
+    return "/tmp/jenny_yt_engine_v252"
 
-        import platform as _plat
-        mach = (_plat.machine() or "").lower()
-        _YT_V266_STATE["abi"] = "arm64-v8a (64-bit)" if ("64" in mach or "aarch64" in mach) else f"armeabi-v7a (32-bit {mach})"
 
-        qjs_so_cands = []
-        node_so_cands = []
-        if lib_dir:
-            qjs_so_cands.append(os.path.join(lib_dir, "libjenny_qjs.so"))
-            node_so_cands.append(os.path.join(lib_dir, "libnode.so"))
-            node_so_cands.append(os.path.join(lib_dir, "libqjs.so"))
+def _get_yt_stream_cache_dir_v252() -> str:
+    candidates = []
+    if os.path.isdir("/storage/emulated/0"):
+        candidates.append(os.path.join(get_jenny_hub_root_v242(), "yt_stream_cache_v253"))
+        candidates.append("/storage/emulated/0/JennyVideo/.yt_cache_v253")
+    candidates.extend([
+        "/tmp/jenny_yt_stream_cache_v252",
+        os.path.join(_get_yt_engine_dir_v252(), "stream_cache"),
+    ])
+    for d in candidates:
+        try:
+            os.makedirs(d, exist_ok=True)
+            test_f = os.path.join(d, ".wtest")
+            with open(test_f, "w", encoding="utf-8") as f:
+                f.write("ok")
+            os.remove(test_f)
+            return d
+        except Exception:
+            continue
+    return "/tmp"
 
-        for so_p in qjs_so_cands:
-            if os.path.exists(so_p):
+
+def _safe_move_file_v253(src_path: str, dst_path: str) -> str:
+    os.makedirs(os.path.dirname(os.path.abspath(dst_path)), exist_ok=True)
+    try:
+        os.replace(src_path, dst_path)
+    except OSError:
+        shutil.copyfile(src_path, dst_path)
+        try:
+            os.remove(src_path)
+        except Exception:
+            pass
+    return dst_path
+
+
+def _find_native_lib_dir_v252() -> str:
+    abi = _detect_android_abi_v252()
+    _YT_V252_UPDATE_STATE["abi"] = abi
+    app_root = os.path.dirname(os.path.dirname(BASE_DIR))
+    candidates = []
+    for sub in ("arm64", "arm", "arm64-v8a", "armeabi-v7a", "x86_64"):
+        candidates.append(os.path.join(app_root, "lib", sub))
+    try:
+        with open("/proc/self/maps", "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if ".so" in line and "/lib/" in line:
+                    idx = line.find("/")
+                    if idx >= 0:
+                        p = line[idx:].strip().split()[0]
+                        d = os.path.dirname(p)
+                        if os.path.isdir(d) and d not in candidates:
+                            candidates.insert(0, d)
+    except Exception:
+        pass
+    candidates.extend([
+        os.path.join(BASE_DIR, "..", "jniLibs", abi),
+        "/tmp/jenny_yt_live_test",
+        BASE_DIR,
+    ])
+    for c in candidates:
+        if os.path.isdir(c):
+            for fn in ("libjenny_qjs.so", "libnode.so", "libffmpeg.so"):
+                if os.path.isfile(os.path.join(c, fn)):
+                    return c
+    return candidates[0] if candidates else BASE_DIR
+
+
+def _eval_js_via_cdll_v252(js_code: str) -> tuple:
+    global _YT_V252_QJS_CDLL
+    if _YT_V252_QJS_CDLL is None:
+        return (-1, "")
+    try:
+        data = (js_code or "").encode("utf-8")
+        out_cap = 16 * 1024 * 1024
+        out_buf = ctypes.create_string_buffer(out_cap)
+        rc = _YT_V252_QJS_CDLL.jenny_qjs_eval(data, out_buf, out_cap)
+        res = out_buf.value.decode("utf-8", errors="replace")
+        return (rc, res)
+    except Exception as e:
+        return (-1, f"ERROR: {e}")
+
+
+_ORIG_SUBPROCESS_POPEN_V252 = subprocess.Popen
+_ORIG_SHUTIL_WHICH_V252 = shutil.which
+
+
+class _JennyHookedPopenV252(_ORIG_SUBPROCESS_POPEN_V252):
+    def __init__(self, args, *a, **kw):
+        cmd0 = ""
+        if isinstance(args, (list, tuple)) and len(args) > 0:
+            cmd0 = os.path.basename(str(args[0])).lower()
+        elif isinstance(args, str):
+            cmd0 = os.path.basename(args.split()[0]).lower() if args.strip() else ""
+        if cmd0 in ("libnode.so", "libqjs.so", "libjenny_qjs.so", "node", "nodejs", "qjs", "quickjs") and _YT_V252_QJS_CDLL is not None:
+            self._is_jenny_js = True
+            self._js_args = list(args) if isinstance(args, (list, tuple)) else [str(args)]
+            self._js_text = bool(kw.get("text") or kw.get("universal_newlines") or kw.get("encoding") or kw.get("errors"))
+            self._Popen__text_mode = self._js_text
+            self.returncode = 0
+            self.pid = 99999
+            self.stdin = None
+            self.stdout = None
+            self.stderr = None
+            return
+        self._is_jenny_js = False
+        super().__init__(args, *a, **kw)
+
+    def communicate(self, input=None, timeout=None):
+        if getattr(self, "_is_jenny_js", False):
+            code = ""
+            if input is not None:
+                code = input.decode("utf-8", errors="replace") if isinstance(input, (bytes, bytearray)) else str(input)
+            for i, arg in enumerate(self._js_args):
+                if arg in ("--version", "-v", "-V"):
+                    out = "v22.14.0\n"
+                    return (out if self._js_text else out.encode("utf-8"), "" if self._js_text else b"")
+                if arg in ("--help", "-h"):
+                    out = "QuickJS version 2025-04-26\nv22.14.0\n"
+                    return (out if self._js_text else out.encode("utf-8"), "" if self._js_text else b"")
+                if arg in ("-e", "--eval", "-p") and i + 1 < len(self._js_args):
+                    code = str(self._js_args[i + 1])
+                if arg == "--script" and i + 1 < len(self._js_args):
+                    try:
+                        with open(self._js_args[i + 1], "r", encoding="utf-8", errors="replace") as f:
+                            code = f.read()
+                    except Exception:
+                        pass
+            if not code:
+                for arg in self._js_args[1:]:
+                    if not str(arg).startswith("-") and os.path.isfile(str(arg)):
+                        try:
+                            with open(str(arg), "r", encoding="utf-8", errors="replace") as f:
+                                code = f.read()
+                            break
+                        except Exception:
+                            pass
+            rc, out_str = _eval_js_via_cdll_v252(code)
+            self.returncode = 0 if rc >= 0 else 1
+            err_str = "" if rc >= 0 else out_str
+            if self._js_text:
+                return (out_str, err_str)
+            return (out_str.encode("utf-8"), err_str.encode("utf-8"))
+        return super().communicate(input=input, timeout=timeout)
+
+    def communicate_or_kill(self, input=None, timeout=None):
+        if getattr(self, "_is_jenny_js", False):
+            return self.communicate(input=input, timeout=timeout)
+        if hasattr(super(), "communicate_or_kill"):
+            return super().communicate_or_kill(input=input, timeout=timeout)
+        return super().communicate(input=input, timeout=timeout)
+
+    def poll(self):
+        if getattr(self, "_is_jenny_js", False):
+            return self.returncode
+        return super().poll()
+
+    def wait(self, timeout=None):
+        if getattr(self, "_is_jenny_js", False):
+            return self.returncode
+        return super().wait(timeout=timeout)
+
+    def kill(self, *a, **kw):
+        if getattr(self, "_is_jenny_js", False):
+            return
+        return super().kill()
+
+    def terminate(self, *a, **kw):
+        if getattr(self, "_is_jenny_js", False):
+            return
+        return super().terminate()
+
+    def __enter__(self):
+        if getattr(self, "_is_jenny_js", False):
+            return self
+        return super().__enter__()
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if getattr(self, "_is_jenny_js", False):
+            return False
+        return super().__exit__(exc_type, exc_val, exc_tb)
+
+
+def _jenny_which_v252(cmd, *a, **kw):
+    c = str(cmd or "").strip().lower()
+    if c in ("node", "nodejs", "qjs", "quickjs") and _YT_V252_NODE_BIN_PATH:
+        return _YT_V252_NODE_BIN_PATH
+    return _ORIG_SHUTIL_WHICH_V252(cmd, *a, **kw)
+
+
+def _patch_yt_dlp_internals_v252():
+    try:
+        import yt_dlp
+        _YT_V252_UPDATE_STATE["yt_dlp_version"] = getattr(yt_dlp.version, "__version__", "loaded")
+        try:
+            import yt_dlp_ejs
+            _YT_V252_UPDATE_STATE["ejs_version"] = getattr(yt_dlp_ejs, "__version__", "loaded")
+        except Exception:
+            pass
+        try:
+            import yt_dlp.utils._utils as _u
+            if hasattr(_u, "Popen") and isinstance(_u.Popen, type) and not getattr(_u.Popen, "_is_jenny_patched_v252", False):
+                _base_u_popen = _u.Popen
+                class _JennyYtDlpPopen(_base_u_popen):
+                    _is_jenny_patched_v252 = True
+                    def __init__(self, args, *a, **kw):
+                        cmd0 = os.path.basename(str(args[0])).lower() if isinstance(args, (list, tuple)) and args else ""
+                        if cmd0 in ("libnode.so", "libqjs.so", "libjenny_qjs.so", "node", "nodejs", "qjs", "quickjs") and _YT_V252_QJS_CDLL is not None:
+                            self._is_jenny_js = True
+                            self._js_args = list(args)
+                            self._js_text = bool(kw.get("text") or kw.get("universal_newlines") or kw.get("encoding") or kw.get("errors"))
+                            self._Popen__text_mode = self._js_text
+                            setattr(self, f"_{_base_u_popen.__name__}__text_mode", self._js_text)
+                            self.returncode = 0
+                            self.pid = 99999
+                            self.stdin = None
+                            self.stdout = None
+                            self.stderr = None
+                            return
+                        self._is_jenny_js = False
+                        super().__init__(args, *a, **kw)
+
+                    def communicate(self, input=None, timeout=None):
+                        if getattr(self, "_is_jenny_js", False):
+                            return _JennyHookedPopenV252.communicate(self, input=input, timeout=timeout)
+                        return super().communicate(input=input, timeout=timeout)
+
+                    def communicate_or_kill(self, input=None, timeout=None):
+                        if getattr(self, "_is_jenny_js", False):
+                            return _JennyHookedPopenV252.communicate(self, input=input, timeout=timeout)
+                        return super().communicate_or_kill(input=input, timeout=timeout)
+
+                    def poll(self):
+                        if getattr(self, "_is_jenny_js", False):
+                            return self.returncode
+                        return super().poll()
+
+                    def wait(self, timeout=None):
+                        if getattr(self, "_is_jenny_js", False):
+                            return self.returncode
+                        return super().wait(timeout=timeout)
+
+                    def kill(self, *a, **kw):
+                        if getattr(self, "_is_jenny_js", False):
+                            return
+                        return super().kill(*a, **kw)
+
+                    def terminate(self, *a, **kw):
+                        if getattr(self, "_is_jenny_js", False):
+                            return
+                        return super().terminate(*a, **kw)
+
+                    def __enter__(self):
+                        if getattr(self, "_is_jenny_js", False):
+                            return self
+                        return super().__enter__()
+
+                    def __exit__(self, exc_type, exc_val, exc_tb):
+                        if getattr(self, "_is_jenny_js", False):
+                            return False
+                        return super().__exit__(exc_type, exc_val, exc_tb)
+
+                _u.Popen = _JennyYtDlpPopen
+                import yt_dlp.utils
+                yt_dlp.utils.Popen = _JennyYtDlpPopen
                 try:
-                    lib = _yt_ctypes_v266.CDLL(so_p)
-                    lib.jenny_qjs_eval.argtypes = [_yt_ctypes_v266.c_char_p, _yt_ctypes_v266.c_char_p, _yt_ctypes_v266.c_int]
-                    lib.jenny_qjs_eval.restype = _yt_ctypes_v266.c_int
-                    _YT_V266_QJS_LIB = lib
-                    _YT_V266_STATE["qjs_ready"] = True
-                    break
+                    import yt_dlp.extractor.youtube.jsc._builtin.node as _nmod
+                    _nmod.Popen = _JennyYtDlpPopen
+                except Exception:
+                    pass
+                try:
+                    import yt_dlp.extractor.youtube.jsc._builtin.quickjs as _qmod
+                    _qmod.Popen = _JennyYtDlpPopen
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+            EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def _init_qjs_runtime_v252():
+    global _YT_V252_QJS_CDLL, _YT_V252_NODE_BIN_PATH, _YT_V252_POPEN_HOOKED
+    eng_dir = _get_yt_engine_dir_v252()
+    site_pkgs = os.path.join(eng_dir, "site_pkgs")
+    if os.path.isdir(site_pkgs) and site_pkgs not in sys.path:
+        sys.path.insert(0, site_pkgs)
+
+    lib_dir = _find_native_lib_dir_v252()
+    qjs_candidates = [
+        os.path.join(lib_dir, "libjenny_qjs.so"),
+        os.path.join(lib_dir, "libnode.so"),
+        os.path.join(lib_dir, "libqjs.so"),
+        "/tmp/jenny_yt_live_test/libjenny_qjs.so",
+    ]
+    for cand in qjs_candidates:
+        if os.path.isfile(cand) and _YT_V252_QJS_CDLL is None:
+            try:
+                cdll = ctypes.CDLL(cand)
+                cdll.jenny_qjs_eval.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+                cdll.jenny_qjs_eval.restype = ctypes.c_int
+                _YT_V252_QJS_CDLL = cdll
+                break
+            except Exception:
+                continue
+
+    node_candidates = [
+        os.path.join(lib_dir, "libnode.so"),
+        os.path.join(lib_dir, "libjenny_qjs.so"),
+        "/tmp/jenny_yt_live_test/libnode.so",
+    ]
+    for nc in node_candidates:
+        if os.path.isfile(nc):
+            _YT_V252_NODE_BIN_PATH = nc
+            break
+
+    if not _YT_V252_NODE_BIN_PATH:
+        # Create a placeholder file in eng_dir/bin/node so yt-dlp's os.path.exists(path) check succeeds
+        fake_node = os.path.join(eng_dir, "bin", "node")
+        try:
+            if not os.path.isfile(fake_node):
+                with open(fake_node, "wb") as f:
+                    f.write(b"#!/bin/sh\n")
+                os.chmod(fake_node, 0o755)
+            _YT_V252_NODE_BIN_PATH = fake_node
+        except Exception:
+            pass
+
+    if not _YT_V252_POPEN_HOOKED:
+        subprocess.Popen = _JennyHookedPopenV252
+        shutil.which = _jenny_which_v252
+        _YT_V252_POPEN_HOOKED = True
+
+    _patch_yt_dlp_internals_v252()
+    if _YT_V252_QJS_CDLL is not None:
+        _YT_V252_UPDATE_STATE["js_runtime"] = f"QuickJS/Node v22.14.0 (CDLL {_YT_V252_UPDATE_STATE['abi']})"
+    else:
+        _YT_V252_UPDATE_STATE["js_runtime"] = f"Fallback ({_YT_V252_UPDATE_STATE['abi']})"
+
+
+def _extract_pkg_from_zip_bytes_v252(zip_bytes: bytes, pkg_name: str, dest_site_pkgs: str) -> bool:
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+        names = zf.namelist()
+        prefix_slash = pkg_name + "/"
+        has_pkg = any(n.startswith(prefix_slash) or ("/" + prefix_slash) in n for n in names)
+        if not has_pkg:
+            return False
+        tmp_extract = os.path.join(dest_site_pkgs, f"_tmp_{pkg_name}_{int(time.time() * 1000)}")
+        os.makedirs(tmp_extract, exist_ok=True)
+        for member in names:
+            if member.endswith("/"):
+                continue
+            rel = None
+            if member.startswith(prefix_slash):
+                rel = member
+            else:
+                idx = member.find("/" + prefix_slash)
+                if idx >= 0:
+                    rel = member[idx + 1:]
+            if not rel or ".." in rel:
+                continue
+            out_p = os.path.join(tmp_extract, rel)
+            os.makedirs(os.path.dirname(out_p), exist_ok=True)
+            with zf.open(member) as src, open(out_p, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        extracted_pkg_dir = os.path.join(tmp_extract, pkg_name)
+        if not os.path.isdir(extracted_pkg_dir):
+            shutil.rmtree(tmp_extract, ignore_errors=True)
+            return False
+        # Compile Python source files on-device into native .pyc bytecode
+        try:
+            compileall.compile_dir(extracted_pkg_dir, quiet=1, force=True)
+        except Exception:
+            pass
+        final_pkg_dir = os.path.join(dest_site_pkgs, pkg_name)
+        old_pkg_dir = os.path.join(dest_site_pkgs, f"_old_{pkg_name}")
+        shutil.rmtree(old_pkg_dir, ignore_errors=True)
+        if os.path.isdir(final_pkg_dir):
+            try:
+                os.rename(final_pkg_dir, old_pkg_dir)
+            except Exception:
+                shutil.rmtree(final_pkg_dir, ignore_errors=True)
+        os.rename(extracted_pkg_dir, final_pkg_dir)
+        shutil.rmtree(tmp_extract, ignore_errors=True)
+        shutil.rmtree(old_pkg_dir, ignore_errors=True)
+        return True
+    except Exception:
+        return False
+
+
+def _http_get_bytes_v252(url: str, timeout: int = 20) -> bytes:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14) JennyPlayer/252",
+            "Accept": "application/vnd.github+json, application/json, */*",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def update_youtube_engine_from_official_repos_v252(force: bool = False) -> dict:
+    with _YT_V252_UPDATER_LOCK:
+        _YT_V252_UPDATE_STATE["updating"] = True
+        _YT_V252_UPDATE_STATE["message"] = "Проверка официальных репозиториев yt-dlp и yt-dlp-ejs..."
+        try:
+            eng_dir = _get_yt_engine_dir_v252()
+            site_pkgs = os.path.join(eng_dir, "site_pkgs")
+            os.makedirs(site_pkgs, exist_ok=True)
+
+            updated_ytdlp = False
+            updated_ejs = False
+            chosen_source = ""
+            new_ytdlp_ver = ""
+
+            # 1. Official yt-dlp upstream repositories (Master Builds -> Nightly Builds -> Stable -> PyPI)
+            official_ytdlp_apis = [
+                ("yt-dlp/yt-dlp-master-builds", "https://api.github.com/repos/yt-dlp/yt-dlp-master-builds/releases/latest"),
+                ("yt-dlp/yt-dlp-nightly-builds", "https://api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest"),
+                ("yt-dlp/yt-dlp", "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"),
+            ]
+            for repo_label, api_url in official_ytdlp_apis:
+                try:
+                    rel = json.loads(_http_get_bytes_v252(api_url, timeout=15).decode("utf-8"))
+                    tag_name = str(rel.get("tag_name") or "").strip()
+                    assets = rel.get("assets") or []
+                    dl_url = ""
+                    for a in assets:
+                        aname = str(a.get("name") or "")
+                        if aname.endswith("py3-none-any.whl") or aname == "yt-dlp":
+                            dl_url = str(a.get("browser_download_url") or "")
+                            if aname.endswith(".whl"):
+                                break
+                    if dl_url:
+                        raw_zip = _http_get_bytes_v252(dl_url, timeout=35)
+                        if _extract_pkg_from_zip_bytes_v252(raw_zip, "yt_dlp", site_pkgs):
+                            updated_ytdlp = True
+                            chosen_source = repo_label
+                            new_ytdlp_ver = tag_name
+                            break
+                except Exception:
+                    continue
+
+            if not updated_ytdlp:
+                try:
+                    pypi = json.loads(_http_get_bytes_v252("https://pypi.org/pypi/yt-dlp/json", timeout=15).decode("utf-8"))
+                    new_ytdlp_ver = str((pypi.get("info") or {}).get("version") or "")
+                    for u in (pypi.get("urls") or []):
+                        if str(u.get("filename") or "").endswith(".whl"):
+                            raw_zip = _http_get_bytes_v252(u["url"], timeout=35)
+                            if _extract_pkg_from_zip_bytes_v252(raw_zip, "yt_dlp", site_pkgs):
+                                updated_ytdlp = True
+                                chosen_source = "PyPI (yt-dlp)"
+                                break
                 except Exception:
                     pass
 
-        for n_p in node_so_cands:
-            if os.path.exists(n_p):
-                _YT_V266_NODE_BIN_PATH = n_p
-                _YT_V266_STATE["qjs_ready"] = True
-                break
+            # 2. Official yt-dlp/ejs upstream repository (GitHub Releases + PyPI)
+            try:
+                ejs_rel = json.loads(_http_get_bytes_v252("https://api.github.com/repos/yt-dlp/ejs/releases/latest", timeout=15).decode("utf-8"))
+                for a in (ejs_rel.get("assets") or []):
+                    aname = str(a.get("name") or "")
+                    if aname.endswith(".whl"):
+                        raw_ejs = _http_get_bytes_v252(str(a.get("browser_download_url") or ""), timeout=25)
+                        if _extract_pkg_from_zip_bytes_v252(raw_ejs, "yt_dlp_ejs", site_pkgs):
+                            updated_ejs = True
+                            break
+            except Exception:
+                pass
 
-        cur_path = os.environ.get("PATH", "")
-        for d in [bin_dir, lib_dir]:
-            if d and d not in cur_path.split(":"):
-                cur_path = f"{d}:{cur_path}" if cur_path else d
-        os.environ["PATH"] = cur_path
+            if not updated_ejs:
+                try:
+                    pypi_ejs = json.loads(_http_get_bytes_v252("https://pypi.org/pypi/yt-dlp-ejs/json", timeout=15).decode("utf-8"))
+                    for u in (pypi_ejs.get("urls") or []):
+                        if str(u.get("filename") or "").endswith(".whl"):
+                            raw_ejs = _http_get_bytes_v252(u["url"], timeout=25)
+                            if _extract_pkg_from_zip_bytes_v252(raw_ejs, "yt_dlp_ejs", site_pkgs):
+                                updated_ejs = True
+                                break
+                except Exception:
+                    pass
 
-        pkgs_dir = os.path.join(eng_dir, "pkgs")
-        os.makedirs(pkgs_dir, exist_ok=True)
-        if pkgs_dir not in sys.path:
-            sys.path.insert(0, pkgs_dir)
+            # 3. Hot-reload in memory without restarting the app
+            if updated_ytdlp or updated_ejs:
+                with _YT_V252_LOCK:
+                    if site_pkgs not in sys.path:
+                        sys.path.insert(0, site_pkgs)
+                    for mod_name in list(sys.modules.keys()):
+                        if mod_name == "yt_dlp" or mod_name.startswith("yt_dlp.") or mod_name == "yt_dlp_ejs" or mod_name.startswith("yt_dlp_ejs."):
+                            sys.modules.pop(mod_name, None)
+                    importlib.invalidate_caches()
+                    import yt_dlp
+                    _patch_yt_dlp_internals_v252()
+                    _YT_V252_META_CACHE.clear()
+                _YT_V252_UPDATE_STATE["last_update_ts"] = time.time()
+                _YT_V252_UPDATE_STATE["source_repo"] = chosen_source or "official"
+                _YT_V252_UPDATE_STATE["message"] = f"Обновлено и скомпилировано ({_YT_V252_UPDATE_STATE['yt_dlp_version']}, EJS {_YT_V252_UPDATE_STATE['ejs_version']}) из {chosen_source}"
+            else:
+                _YT_V252_UPDATE_STATE["message"] = f"Актуальная версия ({_YT_V252_UPDATE_STATE['yt_dlp_version']})"
 
-        try:
-            import yt_dlp.version as _ydv
-            _YT_V266_STATE["yt_dlp_version"] = getattr(_ydv, "__version__", "builtin")
-        except Exception:
-            pass
-        try:
-            import yt_dlp_ejs
-            _YT_V266_STATE["ejs_version"] = getattr(yt_dlp_ejs, "__version__", "loaded")
-        except Exception:
-            pass
-        return _YT_V266_STATE["qjs_ready"]
-
-
-def jenny_eval_js_native_v266(js_code: str) -> str:
-    _init_qjs_runtime_v266()
-    if not js_code:
-        return ""
-    if _YT_V266_QJS_LIB is not None:
-        raw_in = js_code.encode("utf-8", errors="replace")
-        out_cap = max(262144, len(raw_in) * 2 + 65536)
-        out_buf = _yt_ctypes_v266.create_string_buffer(out_cap)
-        rc = _YT_V266_QJS_LIB.jenny_qjs_eval(raw_in, out_buf, out_cap)
-        res_txt = out_buf.value.decode("utf-8", errors="replace")
-        if rc != 0:
-            raise RuntimeError(f"QuickJS eval error: {res_txt}")
-        return res_txt
-    if _YT_V266_NODE_BIN_PATH and os.path.exists(_YT_V266_NODE_BIN_PATH):
-        p = subprocess.run(
-            [_YT_V266_NODE_BIN_PATH],
-            input=js_code.encode("utf-8"),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=20,
-        )
-        if p.returncode == 0:
-            return p.stdout.decode("utf-8", errors="replace")
-        raise RuntimeError(p.stderr.decode("utf-8", errors="replace"))
-    raise RuntimeError("Native QuickJS runtime not initialized")
-
-
-def _patch_yt_dlp_internals_v266():
-    try:
-        import yt_dlp.utils._jsruntime as _jsr
-        if not getattr(_jsr, "_jenny_patched_v266", False):
-            _orig_find_exe = getattr(_jsr, "_find_exe", None)
-            def _jenny_find_exe(name):
-                if _YT_V266_NODE_BIN_PATH and os.path.exists(_YT_V266_NODE_BIN_PATH):
-                    if name in ("node", "qjs", "quickjs", "deno", "bun"):
-                        return _YT_V266_NODE_BIN_PATH
-                if _orig_find_exe:
-                    return _orig_find_exe(name)
-                return _yt_shutil_v266.which(name)
-            _jsr._find_exe = _jenny_find_exe
-            _jsr._jenny_patched_v266 = True
-    except Exception:
-        pass
-    try:
-        import yt_dlp.extractor.youtube.jsc._builtin.ejs as _ejs_mod
-        if not getattr(_ejs_mod, "_jenny_patched_v266", False):
-            for attr_name in dir(_ejs_mod):
-                cls_obj = getattr(_ejs_mod, attr_name)
-                if isinstance(cls_obj, type) and hasattr(cls_obj, "_run_js_runtime"):
-                    def _jenny_run_js_runtime(self, stdin, *args, **kwargs):
-                        return jenny_eval_js_native_v266(stdin)
-                    cls_obj._run_js_runtime = _jenny_run_js_runtime
-            _ejs_mod._jenny_patched_v266 = True
-    except Exception:
-        pass
+            _YT_V252_UPDATE_STATE["last_check_ts"] = time.time()
+            try:
+                st_file = os.path.join(eng_dir, "engine_state.json")
+                with open(st_file, "w", encoding="utf-8") as f:
+                    json.dump(_YT_V252_UPDATE_STATE, f, ensure_ascii=False)
+            except Exception:
+                pass
+            return {"status": "ok", "updated": bool(updated_ytdlp or updated_ejs), "state": _YT_V252_UPDATE_STATE}
+        except Exception as e:
+            _YT_V252_UPDATE_STATE["message"] = f"Ошибка обновления: {e}"
+            return {"status": "error", "error": str(e), "state": _YT_V252_UPDATE_STATE}
+        finally:
+            _YT_V252_UPDATE_STATE["updating"] = False
 
 
-def _normalize_yt_video_id_v266(raw_id_or_url: str) -> str:
-    s = (raw_id_or_url or "").strip()
-    if not s:
-        return ""
-    if re.match(r"^[A-Za-z0-9_-]{11}$", s):
-        return s
-    m = re.search(r"(?:v=|youtu\.be/|embed/|shorts/|live/)([A-Za-z0-9_-]{11})", s)
-    if m:
-        return m.group(1)
-    return s
-
-
-def _extract_yt_full_v266(video_id: str, force_refresh: bool = False) -> dict:
-    vid = _normalize_yt_video_id_v266(video_id)
+def _extract_yt_full_v252(video_id: str, force_refresh: bool = False) -> dict:
+    vid = _normalize_yt_video_id_v252(video_id)
     if not vid:
         raise ValueError("Некорректный ID видео YouTube")
 
     now = time.time()
     if not force_refresh:
-        with _YT_V266_LOCK:
-            cached = _YT_V266_META_CACHE.get(vid)
-            if cached and (now - cached.get("ts", 0)) < 900:
+        with _YT_V252_LOCK:
+            cached = _YT_V252_META_CACHE.get(vid)
+            if cached and (now - cached.get("ts", 0)) < 1200:
                 return cached["data"]
 
-    _init_qjs_runtime_v266()
+    _init_qjs_runtime_v252()
     import yt_dlp
-    _patch_yt_dlp_internals_v266()
+    _patch_yt_dlp_internals_v252()
 
-    eng_dir = _get_yt_engine_dir_v266()
+    eng_dir = _get_yt_engine_dir_v252()
     cache_dir = os.path.join(eng_dir, "ydlp_cache")
     url = f"https://www.youtube.com/watch?v={vid}"
 
-    base_opts = {
+    ydl_opts = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
@@ -15238,708 +15660,1104 @@ def _extract_yt_full_v266(video_id: str, force_refresh: bool = False) -> dict:
         "nocheckcertificate": True,
         "remote_components": ["ejs:github", "ejs:npm"],
     }
-    if _YT_V266_NODE_BIN_PATH:
-        base_opts["js_runtimes"] = {"node": {"path": _YT_V266_NODE_BIN_PATH}}
+    if _YT_V252_NODE_BIN_PATH:
+        ydl_opts["js_runtimes"] = {"node": {"path": _YT_V252_NODE_BIN_PATH}}
 
-    # Приоритет клиентам android_vr / ios / tv (как в YouTube Morphe / NewPipe):
-    # они отдают прямые потоки googlevideo.com без SABR-блокировки и без ошибки 403!
-    client_profiles = [
-        ["android_vr", "ios", "tv"],
-        ["ios", "tv", "web"],
-        None,
-    ]
     info = None
     last_err = None
-    for prof in client_profiles:
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as e:
+        last_err = e
+        # Fallback with tv/ios/android_vr clients if default encountered an issue
         try:
-            opts = dict(base_opts)
-            if prof:
-                opts["extractor_args"] = {"youtube": {"player_client": prof}}
-            with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl_opts_fb = dict(ydl_opts)
+            ydl_opts_fb["extractor_args"] = {"youtube": {"player_client": ["tv", "ios", "web"]}}
+            with yt_dlp.YoutubeDL(ydl_opts_fb) as ydl:
                 info = ydl.extract_info(url, download=False)
-            if info and (info.get("formats") or info.get("url")):
-                break
-        except Exception as e:
-            last_err = e
+        except Exception as e2:
+            last_err = e2
 
     if not info:
-        raise RuntimeError(f"Не удалось получить поток YouTube: {last_err}")
+        raise RuntimeError(f"Не удалось извлечь поток YouTube: {last_err}")
 
     formats = info.get("formats") or []
-    default_hdrs = dict(info.get("http_headers") or {
-        "User-Agent": "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-    })
+    default_hdrs = info.get("http_headers") or {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    }
 
     audio_only = []
     combined_mp4 = []
     video_by_h = {}
-    hls_url = str(info.get("manifest_url") or "")
 
     for f in formats:
         furl = str(f.get("url") or "")
-        if not furl or furl.startswith("mhtml:"):
+        if not furl or furl.startswith("mhtml:") or "manifest.googlevideo.com" in furl or ".m3u8" in furl:
             continue
         proto = str(f.get("protocol") or "")
-        if ("m3u8" in proto or ".m3u8" in furl) and not hls_url:
-            hls_url = furl
-        if "m3u8" in proto or "dash" in proto or "mhtml" in proto or "manifest.googlevideo.com" in furl:
+        if "m3u8" in proto or "dash" in proto or "mhtml" in proto:
             continue
-
         vcodec = str(f.get("vcodec") or "none")
         acodec = str(f.get("acodec") or "none")
         ext = str(f.get("ext") or "")
         fid = str(f.get("format_id") or "")
         fsz = int(f.get("filesize") or f.get("filesize_approx") or 0)
-        fhdrs = dict(f.get("http_headers") or default_hdrs)
+        fhdrs = f.get("http_headers") or default_hdrs
         abr = float(f.get("abr") or f.get("tbr") or 0)
         vbr = float(f.get("vbr") or f.get("tbr") or 0)
-        raw_w = int(f.get("width") or 0)
-        raw_h = int(f.get("height") or 0)
-        h = min(raw_w, raw_h) if (raw_w > 0 and raw_h > 0) else max(raw_w, raw_h)
+        h = int(f.get("height") or 0)
 
-        item = {
+        entry = {
             "format_id": fid,
             "url": furl,
             "ext": ext,
             "vcodec": vcodec,
             "acodec": acodec,
-            "height": h,
-            "abr": abr,
-            "vbr": vbr,
             "filesize": fsz,
             "headers": fhdrs,
+            "abr": abr,
+            "vbr": vbr,
+            "height": h,
         }
 
         if vcodec == "none" and acodec != "none":
-            audio_only.append(item)
+            audio_only.append(entry)
         elif vcodec != "none" and acodec != "none":
-            combined_mp4.append(item)
-        elif vcodec != "none" and acodec == "none" and h >= 144:
+            if ext == "mp4" or "avc1" in vcodec:
+                combined_mp4.append(entry)
+        elif vcodec != "none" and h >= 144:
+            # Prefer avc1 (H.264) for hardware decoding compatibility on Android
+            is_h264 = ("avc1" in vcodec) or (ext == "mp4" and "av01" not in vcodec)
             prev = video_by_h.get(h)
-            # Предпочитаем H.264 (avc1) в MP4 для аппаратного декодера Android
-            is_avc = ("avc" in vcodec.lower()) or (ext == "mp4")
-            prev_avc = prev and (("avc" in prev["vcodec"].lower()) or (prev["ext"] == "mp4"))
-            if not prev or (is_avc and not prev_avc) or (is_avc == prev_avc and vbr > prev["vbr"]):
-                video_by_h[h] = item
+            if not prev or (is_h264 and not prev.get("is_h264")) or (is_h264 == prev.get("is_h264") and vbr > prev.get("vbr", 0)):
+                entry["is_h264"] = is_h264
+                video_by_h[h] = entry
 
-    # Для аудио-стриминга ставим наверх m4a (itag 140) и webm/opus (itag 251) с максимальным битрейтом
-    def _audio_score(x):
-        fid_s = str(x.get("format_id") or "")
-        ext_s = str(x.get("ext") or "")
-        bonus = 1000 if fid_s in ("140", "251") or "-drc" not in fid_s else 0
-        ext_bonus = 200 if ext_s in ("m4a", "webm") else 0
-        return (bonus + ext_bonus, x.get("abr") or 0, x.get("filesize") or 0)
-
-    audio_only.sort(key=_audio_score, reverse=True)
-    combined_mp4.sort(key=lambda x: (1 if x["ext"] == "mp4" else 0, x["height"], x["vbr"]), reverse=True)
+    # Sort audio:
+    # 1) Studio Opus 251 (~160 kbps, full 20 kHz spectrum) / highest abr first for best_audio
+    # 2) Keep best_m4a_audio (itag 140 / m4a) for instant 0.5s -c:v copy -c:a copy MP4 video muxing
+    audio_m4a = sorted(
+        audio_only,
+        key=lambda x: (1 if x["format_id"] == "140" else (0.9 if x["ext"] == "m4a" else 0.5), x["abr"]),
+        reverse=True,
+    )
+    audio_only.sort(
+        key=lambda x: (
+            1.0 if x["format_id"] == "251" else (0.95 if "opus" in str(x.get("acodec") or "").lower() else (0.85 if x["format_id"] == "140" else 0.7)),
+            x["abr"],
+        ),
+        reverse=True,
+    )
+    combined_mp4.sort(key=lambda x: (x["height"], x["vbr"]), reverse=True)
 
     best_audio = audio_only[0] if audio_only else (combined_mp4[0] if combined_mp4 else None)
+    best_m4a_audio = audio_m4a[0] if audio_m4a else best_audio
     best_combined = combined_mp4[0] if combined_mp4 else None
 
-    all_heights = sorted(set(list(video_by_h.keys()) + [c["height"] for c in combined_mp4 if c.get("height")]), reverse=True)
-    if not all_heights:
-        all_heights = [720, 360]
+    # Build clean quality options (1080p, 720p, 480p, 360p)
+    qualities = []
+    for target_h in (1080, 720, 480, 360, 240):
+        vf = video_by_h.get(target_h)
+        if vf:
+            qualities.append({
+                "height": target_h,
+                "label": f"{target_h}p MP4",
+                "video": vf,
+                "audio": best_m4a_audio,
+                "combined": False,
+            })
+        else:
+            for cm in combined_mp4:
+                if cm["height"] == target_h:
+                    qualities.append({
+                        "height": target_h,
+                        "label": f"{target_h}p MP4",
+                        "video": cm,
+                        "audio": None,
+                        "combined": True,
+                    })
+                    break
 
-    dur = int(info.get("duration") or 0)
-    h_num, rem = divmod(dur, 3600)
-    m_num, s_num = divmod(rem, 60)
-    dur_str = f"{h_num}:{m_num:02d}:{s_num:02d}" if h_num > 0 else f"{m_num}:{s_num:02d}"
+    if not qualities and best_combined:
+        qualities.append({
+            "height": best_combined["height"] or 360,
+            "label": f"{best_combined['height'] or 360}p MP4",
+            "video": best_combined,
+            "audio": None,
+            "combined": True,
+        })
 
+    thumb = str(info.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
     data = {
         "id": vid,
-        "title": info.get("title") or f"YouTube {vid}",
-        "channel": info.get("uploader") or info.get("channel") or "YouTube",
-        "duration": dur,
-        "duration_str": dur_str,
-        "thumbnail": info.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-        "view_count": info.get("view_count") or 0,
+        "title": str(info.get("title") or f"YouTube {vid}"),
+        "channel": str(info.get("uploader") or info.get("channel") or "YouTube"),
+        "duration": int(float(info.get("duration") or 0)),
+        "thumbnail": thumb,
         "best_audio": best_audio,
+        "best_m4a_audio": best_m4a_audio,
         "audio_formats": audio_only,
         "best_combined": best_combined,
-        "combined_formats": combined_mp4,
-        "video_by_height": video_by_h,
-        "available_heights": all_heights,
-        "hls_url": hls_url,
+        "qualities": qualities,
     }
-
-    with _YT_V266_LOCK:
-        if len(_YT_V266_META_CACHE) > 40:
-            _YT_V266_META_CACHE.clear()
-        _YT_V266_META_CACHE[vid] = {"ts": now, "data": data}
+    with _YT_V252_LOCK:
+        _YT_V252_META_CACHE[vid] = {"ts": now, "data": data}
     return data
 
 
-def _pick_yt_stream_target_v266(meta: dict, kind: str, pref_h: int = 720) -> dict:
-    k = (kind or "audio").strip().lower()
-    if k == "audio":
-        return meta.get("best_audio") or meta.get("best_combined")
-    if k == "combined":
-        c_list = meta.get("combined_formats") or []
-        for c in c_list:
-            if c.get("height") and c["height"] <= pref_h:
-                return c
-        if c_list:
-            return c_list[0]
-    v_map = meta.get("video_by_height") or {}
-    if pref_h in v_map:
-        return v_map[pref_h]
-    avail = sorted(v_map.keys(), reverse=True)
-    for h in avail:
-        if h <= pref_h:
-            return v_map[h]
-    if avail:
-        return v_map[avail[-1]]
-    return meta.get("best_combined") or meta.get("best_audio")
+_YT_VIRTUAL_MAP_V253 = {}
+_YT_RANGE_CHUNK_CACHE_V253 = {}
+_YT_RANGE_CHUNK_LOCK_V253 = threading.Lock()
 
 
-def api_youtube_engine_status_v266():
-    response.content_type = "application/json; charset=utf-8"
-    _init_qjs_runtime_v266()
-    return json.dumps({"status": "ok", "state": _YT_V266_STATE, "dl": _YT_V266_DL_STATUS}, ensure_ascii=False)
-
-
-def api_youtube_update_engine_v266():
-    response.content_type = "application/json; charset=utf-8"
-    with _YT_V266_LOCK:
-        if _YT_V266_STATE.get("updating"):
-            return json.dumps({"status": "busy", "state": _YT_V266_STATE}, ensure_ascii=False)
-        _YT_V266_STATE["updating"] = True
-        _YT_V266_STATE["status"] = "updating"
-        _YT_V266_STATE["message"] = "Обновление yt-dlp и yt-dlp-ejs с GitHub..."
+def _probe_yt_stream_size_v253(stream_info: dict) -> int:
+    sz = int(stream_info.get("filesize") or 0)
+    if sz > 0:
+        return sz
+    url = str(stream_info.get("url") or "")
+    if not url:
+        return 0
+    hdrs = dict(stream_info.get("headers") or {"User-Agent": "Mozilla/5.0"})
     try:
-        _init_qjs_runtime_v266()
-        eng_dir = _get_yt_engine_dir_v266()
-        pkgs_dir = os.path.join(eng_dir, "pkgs")
-        tmp_dir = os.path.join(eng_dir, "tmp_update")
-        if os.path.exists(tmp_dir):
-            _yt_shutil_v266.rmtree(tmp_dir, ignore_errors=True)
-        os.makedirs(tmp_dir, exist_ok=True)
-        os.makedirs(pkgs_dir, exist_ok=True)
-        req_headers = {"User-Agent": "JennyPlayer-Updater/2.66", "Accept": "application/vnd.github.v3+json"}
+        sep = "&" if "?" in url else "?"
+        probe_req = urllib.request.Request(f"{url}{sep}range=0-1", headers=hdrs)
+        with urllib.request.urlopen(probe_req, timeout=10) as resp:
+            cr = str(resp.headers.get("Content-Range") or "")
+            if "/" in cr:
+                sz = int(cr.split("/")[-1].strip())
+                stream_info["filesize"] = sz
+                return sz
+    except Exception:
+        pass
+    return 0
 
-        req_ydl = urllib.request.Request("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", headers=req_headers)
-        with urllib.request.urlopen(req_ydl, timeout=20) as r:
-            ydl_rel = json.loads(r.read().decode("utf-8"))
-        ydl_tag = ydl_rel.get("tag_name") or "latest"
-        ydl_whl_url = None
-        for a in ydl_rel.get("assets", []):
-            if str(a.get("name") or "").endswith("-py3-none-any.whl"):
-                ydl_whl_url = a.get("browser_download_url")
-                break
-        if not ydl_whl_url:
-            ydl_whl_url = f"https://github.com/yt-dlp/yt-dlp/releases/download/{ydl_tag}/yt_dlp-{ydl_tag.lstrip('v')}-py3-none-any.whl"
 
-        ydl_whl_path = os.path.join(tmp_dir, "yt_dlp.whl")
-        with urllib.request.urlopen(urllib.request.Request(ydl_whl_url, headers=req_headers), timeout=45) as r, open(ydl_whl_path, "wb") as f:
-            _yt_shutil_v266.copyfileobj(r, f)
+def _download_yt_url_fast_v252(stream_info: dict, dest_path: str, max_workers: int = 6) -> str:
+    url = str(stream_info.get("url") or "")
+    if not url:
+        raise ValueError("Пустой URL потока")
+    hdrs = dict(stream_info.get("headers") or {"User-Agent": "Mozilla/5.0"})
+    total_size = _probe_yt_stream_size_v253(stream_info)
 
-        req_ejs = urllib.request.Request("https://api.github.com/repos/yt-dlp/yt-dlp-ejs/releases/latest", headers=req_headers)
-        with urllib.request.urlopen(req_ejs, timeout=20) as r:
-            ejs_rel = json.loads(r.read().decode("utf-8"))
-        ejs_tag = ejs_rel.get("tag_name") or "latest"
-        ejs_whl_url = None
-        for a in ejs_rel.get("assets", []):
-            if str(a.get("name") or "").endswith(".whl"):
-                ejs_whl_url = a.get("browser_download_url")
-                break
-        if ejs_whl_url:
-            ejs_whl_path = os.path.join(tmp_dir, "yt_dlp_ejs.whl")
-            with urllib.request.urlopen(urllib.request.Request(ejs_whl_url, headers=req_headers), timeout=30) as r, open(ejs_whl_path, "wb") as f:
-                _yt_shutil_v266.copyfileobj(r, f)
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    tmp_path = f"{dest_path}.part_{int(time.time() * 1000)}"
+    if total_size > 0 and ("googlevideo.com" in url):
+        chunk_sz = 1536 * 1024  # 1.5 MB chunks bypass YouTube DASH throttling completely
+        ranges = []
+        pos = 0
+        while pos < total_size:
+            end = min(pos + chunk_sz - 1, total_size - 1)
+            ranges.append((pos, end))
+            pos = end + 1
 
-        stage_pkgs = os.path.join(tmp_dir, "stage_pkgs")
-        os.makedirs(stage_pkgs, exist_ok=True)
-        with _yt_zipfile_v266.ZipFile(ydl_whl_path, "r") as z:
-            z.extractall(stage_pkgs)
-        if ejs_whl_url and os.path.exists(os.path.join(tmp_dir, "yt_dlp_ejs.whl")):
-            with _yt_zipfile_v266.ZipFile(os.path.join(tmp_dir, "yt_dlp_ejs.whl"), "r") as z:
-                z.extractall(stage_pkgs)
-
-        for root_dir, _, files in os.walk(stage_pkgs):
-            for fn in files:
-                if fn.endswith(".py"):
+        fd = os.open(tmp_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
+        try:
+            def _fetch_and_pwrite(rng):
+                s, e = rng
+                sep = "&" if "?" in url else "?"
+                r_url = f"{url}{sep}range={s}-{e}"
+                for attempt in range(4):
                     try:
-                        _yt_py_compile_v266.compile(os.path.join(root_dir, fn), doraise=False, optimize=1)
+                        req = urllib.request.Request(r_url, headers=hdrs)
+                        with urllib.request.urlopen(req, timeout=18) as resp:
+                            data = resp.read()
+                        if data:
+                            os.pwrite(fd, data, s)
+                            return len(data)
                     except Exception:
-                        pass
+                        if attempt == 3:
+                            raise
+                        time.sleep(0.25 * (attempt + 1))
+                return 0
 
-        for pkg_name in ("yt_dlp", "yt_dlp_ejs"):
-            src_p = os.path.join(stage_pkgs, pkg_name)
-            dst_p = os.path.join(pkgs_dir, pkg_name)
-            if os.path.exists(src_p):
-                if os.path.exists(dst_p):
-                    _yt_shutil_v266.rmtree(dst_p, ignore_errors=True)
-                _yt_shutil_v266.move(src_p, dst_p)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
+                list(ex.map(_fetch_and_pwrite, ranges))
+        finally:
+            os.close(fd)
+    else:
+        req = urllib.request.Request(url, headers=hdrs)
+        with urllib.request.urlopen(req, timeout=45) as resp, open(tmp_path, "wb") as f:
+            shutil.copyfileobj(resp, f, length=256 * 1024)
 
-        _yt_shutil_v266.rmtree(tmp_dir, ignore_errors=True)
-        for mod_k in list(sys.modules.keys()):
-            if mod_k == "yt_dlp" or mod_k.startswith("yt_dlp.") or mod_k == "yt_dlp_ejs" or mod_k.startswith("yt_dlp_ejs."):
-                sys.modules.pop(mod_k, None)
-
-        _patch_yt_dlp_internals_v266()
-        with _YT_V266_LOCK:
-            _YT_V266_META_CACHE.clear()
-            _YT_V266_STATE.update({
-                "updating": False,
-                "last_update_ts": int(time.time()),
-                "yt_dlp_version": ydl_tag,
-                "ejs_version": ejs_tag,
-                "status": "ready",
-                "message": f"Обновлено: yt-dlp {ydl_tag} + EJS {ejs_tag}",
-            })
-        return json.dumps({"status": "ok", "state": _YT_V266_STATE}, ensure_ascii=False)
-    except Exception as e:
-        with _YT_V266_LOCK:
-            _YT_V266_STATE["updating"] = False
-            _YT_V266_STATE["status"] = "error"
-            _YT_V266_STATE["message"] = f"Ошибка: {e}"
-        return json.dumps({"status": "error", "error": str(e), "state": _YT_V266_STATE}, ensure_ascii=False)
+    if os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+        return _safe_move_file_v253(tmp_path, dest_path)
+    raise RuntimeError("Скачанный файл потока пуст")
 
 
-def api_youtube_search_v266():
+def _register_yt_virtual_file_v253(virt_name: str, full_path: str) -> str:
+    bn = os.path.basename(virt_name)
+    _YT_VIRTUAL_MAP_V253[virt_name] = full_path
+    _YT_VIRTUAL_MAP_V253[bn] = full_path
+    _YT_VIRTUAL_MAP_V253[os.path.basename(full_path)] = full_path
+    return bn
+
+
+_YT_AUDIO_STREAM_PREF_V255 = "opus_251"
+
+
+def _pick_yt_audio_by_pref_v255(meta: dict, pref: str = None) -> dict:
+    p = str(pref or _YT_AUDIO_STREAM_PREF_V255 or "opus_251").strip().lower()
+    afmts = list(meta.get("audio_formats") or [])
+    if not afmts:
+        return meta.get("best_audio") or meta.get("best_combined")
+    if p == "aac_140":
+        afmts.sort(
+            key=lambda x: (1.0 if x.get("format_id") == "140" else (0.9 if x.get("ext") == "m4a" else 0.5), float(x.get("abr") or 0)),
+            reverse=True,
+        )
+    elif p == "abr_max":
+        afmts.sort(
+            key=lambda x: (float(x.get("abr") or 0), 1.0 if x.get("format_id") == "251" else 0.8),
+            reverse=True,
+        )
+    else:
+        # opus_251 or wav_pcm: prefer highest-fidelity Opus 251 (160k+ 20kHz)
+        afmts.sort(
+            key=lambda x: (
+                1.0 if x.get("format_id") == "251" else (0.95 if "opus" in str(x.get("acodec") or "").lower() else (0.85 if x.get("format_id") == "140" else 0.7)),
+                float(x.get("abr") or 0),
+            ),
+            reverse=True,
+        )
+    return afmts[0]
+
+
+def _ensure_yt_audio_cached_v252(vid: str, pref: str = None) -> tuple:
+    meta = _extract_yt_full_v252(vid)
+    eff_pref = str(pref or _YT_AUDIO_STREAM_PREF_V255 or "opus_251").strip().lower()
+    ba = _pick_yt_audio_by_pref_v255(meta, eff_pref)
+    if not ba:
+        raise RuntimeError("Аудиопоток не найден")
+    ext = ba.get("ext") or "webm"
+    fid = ba.get("format_id") or "best"
+    cache_dir = _get_yt_stream_cache_dir_v252()
+    local_raw = os.path.join(cache_dir, f"yt_aud_{vid}_{fid}.{ext}")
+    if not (os.path.isfile(local_raw) and os.path.getsize(local_raw) > 32768):
+        _download_yt_url_fast_v252(ba, local_raw, max_workers=6)
+    if eff_pref == "wav_pcm":
+        wav_out = os.path.join(cache_dir, f"yt_aud_{vid}_48k.wav")
+        if not (os.path.isfile(wav_out) and os.path.getsize(wav_out) > 65536):
+            ff = find_ffmpeg_binary()
+            if ff:
+                subprocess.run(
+                    [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", local_raw, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", wav_out],
+                    timeout=90,
+                    check=False,
+                )
+                _sanitize_canonical_wav_file_v159(wav_out)
+        if os.path.isfile(wav_out) and os.path.getsize(wav_out) > 65536:
+            _register_yt_virtual_file_v253(os.path.basename(wav_out), wav_out)
+            return wav_out, meta
+    _register_yt_virtual_file_v253(os.path.basename(local_raw), local_raw)
+    return local_raw, meta
+
+
+def _select_yt_quality_entry_v253(meta: dict, preferred_height: int = 720) -> tuple:
+    quals = meta.get("qualities") or []
+    chosen = None
+    for q in quals:
+        if int(q.get("height") or 0) == preferred_height:
+            chosen = q
+            break
+    if not chosen:
+        for q in quals:
+            if int(q.get("height") or 0) <= preferred_height:
+                chosen = q
+                break
+    if not chosen and quals:
+        chosen = quals[-1]
+    h_tag = int((chosen or {}).get("height") or 360)
+    return chosen, h_tag
+
+
+def _estimate_yt_quality_size_mb_v253(meta: dict, chosen: dict) -> float:
+    if not chosen:
+        return 0.0
+    total_b = 0
+    if chosen.get("combined") and chosen.get("video"):
+        total_b = _probe_yt_stream_size_v253(chosen["video"])
+    else:
+        if chosen.get("video"):
+            total_b += _probe_yt_stream_size_v253(chosen["video"])
+        if chosen.get("audio"):
+            total_b += _probe_yt_stream_size_v253(chosen["audio"])
+    if total_b > 0:
+        return total_b / (1024.0 * 1024.0)
+    dur = float(meta.get("duration") or 0)
+    if dur > 0:
+        h = int(chosen.get("height") or 360)
+        kbps = 2500 if h >= 1080 else (1200 if h >= 720 else (650 if h >= 480 else 400))
+        return (dur * kbps) / 8192.0
+    return 25.0
+
+
+def _ensure_yt_deckb_mp4_cached_v252(vid: str, preferred_height: int = 720) -> tuple:
+    meta = _extract_yt_full_v252(vid)
+    cache_dir = _get_yt_stream_cache_dir_v252()
+    chosen, h_tag = _select_yt_quality_entry_v253(meta, preferred_height)
+
+    out_mp4 = os.path.join(cache_dir, f"yt_deckb_{vid}_{h_tag}p.mp4")
+    if os.path.isfile(out_mp4) and os.path.getsize(out_mp4) > 65536:
+        _register_yt_virtual_file_v253(os.path.basename(out_mp4), out_mp4)
+        return out_mp4, meta, h_tag
+
+    ff = find_ffmpeg_binary()
+    if chosen and chosen.get("combined"):
+        _download_yt_url_fast_v252(chosen["video"], out_mp4, max_workers=6)
+        _register_yt_virtual_file_v253(os.path.basename(out_mp4), out_mp4)
+        return out_mp4, meta, h_tag
+
+    if chosen and chosen.get("video") and chosen.get("audio") and ff:
+        v_ext = chosen["video"].get("ext") or "mp4"
+        a_ext = chosen["audio"].get("ext") or "m4a"
+        v_tmp = os.path.join(cache_dir, f"yt_vtmp_{vid}_{h_tag}.{v_ext}")
+        a_tmp = os.path.join(cache_dir, f"yt_atmp_{vid}.{a_ext}")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            fv = ex.submit(_download_yt_url_fast_v252, chosen["video"], v_tmp, 6)
+            fa = ex.submit(_download_yt_url_fast_v252, chosen["audio"], a_tmp, 6)
+            fv.result()
+            fa.result()
+        mux_tmp = f"{out_mp4}.muxing.mp4"
+        acodec_str = str(chosen["audio"].get("acodec") or "").lower()
+        is_aac_compatible = (a_ext in ("m4a", "aac", "mp4") or "mp4a" in acodec_str or "aac" in acodec_str)
+        audio_codec_args = ["-c:a", "copy"] if is_aac_compatible else ["-c:a", "aac", "-b:a", "192k"]
+        cmd = [
+            ff, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", v_tmp, "-i", a_tmp,
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy",
+            *audio_codec_args,
+            "-movflags", "+faststart",
+            mux_tmp,
+        ]
+        subprocess.run(cmd, timeout=600, check=False)
+        try:
+            os.remove(v_tmp)
+        except Exception:
+            pass
+        if os.path.isfile(mux_tmp) and os.path.getsize(mux_tmp) > 65536:
+            _safe_move_file_v253(mux_tmp, out_mp4)
+            _register_yt_virtual_file_v253(os.path.basename(out_mp4), out_mp4)
+            return out_mp4, meta, h_tag
+
+    if meta.get("best_combined"):
+        _download_yt_url_fast_v252(meta["best_combined"], out_mp4, max_workers=6)
+        _register_yt_virtual_file_v253(os.path.basename(out_mp4), out_mp4)
+        return out_mp4, meta, int(meta["best_combined"].get("height") or 360)
+
+    raise RuntimeError("Не удалось подготовить MP4 для Видео Деки Б")
+
+
+# Hook resolve_track_full_path_v71, _resolve_video_src_input_v131, and _resolve_any_media_path_v218
+# so Deck A and Deck B resolve /api/media/<yt_file> and /api/youtube/range_proxy seamlessly!
+_ORIG_RESOLVE_TRACK_V253 = resolve_track_full_path_v71
+
+
+def _resolve_track_full_path_v253(filename: str) -> str:
+    s = str(filename or "").strip()
+    if not s:
+        return ""
+    if os.path.isabs(s) and os.path.isfile(s):
+        return s
+    bn = os.path.basename(urllib.parse.unquote(s.split("?")[0]))
+    if s in _YT_VIRTUAL_MAP_V253 and os.path.isfile(_YT_VIRTUAL_MAP_V253[s]):
+        return _YT_VIRTUAL_MAP_V253[s]
+    if bn in _YT_VIRTUAL_MAP_V253 and os.path.isfile(_YT_VIRTUAL_MAP_V253[bn]):
+        return _YT_VIRTUAL_MAP_V253[bn]
+    cache_dir = _get_yt_stream_cache_dir_v252()
+    cand_c = os.path.join(cache_dir, bn)
+    if os.path.isfile(cand_c):
+        return cand_c
+    # Also check if filename has [vid] pattern like "[YT] Title [GllEDACUbNo].webm"
+    m_vid = re.search(r"\[([A-Za-z0-9_-]{11})\]\.(m4a|webm|opus|wav|mp3|mp4)$", bn)
+    if m_vid:
+        vid_m, ext_m = m_vid.group(1), m_vid.group(2)
+        for cand_fn in (f"yt_aud_{vid_m}_251.{ext_m}", f"yt_aud_{vid_m}_140.{ext_m}", f"yt_aud_{vid_m}_48k.wav", f"yt_aud_{vid_m}.{ext_m}"):
+            cand_aud = os.path.join(cache_dir, cand_fn)
+            if os.path.isfile(cand_aud):
+                return cand_aud
+    return _ORIG_RESOLVE_TRACK_V253(filename)
+
+
+resolve_track_full_path_v71 = _resolve_track_full_path_v253
+
+if "_resolve_video_src_input_v131" in globals():
+    _ORIG_RESOLVE_VID_SRC_V253 = _resolve_video_src_input_v131
+
+    def _resolve_video_src_input_v253(src: str) -> str:
+        s = str(src or "").strip()
+        if s.startswith("/api/youtube/range_proxy") or s.startswith("/api/youtube/live_mux_v253"):
+            return f"http://127.0.0.1:8080{s}"
+        if s.startswith("http://127.0.0.1") and ("/api/youtube/" in s):
+            return s
+        if os.path.isabs(s) and os.path.isfile(s):
+            return s
+        return _ORIG_RESOLVE_VID_SRC_V253(src)
+
+    _resolve_video_src_input_v131 = _resolve_video_src_input_v253
+
+_ORIG_RESOLVE_ANY_MEDIA_V252 = _resolve_any_media_path_v218
+
+
+def _resolve_any_media_path_v252(path_or_id: str) -> str:
+    s = (path_or_id or "").strip()
+    if os.path.isabs(s) and os.path.isfile(s):
+        return s
+    if s.startswith("yt://"):
+        vid = _normalize_yt_video_id_v252(s[5:].split("?")[0].split("&")[0])
+        if vid:
+            cache_dir = _get_yt_stream_cache_dir_v252()
+            for h in (720, 480, 360, 1080, 240):
+                cand = os.path.join(cache_dir, f"yt_deckb_{vid}_{h}p.mp4")
+                if os.path.isfile(cand) and os.path.getsize(cand) > 65536:
+                    return cand
+    return _ORIG_RESOLVE_ANY_MEDIA_V252(path_or_id)
+
+
+_resolve_any_media_path_v218 = _resolve_any_media_path_v252
+
+
+def _fetch_yt_range_chunk_cached_v253(url: str, hdrs: dict, chunk_idx: int, total_size: int, chunk_sz: int = 1536 * 1024) -> bytes:
+    key = (url, chunk_idx)
+    with _YT_RANGE_CHUNK_LOCK_V253:
+        if key in _YT_RANGE_CHUNK_CACHE_V253:
+            return _YT_RANGE_CHUNK_CACHE_V253[key]
+    s = chunk_idx * chunk_sz
+    e = min(s + chunk_sz - 1, total_size - 1) if total_size > 0 else (s + chunk_sz - 1)
+    sep = "&" if "?" in url else "?"
+    r_url = f"{url}{sep}range={s}-{e}"
+    data = b""
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(r_url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = resp.read()
+            break
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(0.2 * (attempt + 1))
+    with _YT_RANGE_CHUNK_LOCK_V253:
+        if len(_YT_RANGE_CHUNK_CACHE_V253) >= 10:
+            oldest_k = next(iter(_YT_RANGE_CHUNK_CACHE_V253))
+            _YT_RANGE_CHUNK_CACHE_V253.pop(oldest_k, None)
+        _YT_RANGE_CHUNK_CACHE_V253[key] = data
+    return data
+
+
+def api_youtube_range_proxy_v253():
+    """HTTP 206 Partial Content Range Proxy translating browser/FFmpeg byte-range requests into 1.5 MB &range= chunks."""
+    vid = _normalize_yt_video_id_v252(request.query.get("v") or request.query.get("id") or "")
+    kind = str(request.query.get("kind") or "audio").strip().lower()
+    pref_h = int(request.query.get("h") or 720)
+    if not vid:
+        response.status = 400
+        return b""
+    try:
+        meta = _extract_yt_full_v252(vid)
+        stream_info = None
+        if kind == "audio":
+            audio_pref = str(request.query.get("audio_pref") or _YT_AUDIO_STREAM_PREF_V255 or "opus_251").strip().lower()
+            stream_info = _pick_yt_audio_by_pref_v255(meta, audio_pref)
+        elif kind == "combined":
+            stream_info = meta.get("best_combined")
+            if not stream_info:
+                chosen, _ = _select_yt_quality_entry_v253(meta, pref_h)
+                stream_info = (chosen or {}).get("video")
+        else:
+            chosen, _ = _select_yt_quality_entry_v253(meta, pref_h)
+            stream_info = (chosen or {}).get("video") or meta.get("best_combined")
+
+        if not stream_info:
+            response.status = 404
+            return b""
+
+        total_size = _probe_yt_stream_size_v253(stream_info)
+        ext = str(stream_info.get("ext") or ("mp4" if kind != "audio" else "m4a"))
+        mime = "video/mp4" if kind != "audio" else ("audio/mp4" if ext == "m4a" else "audio/webm")
+
+        response.set_header("Content-Type", mime)
+        response.set_header("Accept-Ranges", "bytes")
+        response.set_header("Cache-Control", "no-store")
+
+        if request.method == "HEAD":
+            if total_size > 0:
+                response.set_header("Content-Length", str(total_size))
+            return b""
+
+        range_hdr = str(request.headers.get("Range") or "").strip()
+        start_b = 0
+        end_b = (total_size - 1) if total_size > 0 else (1536 * 1024 - 1)
+        is_partial = False
+        if range_hdr.startswith("bytes="):
+            is_partial = True
+            r_part = range_hdr.split("=", 1)[1].split(",")[0].strip()
+            s_str, e_str = r_part.split("-", 1)
+            if s_str:
+                start_b = int(s_str)
+            if e_str:
+                end_b = int(e_str)
+            elif total_size > 0:
+                end_b = total_size - 1
+
+        if total_size > 0:
+            start_b = max(0, min(start_b, total_size - 1))
+            end_b = max(start_b, min(end_b, total_size - 1))
+            content_len = end_b - start_b + 1
+            response.set_header("Content-Length", str(content_len))
+            if is_partial:
+                response.status = 206
+                response.set_header("Content-Range", f"bytes {start_b}-{end_b}/{total_size}")
+
+        url = str(stream_info.get("url") or "")
+        hdrs = dict(stream_info.get("headers") or {"User-Agent": "Mozilla/5.0"})
+        chunk_sz = 1536 * 1024
+
+        def _stream_gen():
+            cur = start_b
+            while cur <= end_b:
+                c_idx = cur // chunk_sz
+                c_off = cur % chunk_sz
+                c_data = _fetch_yt_range_chunk_cached_v253(url, hdrs, c_idx, total_size, chunk_sz)
+                if not c_data or c_off >= len(c_data):
+                    break
+                take = min(len(c_data) - c_off, end_b - cur + 1)
+                yield c_data[c_off:c_off + take]
+                cur += take
+
+        return _stream_gen()
+    except Exception:
+        response.status = 500
+        return b""
+
+
+def api_youtube_prepare_deck_a_v253():
+    """Prepares a YouTube track for playback in Deck A (either Full RAM/Cache <= limit_mb, or Chunked Stream > limit_mb)."""
     response.content_type = "application/json; charset=utf-8"
     try:
         body = json.loads(request.body.read().decode("utf-8") or "{}")
     except Exception:
         body = {}
-    query = str(body.get("query") or request.query.get("q") or "").strip()
-    if not query:
-        return json.dumps({"status": "error", "error": "Введите поисковый запрос"}, ensure_ascii=False)
+    vid = _normalize_yt_video_id_v252(str(body.get("id") or body.get("v") or body.get("url") or ""))
+    if not vid:
+        return json.dumps({"status": "error", "error": "Некорректный ID трека YouTube"}, ensure_ascii=False)
+    try:
+        limit_mb = float(body.get("limit_mb") if body.get("limit_mb") is not None else 300.0)
+    except Exception:
+        limit_mb = 300.0
 
-    _init_qjs_runtime_v266()
-    import yt_dlp
-    _patch_yt_dlp_internals_v266()
+    audio_pref = str(body.get("audio_pref") or request.query.get("audio_pref") or _YT_AUDIO_STREAM_PREF_V255 or "opus_251").strip().lower()
+    if audio_pref in ("opus_251", "abr_max", "aac_140", "wav_pcm"):
+        globals()["_YT_AUDIO_STREAM_PREF_V255"] = audio_pref
 
     try:
-        if query.startswith(("http://", "https://")) or re.match(r"^[A-Za-z0-9_-]{11}$", query):
-            meta = _extract_yt_full_v266(query)
+        meta = _extract_yt_full_v252(vid)
+        ba = _pick_yt_audio_by_pref_v255(meta, audio_pref)
+        if not ba:
+            return json.dumps({"status": "error", "error": "Аудиопоток не найден"}, ensure_ascii=False)
+
+        title = str(meta.get("title") or f"YouTube_{vid}").strip()
+        channel = str(meta.get("channel") or "YouTube").strip()
+        dur = int(meta.get("duration") or 0)
+        ext = "wav" if audio_pref == "wav_pcm" else str(ba.get("ext") or "webm")
+        sz_b = _probe_yt_stream_size_v253(ba)
+        sz_mb = round(sz_b / (1024.0 * 1024.0), 2) if sz_b > 0 else round((dur * 20.0) / 1024.0, 2)
+
+        safe_title = re.sub(r'[\\/*?:"<>|]', "_", title).strip()[:110] or f"YouTube_{vid}"
+        virt_fn = f"[YT] {safe_title} [{vid}].{ext}"
+
+        if limit_mb > 0 and sz_mb <= limit_mb:
+            local_raw, _ = _ensure_yt_audio_cached_v252(vid, audio_pref)
+            _register_yt_virtual_file_v253(virt_fn, local_raw)
+            return json.dumps({
+                "status": "ok",
+                "mode": "full_ram",
+                "id": vid,
+                "title": title,
+                "channel": channel,
+                "duration": dur,
+                "size_mb": sz_mb,
+                "audio_pref": audio_pref,
+                "format_id": ba.get("format_id"),
+                "abr": ba.get("abr"),
+                "filename": virt_fn,
+                "stream_url": "/api/media/" + urllib.parse.quote(virt_fn),
+            }, ensure_ascii=False)
+        else:
+            # Chunked streaming mode for tracks exceeding limit_mb (or when limit_mb == 0)
+            return json.dumps({
+                "status": "ok",
+                "mode": "chunked_stream",
+                "id": vid,
+                "title": title,
+                "channel": channel,
+                "duration": dur,
+                "size_mb": sz_mb,
+                "audio_pref": audio_pref,
+                "format_id": ba.get("format_id"),
+                "abr": ba.get("abr"),
+                "filename": f"[YT Поток] {safe_title} [{vid}]",
+                "stream_url": f"/api/youtube/range_proxy?v={vid}&kind=audio&audio_pref={audio_pref}",
+            }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+
+def api_youtube_engine_status_v252():
+    response.content_type = "application/json; charset=utf-8"
+    _init_qjs_runtime_v252()
+    return json.dumps({"status": "ok", "state": _YT_V252_UPDATE_STATE}, ensure_ascii=False)
+
+
+def api_youtube_update_engine_v252():
+    response.content_type = "application/json; charset=utf-8"
+    res = update_youtube_engine_from_official_repos_v252(force=True)
+    return json.dumps(res, ensure_ascii=False)
+
+
+def api_youtube_search_v252():
+    response.content_type = "application/json; charset=utf-8"
+    try:
+        body = json.loads(request.body.read().decode("utf-8") or "{}")
+    except Exception:
+        body = {}
+    q = str(body.get("query") or request.query.get("q") or "").strip()
+    mode = str(body.get("mode") or request.query.get("mode") or "music").strip().lower()
+    if not q:
+        return json.dumps({"status": "error", "error": "Введите поисковый запрос"}, ensure_ascii=False)
+
+    direct_vid = _normalize_yt_video_id_v252(q) if ("youtube.com" in q or "youtu.be" in q or len(q) == 11) else ""
+    if direct_vid and (" " not in q):
+        try:
+            meta = _extract_yt_full_v252(direct_vid)
+            dur = meta["duration"]
+            dur_s = f"{dur // 60}:{dur % 60:02d}" if dur > 0 else "LIVE"
             return json.dumps({
                 "status": "ok",
                 "results": [{
                     "id": meta["id"],
                     "title": meta["title"],
                     "channel": meta["channel"],
-                    "duration": meta["duration"],
-                    "duration_str": meta["duration_str"],
+                    "duration": dur,
+                    "duration_str": dur_s,
                     "thumbnail": meta["thumbnail"],
-                    "view_count": meta["view_count"],
+                    "url": f"https://www.youtube.com/watch?v={meta['id']}",
                 }],
             }, ensure_ascii=False)
+        except Exception:
+            pass
 
-        ydl_opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "extract_flat": True,
-            "skip_download": True,
-            "socket_timeout": 12,
-            "nocheckcertificate": True,
-        }
+    _init_qjs_runtime_v252()
+    import yt_dlp
+    search_q = f"{q} audio" if mode == "music" and "audio" not in q.lower() and "clip" not in q.lower() else q
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": True,
+        "skip_download": True,
+        "socket_timeout": 12,
+        "nocheckcertificate": True,
+    }
+    results = []
+    try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(f"ytsearch20:{query}", download=False)
+            info = ydl.extract_info(f"ytsearch20:{search_q}", download=False)
+            for e in (info.get("entries") or []):
+                if not e:
+                    continue
+                vid = _normalize_yt_video_id_v252(str(e.get("id") or e.get("url") or ""))
+                if not vid:
+                    continue
+                dur = int(float(e.get("duration") or 0))
+                dur_s = f"{dur // 60}:{dur % 60:02d}" if dur > 0 else "—"
+                thumbs = e.get("thumbnails") or []
+                thumb = str(thumbs[-1].get("url")) if thumbs and isinstance(thumbs[-1], dict) else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+                results.append({
+                    "id": vid,
+                    "title": str(e.get("title") or f"YouTube {vid}"),
+                    "channel": str(e.get("uploader") or e.get("channel") or "YouTube"),
+                    "duration": dur,
+                    "duration_str": dur_s,
+                    "thumbnail": thumb,
+                    "url": f"https://www.youtube.com/watch?v={vid}",
+                })
+    except Exception as err:
+        return json.dumps({"status": "error", "error": str(err)}, ensure_ascii=False)
 
-        entries = (info or {}).get("entries") or []
-        results = []
-        for e in entries:
-            if not e:
-                continue
-            vid = e.get("id") or ""
-            if not vid or len(vid) != 11:
-                continue
-            dur = int(e.get("duration") or 0)
-            h_num, rem = divmod(dur, 3600)
-            m_num, s_num = divmod(rem, 60)
-            dur_str = f"{h_num}:{m_num:02d}:{s_num:02d}" if h_num > 0 else (f"{m_num}:{s_num:02d}" if dur > 0 else "LIVE")
-            thumbs = e.get("thumbnails") or []
-            thumb_url = thumbs[-1].get("url") if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-            results.append({
-                "id": vid,
-                "title": e.get("title") or f"YouTube {vid}",
-                "channel": e.get("uploader") or e.get("channel") or "YouTube",
-                "duration": dur,
-                "duration_str": dur_str,
-                "thumbnail": thumb_url,
-                "view_count": e.get("view_count") or 0,
-            })
-        return json.dumps({"status": "ok", "results": results}, ensure_ascii=False)
-    except Exception as e:
-        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+    return json.dumps({"status": "ok", "results": results}, ensure_ascii=False)
 
 
-def api_youtube_resolve_v266():
-    """Resolves clean continuous stream URLs for YouTube Listen (audio-only) or Watch (video)."""
+def api_youtube_info_v252():
     response.content_type = "application/json; charset=utf-8"
     try:
         body = json.loads(request.body.read().decode("utf-8") or "{}")
     except Exception:
         body = {}
-    vid = _normalize_yt_video_id_v266(str(body.get("id") or body.get("v") or request.query.get("v") or ""))
-    pref_h = int(body.get("height") or request.query.get("h") or 720)
+    raw_u = str(body.get("url") or body.get("id") or request.query.get("v") or "").strip()
+    vid = _normalize_yt_video_id_v252(raw_u)
     if not vid:
-        return json.dumps({"status": "error", "error": "Пустой ID видео"}, ensure_ascii=False)
-
+        return json.dumps({"status": "error", "error": "Некорректная ссылка или ID YouTube"}, ensure_ascii=False)
     try:
-        meta = _extract_yt_full_v266(vid)
-        c_list = meta.get("combined_formats") or []
-        v_map = meta.get("video_by_height") or {}
-
-        # Проверяем, есть ли готовый объединённый поток (аудио+видео) для выбранного качества (например, 360p/720p)
-        matching_combined = None
-        for c in c_list:
-            if c.get("height") == pref_h or (pref_h <= 720 and c.get("height") and abs(c["height"] - pref_h) <= 120):
-                matching_combined = c
-                break
-
-        if matching_combined:
-            actual_h = matching_combined.get("height") or pref_h
-            video_url = f"/api/youtube/stream?v={vid}&kind=combined&h={actual_h}"
-            split_audio = False
-        elif pref_h in v_map or v_map:
-            chosen_v = _pick_yt_stream_target_v266(meta, "video", pref_h)
-            actual_h = (chosen_v or {}).get("height") or pref_h
-            video_url = f"/api/youtube/stream?v={vid}&kind=video&h={actual_h}"
-            split_audio = True
-        else:
-            actual_h = pref_h
-            video_url = f"/api/youtube/stream?v={vid}&kind=combined&h={actual_h}"
-            split_audio = False
-
-        audio_url = f"/api/youtube/stream?v={vid}&kind=audio"
+        meta = _extract_yt_full_v252(vid)
+        quals_out = [{"height": q["height"], "label": q["label"]} for q in (meta.get("qualities") or [])]
         return json.dumps({
             "status": "ok",
             "id": meta["id"],
             "title": meta["title"],
             "channel": meta["channel"],
             "duration": meta["duration"],
-            "duration_str": meta["duration_str"],
             "thumbnail": meta["thumbnail"],
-            "view_count": meta["view_count"],
-            "available_heights": meta["available_heights"],
-            "selected_height": actual_h,
-            "audio_stream_url": audio_url,
-            "video_stream_url": video_url,
-            "split_audio": split_audio,
+            "qualities": quals_out,
+            "audio_stream_url": f"/api/youtube/live_stream?v={vid}",
         }, ensure_ascii=False)
     except Exception as e:
         return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
 
 
-def api_youtube_continuous_stream_v266():
-    """
-    Pure-RAM single-connection HTTP 206 Partial Content stream proxy:
-    - 0 bytes written to SSD/flash storage during playback.
-    - Never modifies signed URL query string with &range= (uses standard HTTP Range header + native yt-dlp client headers).
-    - Auto-refreshes expired URL once on HTTP 403.
-    """
-    vid = _normalize_yt_video_id_v266(request.query.get("v") or request.query.get("id") or "")
-    kind = str(request.query.get("kind") or "audio").strip().lower()
-    pref_h = int(request.query.get("h") or 720)
+def api_youtube_live_stream_v252():
+    vid = _normalize_yt_video_id_v252(request.query.get("v") or request.query.get("id") or "")
     if not vid:
         response.status = 400
-        return b""
+        return "Invalid video ID"
+    try:
+        seek_sec = max(0.0, float(request.query.get("seek") or 0.0))
+    except Exception:
+        seek_sec = 0.0
 
-    range_hdr = str(request.headers.get("Range") or "").strip()
+    try:
+        local_raw, meta = _ensure_yt_audio_cached_v252(vid)
+        cache_dir = _get_yt_stream_cache_dir_v252()
+        ff = find_ffmpeg_binary()
 
-    for attempt in range(2):
-        try:
-            meta = _extract_yt_full_v266(vid, force_refresh=(attempt > 0))
-            fmt = _pick_yt_stream_target_v266(meta, kind, pref_h)
-            if not fmt or not fmt.get("url"):
-                response.status = 404
-                return b""
-
-            target_url = str(fmt["url"])
-            req_hdrs = dict(fmt.get("headers") or {})
-            if range_hdr:
-                req_hdrs["Range"] = range_hdr
-
-            ext = str(fmt.get("ext") or ("mp4" if kind != "audio" else "m4a")).lower()
-            if kind == "audio":
-                default_mime = "audio/mp4" if ext in ("m4a", "mp4") else "audio/webm"
+        if seek_sec <= 0.05 and local_raw.endswith((".m4a", ".mp3", ".aac", ".webm", ".opus", ".wav")):
+            if local_raw.endswith(".m4a"):
+                mime = "audio/mp4"
+            elif local_raw.endswith(".wav"):
+                mime = "audio/wav"
+            elif local_raw.endswith((".webm", ".opus")):
+                mime = "audio/webm"
             else:
-                default_mime = "video/webm" if ext == "webm" else "video/mp4"
+                mime = "audio/mpeg"
+            return static_file(os.path.basename(local_raw), root=os.path.dirname(local_raw), mimetype=mime)
 
-            upstream_req = urllib.request.Request(target_url, headers=req_hdrs, method=request.method)
-            upstream_resp = urllib.request.urlopen(upstream_req, timeout=20)
+        if ff:
+            out_seek_name = f"yt_seek_{vid}_{int(seek_sec * 10)}.mp3"
+            out_seek_path = os.path.join(cache_dir, out_seek_name)
+            if not (os.path.isfile(out_seek_path) and os.path.getsize(out_seek_path) > 8192):
+                cmd = [ff, "-y", "-hide_banner", "-loglevel", "error"]
+                if seek_sec > 0.05:
+                    cmd += ["-ss", f"{seek_sec:.2f}"]
+                cmd += ["-i", local_raw, "-vn", "-c:a", "libmp3lame", "-b:a", "320k", out_seek_path]
+                subprocess.run(cmd, timeout=45, check=False)
+            if os.path.isfile(out_seek_path) and os.path.getsize(out_seek_path) > 4096:
+                return static_file(out_seek_name, root=cache_dir, mimetype="audio/mpeg")
 
-            up_status = getattr(upstream_resp, "status", None) or upstream_resp.getcode() or (206 if range_hdr else 200)
-            c_type = upstream_resp.headers.get("Content-Type") or default_mime
-            c_len = upstream_resp.headers.get("Content-Length")
-            c_range = upstream_resp.headers.get("Content-Range")
-
-            response.status = int(up_status)
-            response.set_header("Content-Type", c_type)
-            response.set_header("Accept-Ranges", "bytes")
-            response.set_header("Cache-Control", "no-store")
-            if c_len:
-                response.set_header("Content-Length", str(c_len))
-            if c_range:
-                response.set_header("Content-Range", str(c_range))
-                response.status = 206
-
-            if request.method == "HEAD":
-                try:
-                    upstream_resp.close()
-                except Exception:
-                    pass
-                return b""
-
-            def _ram_pipe_gen(up_r):
-                try:
-                    while True:
-                        chunk = up_r.read(65536)
-                        if not chunk:
-                            break
-                        yield chunk
-                except Exception:
-                    pass
-                finally:
-                    try:
-                        up_r.close()
-                    except Exception:
-                        pass
-
-            return _ram_pipe_gen(upstream_resp)
-        except _yt_urlerror_v266.HTTPError as he:
-            if he.code in (401, 403, 410) and attempt == 0:
-                continue
-            response.status = int(he.code or 502)
-            return b""
-        except Exception:
-            if attempt == 0:
-                continue
-            response.status = 502
-            return b""
-    response.status = 502
-    return b""
+        return static_file(os.path.basename(local_raw), root=os.path.dirname(local_raw), mimetype="audio/mp4")
+    except Exception as e:
+        response.status = 500
+        return str(e)
 
 
-def api_youtube_save_to_player_v266():
-    """
-    Explicit download to local player (MUSIC_DIR) when user taps '💾 В .xFLAC', '💾 В M4A/Opus', or '📹 MP4'.
-    Uses a single sequential HTTP stream with native client headers (0% 403) and embeds cover art.
-    """
+def api_youtube_save_xflac_v252():
     response.content_type = "application/json; charset=utf-8"
     try:
         body = json.loads(request.body.read().decode("utf-8") or "{}")
     except Exception:
         body = {}
-    vid = _normalize_yt_video_id_v266(str(body.get("id") or body.get("v") or ""))
-    fmt_mode = str(body.get("format") or "xflac").strip().lower()  # 'xflac', 'audio_orig', 'mp4'
-    pref_h = int(body.get("height") or 720)
+    vid = _normalize_yt_video_id_v252(str(body.get("id") or body.get("v") or body.get("url") or ""))
     if not vid:
-        return json.dumps({"status": "error", "error": "Не указан ID ролика"}, ensure_ascii=False)
-
-    tmp_files = []
+        return json.dumps({"status": "error", "error": "Не указан ID трека YouTube"}, ensure_ascii=False)
     try:
-        load_multi_dirs_v71()
-        os.makedirs(MUSIC_DIR, exist_ok=True)
-        meta = _extract_yt_full_v266(vid)
-        title = str(meta.get("title") or f"YouTube_{vid}").strip()
-        channel = str(meta.get("channel") or "YouTube").strip()
-        safe_title = re.sub(r'[\\/:*?"<>|\[\]]+', "_", title).strip()[:140] or f"YouTube_{vid}"
+        local_raw, meta = _ensure_yt_audio_cached_v252(vid)
+        title = str(body.get("title") or meta.get("title") or f"YouTube_{vid}").strip()
+        channel = str(body.get("channel") or meta.get("channel") or "YouTube").strip()
+        thumb_url = str(meta.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
 
-        _YT_V266_DL_STATUS.update({"active": True, "vid": vid, "title": title, "pct": 3, "stage": "Подключение к потоку..."})
+        safe_name = re.sub(r'[\\/*?:"<>|]', "_", f"{channel} - {title}" if channel and channel.lower() not in title.lower() else title).strip()[:140]
+        if not safe_name:
+            safe_name = f"YouTube_{vid}"
 
-        def _download_single_stream_to_file(fmt_dict, dst_p, pct_start=5, pct_end=85):
-            for att in range(2):
-                try:
-                    u = str(fmt_dict["url"])
-                    h = dict(fmt_dict.get("headers") or {})
-                    req = urllib.request.Request(u, headers=h)
-                    with urllib.request.urlopen(req, timeout=25) as r, open(dst_p, "wb") as out_f:
-                        tot = int(r.headers.get("Content-Length") or fmt_dict.get("filesize") or 0)
-                        done = 0
-                        while True:
-                            blk = r.read(131072)
-                            if not blk:
-                                break
-                            out_f.write(blk)
-                            done += len(blk)
-                            if tot > 0:
-                                p = pct_start + int(((done / float(tot)) * (pct_end - pct_start)))
-                                _YT_V266_DL_STATUS["pct"] = min(pct_end, max(pct_start, p))
-                                _YT_V266_DL_STATUS["stage"] = f"Скачивание: {done // (1024*1024)} / {max(1, tot // (1024*1024))} МБ"
-                    if os.path.isfile(dst_p) and os.path.getsize(dst_p) > 4096:
-                        return dst_p
-                except _yt_urlerror_v266.HTTPError as he:
-                    if he.code in (401, 403) and att == 0:
-                        refreshed = _extract_yt_full_v266(vid, force_refresh=True)
-                        new_f = _pick_yt_stream_target_v266(refreshed, "audio" if fmt_dict.get("vcodec") == "none" else "video", pref_h)
-                        if new_f:
-                            fmt_dict = new_f
-                            continue
-                    raise
-            raise RuntimeError("Не удалось скачать поток")
+        # Always save audio tracks to the active music directory (not JennyVideo)
+        target_music_dir = MUSIC_DIR
+        if "jennyvideo" in str(target_music_dir).lower():
+            target_music_dir = DEFAULT_MUSIC_DIR
+        os.makedirs(target_music_dir, exist_ok=True)
+        out_xflac = os.path.join(target_music_dir, f"{safe_name}.xflac")
 
-        ff_bin = find_ffmpeg_binary()
+        ff = find_ffmpeg_binary()
+        if not ff:
+            return json.dumps({"status": "error", "error": "FFmpeg не найден"}, ensure_ascii=False)
 
-        if fmt_mode == "mp4":
-            c_list = meta.get("combined_formats") or []
-            comb = None
-            for c in c_list:
-                if c.get("height") == pref_h:
-                    comb = c
-                    break
-            if comb:
-                actual_h = comb.get("height") or pref_h
-                final_fn = f"{safe_title} [{actual_h}p].mp4"
-                final_path = os.path.join(MUSIC_DIR, final_fn)
-                tmp_v = os.path.join(MUSIC_DIR, f".yt_tmp_{vid}_{os.getpid()}.mp4")
-                tmp_files.append(tmp_v)
-                _download_single_stream_to_file(comb, tmp_v, 5, 95)
-                _yt_shutil_v266.move(tmp_v, final_path)
-            else:
-                v_fmt = _pick_yt_stream_target_v266(meta, "video", pref_h)
-                a_fmt = _pick_yt_stream_target_v266(meta, "audio", pref_h)
-                if not v_fmt or not a_fmt:
-                    raise RuntimeError("Видео- или аудиопоток не найден")
-                actual_h = v_fmt.get("height") or pref_h
-                tmp_v = os.path.join(MUSIC_DIR, f".yt_v_{vid}_{os.getpid()}.{v_fmt.get('ext') or 'mp4'}")
-                tmp_a = os.path.join(MUSIC_DIR, f".yt_a_{vid}_{os.getpid()}.{a_fmt.get('ext') or 'm4a'}")
-                tmp_out = os.path.join(MUSIC_DIR, f".yt_mux_{vid}_{os.getpid()}.mp4")
-                tmp_files.extend([tmp_v, tmp_a, tmp_out])
-                _download_single_stream_to_file(v_fmt, tmp_v, 5, 65)
-                _download_single_stream_to_file(a_fmt, tmp_a, 65, 88)
-                _YT_V266_DL_STATUS.update({"pct": 92, "stage": "Сборка MP4 контейнера..."})
-                a_codec = "copy" if str(a_fmt.get("ext") or "") in ("m4a", "mp4") else "aac"
-                subprocess.run(
-                    [ff_bin, "-y", "-i", tmp_v, "-i", tmp_a, "-c:v", "copy", "-c:a", a_codec, "-movflags", "+faststart", tmp_out],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600, check=True,
-                )
-                final_fn = f"{safe_title} [{actual_h}p].mp4"
-                final_path = os.path.join(MUSIC_DIR, final_fn)
-                _yt_shutil_v266.move(tmp_out, final_path)
-        else:
-            a_fmt = _pick_yt_stream_target_v266(meta, "audio", pref_h)
-            if not a_fmt:
-                raise RuntimeError("Аудиопоток не найден")
-            ext_a = str(a_fmt.get("ext") or "m4a")
-            tmp_a = os.path.join(MUSIC_DIR, f".yt_aud_{vid}_{os.getpid()}.{ext_a}")
-            tmp_files.append(tmp_a)
-            _download_single_stream_to_file(a_fmt, tmp_a, 5, 78)
+        cover_bytes = b""
+        try:
+            cover_bytes = _http_get_bytes_v252(thumb_url, timeout=10)
+        except Exception:
+            pass
 
-            if fmt_mode == "audio_orig":
-                out_ext = "m4a" if ext_a in ("m4a", "mp4") else "opus"
-                final_fn = f"{safe_title}.{out_ext}"
-                final_path = os.path.join(MUSIC_DIR, final_fn)
-                if out_ext == "m4a":
-                    tmp_m4a = os.path.join(MUSIC_DIR, f".yt_m4a_{vid}_{os.getpid()}.m4a")
-                    tmp_files.append(tmp_m4a)
-                    subprocess.run([ff_bin, "-y", "-i", tmp_a, "-vn", "-c:a", "copy", "-movflags", "+faststart", tmp_m4a], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
-                    if os.path.isfile(tmp_m4a) and os.path.getsize(tmp_m4a) > 4096:
-                        _yt_shutil_v266.move(tmp_m4a, final_path)
-                    else:
-                        _yt_shutil_v266.move(tmp_a, final_path)
-                else:
-                    subprocess.run([ff_bin, "-y", "-i", tmp_a, "-vn", "-c:a", "copy", final_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
-                    if not os.path.isfile(final_path) or os.path.getsize(final_path) < 4096:
-                        _yt_shutil_v266.move(tmp_a, final_path)
-            else:
-                _YT_V266_DL_STATUS.update({"pct": 84, "stage": "Декодирование в WAV PCM..."})
-                tmp_wav = os.path.join(MUSIC_DIR, f".yt_wav_{vid}_{os.getpid()}.wav")
-                tmp_files.append(tmp_wav)
-                subprocess.run(
-                    [ff_bin, "-y", "-i", tmp_a, "-vn", "-ac", "2", "-ar", "44100", "-sample_fmt", "s16", "-f", "wav", tmp_wav],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600, check=True,
-                )
-                _YT_V266_DL_STATUS.update({"pct": 92, "stage": "Упаковка в .xFLAC..."})
+        # 1) Decode to 16-bit 44.1kHz stereo WAV and encode genuine XFC3 .xflac via _encode_wav_to_xflac_bytes_v85
+        encoded_xfc_ok = False
+        tmp_wav = os.path.join(_get_yt_stream_cache_dir_v252(), f"yt_wav_{vid}.wav")
+        try:
+            cmd_wav = [
+                ff, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", local_raw,
+                "-vn", "-acodec", "pcm_s16le", "-ar", "44100", "-ac", "2",
+                "-f", "wav", tmp_wav,
+            ]
+            subprocess.run(cmd_wav, timeout=180, check=False)
+            if os.path.isfile(tmp_wav) and os.path.getsize(tmp_wav) > 4096:
                 with open(tmp_wav, "rb") as wf:
                     wav_bytes = wf.read()
                 xfc_bytes = _encode_wav_to_xflac_bytes_v85(wav_bytes, 2)
-                del wav_bytes
-                final_fn = f"{safe_title}.xflac"
-                final_path = os.path.join(MUSIC_DIR, final_fn)
-                with open(final_path, "wb") as xf:
-                    xf.write(xfc_bytes)
-                del xfc_bytes
-
-        # Вшиваем обложку YouTube в сохранённый локальный файл
-        try:
-            thumb_u = meta.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-            with urllib.request.urlopen(urllib.request.Request(thumb_u, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as tr:
-                cov_b = tr.read()
-                cov_m = tr.headers.get("Content-Type") or "image/jpeg"
-            if cov_b and len(cov_b) > 256:
-                _save_and_embed_track_cover_v251(final_path, cov_b, cov_m)
+                with open(out_xflac, "wb") as xf_out:
+                    xf_out.write(xfc_bytes)
+                encoded_xfc_ok = True
         except Exception:
-            pass
+            encoded_xfc_ok = False
+        finally:
+            try:
+                if os.path.exists(tmp_wav):
+                    os.remove(tmp_wav)
+            except Exception:
+                pass
 
-        sz_mb = round(os.path.getsize(final_path) / (1024.0 * 1024.0), 2)
+        # Fallback to standard .flac if track is huge or libxflac wasn't available
+        if not encoded_xfc_ok:
+            out_xflac = os.path.join(target_music_dir, f"{safe_name}.flac")
+            tmp_flac = os.path.join(_get_yt_stream_cache_dir_v252(), f"yt_tmp_{vid}.flac")
+            cmd_flac = [
+                ff, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", local_raw,
+                "-vn", "-c:a", "flac", "-compression_level", "5",
+                "-metadata", f"title={title}",
+                "-metadata", f"artist={channel}",
+                "-metadata", "album=YouTube Studio",
+                tmp_flac,
+            ]
+            subprocess.run(cmd_flac, timeout=180, check=False)
+            if os.path.isfile(tmp_flac) and os.path.getsize(tmp_flac) > 8192:
+                _safe_move_file_v253(tmp_flac, out_xflac)
+            else:
+                out_xflac = os.path.join(target_music_dir, f"{safe_name}.m4a")
+                shutil.copyfile(local_raw, out_xflac)
+
+        final_fn = os.path.basename(out_xflac)
+        if cover_bytes and "_save_and_embed_track_cover_v251" in globals():
+            try:
+                _save_and_embed_track_cover_v251(out_xflac, cover_bytes, "image/jpeg")
+            except Exception:
+                pass
+
         try:
             db = load_custom_tags_db_v74()
-            db[final_fn] = {"TITLE": title, "ARTIST": channel, "ALBUM": "YouTube", "GENRE": "YouTube"}
+            db[final_fn] = {"TITLE": title, "ARTIST": channel, "ALBUM": "YouTube Studio", "GENRE": "YouTube"}
             save_custom_tags_db_v74(db)
-            TRACK_META_CACHE_V71.pop(final_path, None)
-        except Exception:
-            pass
-        try:
-            record_jenny_hub_item_v242(
-                "youtube",
-                final_fn,
-                title=title,
-                subtitle=f"YouTube • {channel}",
-                size_mb=sz_mb,
-                extra={"id": vid, "format": fmt_mode},
-            )
+            TRACK_META_CACHE_V71.pop(out_xflac, None)
         except Exception:
             pass
 
-        _YT_V266_DL_STATUS.update({"active": False, "pct": 100, "stage": f"Сохранено: {final_fn}"})
+        try:
+            sz_mb = round(os.path.getsize(out_xflac) / (1024.0 * 1024.0), 2)
+            record_jenny_hub_item_v242("youtube", final_fn, title=title, subtitle=f"YouTube Audio • {channel}", size_mb=sz_mb)
+        except Exception:
+            pass
+
         return json.dumps({
             "status": "ok",
+            "path": out_xflac,
             "filename": final_fn,
-            "size_mb": sz_mb,
-            "is_video": fmt_mode == "mp4",
+            "title": title,
+            "channel": channel,
         }, ensure_ascii=False)
     except Exception as e:
-        _YT_V266_DL_STATUS.update({"active": False, "pct": 0, "stage": f"Ошибка: {e}"})
         return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
-    finally:
-        for tp in tmp_files:
-            if tp and os.path.exists(tp):
-                try:
-                    os.remove(tp)
-                except Exception:
-                    pass
 
 
-def api_island_yt_artwork_v266():
-    vid = _normalize_yt_video_id_v266(request.query.get("v") or "")
+def api_youtube_resolve_deck_b_v252():
+    response.content_type = "application/json; charset=utf-8"
+    try:
+        body = json.loads(request.body.read().decode("utf-8") or "{}")
+    except Exception:
+        body = {}
+    raw_u = str(body.get("url") or body.get("id") or body.get("v") or "").strip()
+    vid = _normalize_yt_video_id_v252(raw_u)
     if not vid:
-        response.status = 404
-        return b""
-    with _YT_V266_LOCK:
-        if vid in _YT_V266_ART_CACHE:
-            b_c, m_c = _YT_V266_ART_CACHE[vid]
-            response.content_type = m_c
-            return b_c
-    for u in (f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg", f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"):
+        return json.dumps({"status": "error", "error": "Некорректный ID видео YouTube"}, ensure_ascii=False)
+    pref_h = int(body.get("height") or body.get("quality") or 720)
+    try:
+        limit_mb = float(body.get("limit_mb") if body.get("limit_mb") is not None else 300.0)
+    except Exception:
+        limit_mb = 300.0
+
+    try:
+        meta = _extract_yt_full_v252(vid)
+        chosen, h_tag = _select_yt_quality_entry_v253(meta, pref_h)
+        est_mb = _estimate_yt_quality_size_mb_v253(meta, chosen)
+        cache_dir = _get_yt_stream_cache_dir_v252()
+        cached_mp4 = os.path.join(cache_dir, f"yt_deckb_{vid}_{h_tag}p.mp4")
+        already_cached = os.path.isfile(cached_mp4) and os.path.getsize(cached_mp4) > 65536
+
+        if already_cached or (limit_mb > 0 and est_mb <= limit_mb):
+            mp4_path, meta, actual_h = _ensure_yt_deckb_mp4_cached_v252(vid, preferred_height=pref_h)
+            fn = os.path.basename(mp4_path)
+            _register_yt_virtual_file_v253(fn, mp4_path)
+            media_url = "/api/media/" + urllib.parse.quote(fn)
+            return json.dumps({
+                "status": "ok",
+                "mode": "full_ram",
+                "id": vid,
+                "title": meta["title"],
+                "channel": meta["channel"],
+                "duration": meta["duration"],
+                "height": actual_h,
+                "size_mb": round(os.path.getsize(mp4_path) / (1024.0 * 1024.0), 2),
+                "filename": fn,
+                "local_path": mp4_path,
+                "virtual_path": mp4_path,
+                "stream_url": media_url,
+                "direct_url": media_url,
+                "mux_url": media_url,
+            }, ensure_ascii=False)
+        else:
+            # Chunked streaming mode for large videos (> limit_mb, e.g. 2-hour movies!)
+            # Start background cache preparation if disk space allows, while immediately returning seekable range_proxy stream!
+            stream_url = f"/api/youtube/range_proxy?v={vid}&kind=combined&h={h_tag}"
+            return json.dumps({
+                "status": "ok",
+                "mode": "chunked_stream",
+                "id": vid,
+                "title": meta["title"],
+                "channel": meta["channel"],
+                "duration": meta["duration"],
+                "height": h_tag,
+                "size_mb": round(est_mb, 2),
+                "filename": f"yt_stream_{vid}_{h_tag}p.mp4",
+                "local_path": stream_url,
+                "virtual_path": stream_url,
+                "stream_url": stream_url,
+                "direct_url": stream_url,
+                "mux_url": stream_url,
+            }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+
+def api_youtube_download_mp4_v252():
+    response.content_type = "application/json; charset=utf-8"
+    try:
+        body = json.loads(request.body.read().decode("utf-8") or "{}")
+    except Exception:
+        body = {}
+    raw_u = str(body.get("url") or body.get("id") or body.get("v") or "").strip()
+    vid = _normalize_yt_video_id_v252(raw_u)
+    if not vid:
+        return json.dumps({"status": "error", "error": "Не указан ID видео YouTube"}, ensure_ascii=False)
+    pref_h = int(body.get("height") or body.get("quality") or 720)
+    try:
+        mp4_cached, meta, actual_h = _ensure_yt_deckb_mp4_cached_v252(vid, preferred_height=pref_h)
+        title = str(meta.get("title") or f"YouTube_{vid}").strip()
+        safe_title = re.sub(r'[\\/*?:"<>|]', "_", title).strip()[:140] or f"YouTube_{vid}"
+
+        out_dirs = [
+            "/storage/emulated/0/JennyVideo",
+            "/storage/emulated/0/Movies/JennyPlayer",
+            "/storage/emulated/0/Download",
+            os.path.join(DEFAULT_MUSIC_DIR, "JennyVideo"),
+        ]
+        target_dir = out_dirs[-1]
+        for d in out_dirs:
+            try:
+                os.makedirs(d, exist_ok=True)
+                target_dir = d
+                break
+            except Exception:
+                continue
+
+        final_mp4 = os.path.join(target_dir, f"{safe_title} [{actual_h}p].mp4")
+        if os.path.abspath(mp4_cached) != os.path.abspath(final_mp4):
+            shutil.copyfile(mp4_cached, final_mp4)
+        sz_mb = round(os.path.getsize(final_mp4) / (1024.0 * 1024.0), 2)
         try:
-            req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=8) as r:
-                raw = r.read()
-                ct = r.headers.get("Content-Type") or "image/jpeg"
-            if raw and len(raw) > 256:
-                with _YT_V266_LOCK:
-                    if len(_YT_V266_ART_CACHE) > 32:
-                        _YT_V266_ART_CACHE.clear()
-                    _YT_V266_ART_CACHE[vid] = (raw, ct)
-                response.content_type = ct
-                response.set_header("Cache-Control", "max-age=600")
-                return raw
+            sync_downloaded_videos_to_library_v134(True)
         except Exception:
             pass
+        try:
+            record_jenny_hub_item_v242("youtube", os.path.basename(final_mp4), title=title, subtitle=f"YouTube Video • {actual_h}p", size_mb=sz_mb)
+        except Exception:
+            pass
+        return json.dumps({
+            "status": "ok",
+            "path": final_mp4,
+            "filename": os.path.basename(final_mp4),
+            "size_mb": sz_mb,
+            "height": actual_h,
+            "title": title,
+        }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+
+def api_island_yt_artwork_v252():
+    vid = _normalize_yt_video_id_v252(request.query.get("v") or request.query.get("id") or "")
+    if not vid:
+        response.status = 404
+        return ""
+    cache_dir = _get_yt_stream_cache_dir_v252()
+    jpg_path = os.path.join(cache_dir, f"yt_art_{vid}.jpg")
+    if not (os.path.isfile(jpg_path) and os.path.getsize(jpg_path) > 1024):
+        for t_url in (f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg", f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"):
+            try:
+                raw = _http_get_bytes_v252(t_url, timeout=8)
+                if raw and len(raw) > 1024:
+                    with open(jpg_path, "wb") as f:
+                        f.write(raw)
+                    break
+            except Exception:
+                continue
+    if os.path.isfile(jpg_path) and os.path.getsize(jpg_path) > 1024:
+        return static_file(os.path.basename(jpg_path), root=cache_dir, mimetype="image/jpeg")
     response.status = 404
-    return b""
+    return ""
 
 
-_override_bottle_route_v212("/api/youtube/engine_status", "GET", api_youtube_engine_status_v266)
-_override_bottle_route_v212("/api/youtube/update_engine", "POST", api_youtube_update_engine_v266)
-_override_bottle_route_v212("/api/youtube/search", "POST", api_youtube_search_v266)
-_override_bottle_route_v212("/api/youtube/resolve", "POST", api_youtube_resolve_v266)
-_override_bottle_route_v212("/api/youtube/stream", "GET", api_youtube_continuous_stream_v266)
-_override_bottle_route_v212("/api/youtube/stream", "HEAD", api_youtube_continuous_stream_v266)
-_override_bottle_route_v212("/api/youtube/save_track", "POST", api_youtube_save_to_player_v266)
-_override_bottle_route_v212("/api/island/yt_artwork", "GET", api_island_yt_artwork_v266)
+_override_bottle_route_v212('/api/youtube/engine_status', 'GET', api_youtube_engine_status_v252)
+_override_bottle_route_v212('/api/youtube/update_engine', 'POST', api_youtube_update_engine_v252)
+_override_bottle_route_v212('/api/youtube/search', 'POST', api_youtube_search_v252)
+_override_bottle_route_v212('/api/youtube/search', 'GET', api_youtube_search_v252)
+_override_bottle_route_v212('/api/youtube/info', 'POST', api_youtube_info_v252)
+_override_bottle_route_v212('/api/youtube/info', 'GET', api_youtube_info_v252)
+_override_bottle_route_v212('/api/youtube/live_stream', 'GET', api_youtube_live_stream_v252)
+_override_bottle_route_v212('/api/youtube/range_proxy', 'GET', api_youtube_range_proxy_v253)
+_override_bottle_route_v212('/api/youtube/range_proxy', 'HEAD', api_youtube_range_proxy_v253)
+_override_bottle_route_v212('/api/youtube/prepare_deck_a', 'POST', api_youtube_prepare_deck_a_v253)
+_override_bottle_route_v212('/api/youtube/save_xflac', 'POST', api_youtube_save_xflac_v252)
+_override_bottle_route_v212('/api/youtube/resolve_deck_b', 'POST', api_youtube_resolve_deck_b_v252)
+_override_bottle_route_v212('/api/youtube/download', 'POST', api_youtube_download_mp4_v252)
+_override_bottle_route_v212('/api/island/yt_artwork', 'GET', api_island_yt_artwork_v252)
 
-threading.Thread(target=_init_qjs_runtime_v266, daemon=True).start()
+
+def _startup_yt_engine_bg_v252():
+    try:
+        _init_qjs_runtime_v252()
+        time.sleep(8.0)
+        eng_dir = _get_yt_engine_dir_v252()
+        st_file = os.path.join(eng_dir, "engine_state.json")
+        last_chk = 0.0
+        if os.path.isfile(st_file):
+            try:
+                with open(st_file, "r", encoding="utf-8") as f:
+                    st = json.load(f)
+                    last_chk = float(st.get("last_check_ts") or 0.0)
+            except Exception:
+                last_chk = 0.0
+        # Auto-update in background if never updated or older than 12 hours
+        if (time.time() - last_chk) > 12 * 3600:
+            update_youtube_engine_from_official_repos_v252(force=False)
+    except Exception:
+        pass
+
+
+threading.Thread(target=_startup_yt_engine_bg_v252, daemon=True).start()
+# ================= END [FIX-YOUTUBE-COMPLETE-V252] =================
+

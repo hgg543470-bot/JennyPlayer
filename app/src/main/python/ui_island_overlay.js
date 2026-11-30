@@ -446,10 +446,12 @@
 
         if (typeof window.playTrack === 'function' && !window.playTrack._v245Hooked) {
             var origPlayTrack = window.playTrack;
-            window.playTrack = function() {
+            window.playTrack = function(fnArg, ctxArg) {
                 window._endOfQueueReachedV247 = false;
-                window._islandActiveModeV245 = 'music';
-                window._lastActiveMediaSourceV243 = 'deckA';
+                var isYtCall = Boolean(ctxArg === 'youtube' || String(fnArg || '').indexOf('[YT') === 0);
+                window._isYoutubeDeckAActiveV253 = isYtCall;
+                window._islandActiveModeV245 = isYtCall ? 'youtube' : 'music';
+                window._lastActiveMediaSourceV243 = isYtCall ? 'youtube' : 'deckA';
                 window._islandExplicitModeTsV245 = Date.now();
                 var res = origPlayTrack.apply(this, arguments);
                 setTimeout(function() { window.syncPermanentForegroundNotificationV212(true); }, 100);
@@ -579,8 +581,8 @@
             return '';
         }
         if (m === 'youtube') {
-            var ytSt = window._ytPlayerStateV266;
-            var vidYt = (ytSt && ytSt.currentId) || '';
+            var audYt = window._khStateV88 && window._khStateV88.previewAudio;
+            var vidYt = (audYt && audYt._ytVideoIdV252) || window._lastYtVideoIdV252 || '';
             if (vidYt) {
                 return 'http://127.0.0.1:8080/api/island/yt_artwork?v=' + encodeURIComponent(vidYt);
             }
@@ -738,7 +740,7 @@
         if (!modal) {
             modal = document.createElement('div');
             modal.id = 'jennyIslandImagePickerModalV250';
-            modal.style.cssText = 'position:fixed;inset:0;background:rgba(3,5,9,0.88);backdrop-filter:blur(8px);z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:12px;';
+            modal.style.cssText = 'position:fixed;inset:0;background:rgba(3,5,9,0.88);backdrop-filter:blur(8px);z-index:2147483200;display:flex;align-items:center;justify-content:center;padding:12px;';
             modal.innerHTML =
                 '<div style="width:100%;max-width:460px;max-height:86vh;background:#090d14;border:1.5px solid #a371f7;border-radius:14px;box-shadow:0 0 28px rgba(163,113,247,0.35);display:flex;flex-direction:column;overflow:hidden;">' +
                     '<div style="padding:11px 13px;background:linear-gradient(90deg,rgba(163,113,247,0.22),rgba(88,166,255,0.16));border-bottom:1px solid #262c36;display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
@@ -866,8 +868,7 @@
 
         var now = Date.now();
         var snap = window.getActiveSourcesSnapshotV243();
-        var ytPlaying = Boolean(typeof window.isYtStreamPlayingV266 === 'function' && window.isYtStreamPlayingV266());
-        var isActuallyPlaying = Boolean(snap.anyPlaying || ytPlaying);
+        var isActuallyPlaying = snap.anyPlaying;
 
         var torSnap = window._torLiveDaemonSnapV128 || [];
         var activeTorCnt = 0, sumKbps = 0, sumDoneB = 0, sumLenB = 0;
@@ -881,17 +882,19 @@
         });
         var torPct = sumLenB > 0 ? Math.min(99, Math.floor((sumDoneB * 100) / sumLenB)) : 0;
 
+        var isYtDeckA = Boolean(window._isYoutubeDeckAActiveV253 || String(window.currentPlayingTrack || '').indexOf('[YT') === 0);
+        var isYtExt = Boolean(snap.extAud && (snap.extAud._ytVideoIdV252 || snap.extAud._previewOwnerModalV241 === 'jennyYoutubeStudioModalV230' || String(snap.extAud._pagePath || '').indexOf('yt:') === 0));
         var activeMode = window._islandActiveModeV245 || 'music';
         var recentExplicitSwitch = (now - (window._islandExplicitModeTsV245 || 0) < 2500);
         if (!recentExplicitSwitch) {
-            if (ytPlaying) {
-                activeMode = 'youtube';
-                window._islandActiveModeV245 = 'youtube';
-                window._lastActiveMediaSourceV243 = 'youtube';
-            } else if (snap.radioPlaying) {
+            if (snap.radioPlaying) {
                 activeMode = 'radio';
                 window._islandActiveModeV245 = 'radio';
                 window._lastActiveMediaSourceV243 = 'radio';
+            } else if ((snap.extPlaying && isYtExt) || (snap.deckAPlaying && isYtDeckA)) {
+                activeMode = 'youtube';
+                window._islandActiveModeV245 = 'youtube';
+                window._lastActiveMediaSourceV243 = 'youtube';
             } else if (snap.extPlaying) {
                 activeMode = 'soundcloud';
                 window._islandActiveModeV245 = 'soundcloud';
@@ -901,16 +904,6 @@
                 window._islandActiveModeV245 = 'music';
                 window._lastActiveMediaSourceV243 = snap.deckAPlaying ? 'deckA' : 'deckB';
             }
-        }
-
-        if (activeMode === 'youtube') {
-            isActuallyPlaying = ytPlaying;
-        } else if (activeMode === 'radio') {
-            isActuallyPlaying = Boolean(snap.radioPlaying);
-        } else if (activeMode === 'soundcloud') {
-            isActuallyPlaying = Boolean(snap.extPlaying);
-        } else if (activeMode === 'music') {
-            isActuallyPlaying = Boolean(snap.deckAPlaying || snap.deckBPlaying);
         }
 
         var titleParts = [];
@@ -924,19 +917,41 @@
         var posSec = 0, durSec = 0, spd = 1.0;
         var isRevA = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
 
-        if (activeMode === 'youtube' && ytPlaying) {
-            var ytSt = window._ytPlayerStateV266 || {};
-            titleParts.push(stripLeadingEmojisV247(ytSt.currentTitle || 'YouTube'));
-            if (!window._islandExportStatusV247) {
-                var modeLbl = (ytSt.activeType === 'video') ? ('Видео ' + (ytSt.selectedHeight || 720) + 'p') : 'Аудиопоток';
-                subParts.push(stripLeadingEmojisV247((ytSt.currentChannel || 'YouTube') + ' • ' + modeLbl));
-            }
-            durSec = (typeof window.getYtStreamTotalDurSecV266 === 'function') ? window.getYtStreamTotalDurSecV266() : 0;
-            posSec = (typeof window.getYtStreamCurrentSecV266 === 'function') ? window.getYtStreamCurrentSecV266() : 0;
-        } else if (snap.radioPlaying && activeMode === 'radio') {
+        if (snap.radioPlaying) {
             var rName = stripLeadingEmojisV247(window.resolveCurrentRadioTitleV243());
             titleParts.push(rName);
             subParts.push((window._radioStateV91 && window._radioStateV91.isRecording) ? 'Запись эфира • Прямой поток' : 'Прямой радиоэфир');
+        } else if (snap.deckAPlaying && isYtDeckA) {
+            var ytMetaA = window._lastYtTrackMetaV252 || {};
+            var cleanYtA = stripLeadingEmojisV247(ytMetaA.title || String(window.currentPlayingTrack || '').replace(/^\[YT[^\]]*\]\s*/, '').replace(/\s*\[[A-Za-z0-9_-]{11}\]\.[a-z0-9]+$/i, ''));
+            titleParts.push(cleanYtA || 'YouTube');
+            if (!window._islandExportStatusV247) {
+                subParts.push(stripLeadingEmojisV247(ytMetaA.channel ? ('YouTube • ' + ytMetaA.channel) : 'YouTube • Дека А'));
+            }
+            durSec = (window.studioBuffer && window.studioBuffer.duration > 0)
+                ? window.studioBuffer.duration
+                : ((snap.player && isFinite(snap.player.duration) && snap.player.duration > 0 && snap.player.duration < 864000)
+                    ? snap.player.duration
+                    : Number(window._ytKnownDeckADurationV253 || ytMetaA.duration || 0));
+            var rawPosYtA = (typeof window.getTruePlaybackTimeV74_2 === 'function' && window.studioBuffer)
+                ? window.getTruePlaybackTimeV74_2()
+                : ((snap.player && isFinite(snap.player.currentTime)) ? snap.player.currentTime : 0);
+            var rawSpdYtA = (typeof window.getActiveTargetSpeedV59 === 'function')
+                ? window.getActiveTargetSpeedV59()
+                : ((snap.player && snap.player.playbackRate) || 1.0);
+            posSec = (isRevA && durSec > 0) ? Math.max(0, durSec - rawPosYtA) : rawPosYtA;
+            spd = isRevA ? -Math.abs(rawSpdYtA) : Math.abs(rawSpdYtA);
+        } else if (snap.extPlaying && isYtExt) {
+            var ytTitle = stripLeadingEmojisV247(snap.extAud._ytTitleV252 || window._lastExternalTitleV243 || 'YouTube');
+            var ytChan = stripLeadingEmojisV247(snap.extAud._ytChannelV252 || 'YouTube Music');
+            titleParts.push(ytTitle);
+            if (!window._islandExportStatusV247) subParts.push(ytChan);
+            durSec = (typeof window.getEffectiveYtTotalDurSecV252 === 'function')
+                ? window.getEffectiveYtTotalDurSecV252(snap.extAud)
+                : (isFinite(snap.extAud.duration) ? snap.extAud.duration : 0);
+            posSec = (typeof window.getEffectiveYtCurrentSecV252 === 'function')
+                ? window.getEffectiveYtCurrentSecV252(snap.extAud)
+                : (isFinite(snap.extAud.currentTime) ? snap.extAud.currentTime : 0);
         } else if (snap.extPlaying) {
             titleParts.push(resolveCurrentScTitleV245());
             if (!window._islandExportStatusV247) subParts.push('SoundCloud');
@@ -984,14 +999,27 @@
 
         if (!isActuallyPlaying) {
             if (activeMode === 'youtube') {
-                var ytStP = window._ytPlayerStateV266 || {};
-                var fbYt = (ytStP.results && ytStP.results[ytStP.currentIdx || 0]) || null;
-                var pTitle = stripLeadingEmojisV247(ytStP.currentTitle || (fbYt && fbYt.title) || 'YouTube Studio');
-                var pChan = stripLeadingEmojisV247(ytStP.currentChannel || (fbYt && fbYt.channel) || 'Выберите ролик или трек');
-                titleParts = [pTitle];
-                if (!window._islandExportStatusV247) subParts = [ytStP.currentId ? ('На паузе • ' + pChan) : pChan];
-                durSec = (typeof window.getYtStreamTotalDurSecV266 === 'function') ? window.getYtStreamTotalDurSecV266() : Number((fbYt && fbYt.duration) || 0);
-                posSec = (typeof window.getYtStreamCurrentSecV266 === 'function') ? window.getYtStreamCurrentSecV266() : 0;
+                var pausedYtMeta = window._lastYtTrackMetaV252 || ((window._ytStudioStateV252 && Array.isArray(window._ytStudioStateV252.results) && window._ytStudioStateV252.results.length > 0) ? window._ytStudioStateV252.results[0] : null);
+                var pausedYtTitle = stripLeadingEmojisV247((snap.extAud && snap.extAud._ytTitleV252) || (pausedYtMeta && pausedYtMeta.title) || 'YouTube Studio & Music');
+                titleParts = [pausedYtTitle];
+                if (!window._islandExportStatusV247) {
+                    subParts = [pausedYtMeta ? ('YouTube на паузе • ' + (pausedYtMeta.channel || 'YouTube')) : 'Выберите трек или клип в YouTube Studio'];
+                }
+                if (isYtDeckA) {
+                    durSec = (window.studioBuffer && window.studioBuffer.duration > 0)
+                        ? window.studioBuffer.duration
+                        : ((snap.player && isFinite(snap.player.duration) && snap.player.duration > 0 && snap.player.duration < 864000)
+                            ? snap.player.duration
+                            : Number(window._ytKnownDeckADurationV253 || (pausedYtMeta && pausedYtMeta.duration) || 0));
+                    posSec = (typeof window.getTruePlaybackTimeV74_2 === 'function' && window.studioBuffer)
+                        ? window.getTruePlaybackTimeV74_2()
+                        : ((snap.player && isFinite(snap.player.currentTime)) ? snap.player.currentTime : 0);
+                } else if (snap.extAud && isYtExt) {
+                    durSec = (typeof window.getEffectiveYtTotalDurSecV252 === 'function') ? window.getEffectiveYtTotalDurSecV252(snap.extAud) : 0;
+                    posSec = (typeof window.getEffectiveYtCurrentSecV252 === 'function') ? window.getEffectiveYtCurrentSecV252(snap.extAud) : 0;
+                } else if (pausedYtMeta && Number(pausedYtMeta.duration) > 0) {
+                    durSec = Number(pausedYtMeta.duration);
+                }
             } else if (activeMode === 'radio') {
                 titleParts.push(stripLeadingEmojisV247(window.resolveCurrentRadioTitleV243()));
                 if (!window._islandExportStatusV247) subParts.push('Радиоэфир на паузе');
@@ -1130,24 +1158,25 @@
             return;
         }
 
-        // Скачивание текущего трека YouTube в плеер (.xFLAC) по нажатию кнопки Скачать на красной плашке
+        // [FIX-YOUTUBE-COMPLETE-V252] Скачивание текущего трека YouTube в .xFLAC по нажатию кнопки Скачать на красной плашке
         if (c === 'yt_download') {
             if (curMode !== 'youtube') return;
-            if (typeof window.downloadCurrentYtToPlayerV266 === 'function') {
-                window._islandExportStatusV247 = 'Скачивание в .xFLAC...';
-                window.syncPermanentForegroundNotificationV212(true);
-                try {
-                    await window.downloadCurrentYtToPlayerV266();
+            var ytIdx = (typeof window._lastYtTrackIdxV252 === 'number' && window._lastYtTrackIdxV252 >= 0) ? window._lastYtTrackIdxV252 : 0;
+            window._islandExportStatusV247 = 'Сохранение в .xFLAC...';
+            window.syncPermanentForegroundNotificationV212(true);
+            try {
+                if (typeof window.saveYtItemAsXflacV252 === 'function') {
+                    await window.saveYtItemAsXflacV252(ytIdx, null);
                     window._islandExportStatusV247 = 'Сохранено в плеер!';
-                } catch (e) {
-                    window._islandExportStatusV247 = 'Ошибка скачивания';
                 }
-                window.syncPermanentForegroundNotificationV212(true);
-                setTimeout(function() {
-                    window._islandExportStatusV247 = '';
-                    window.syncPermanentForegroundNotificationV212(true);
-                }, 2800);
+            } catch (e) {
+                window._islandExportStatusV247 = 'Ошибка сохранения';
             }
+            window.syncPermanentForegroundNotificationV212(true);
+            setTimeout(function() {
+                window._islandExportStatusV247 = '';
+                window.syncPermanentForegroundNotificationV212(true);
+            }, 2800);
             return;
         }
 
@@ -1230,14 +1259,14 @@
         // Перемотка ползунком (с учётом обратного воспроизведения isReversed и потоков YouTube / SoundCloud!)
         if (c === 'seek') {
             var targetSec = Math.max(0, parseFloat(a) || 0);
-            if (curMode === 'youtube') {
-                if (typeof window.seekYtStreamToSecV266 === 'function') {
-                    window.seekYtStreamToSecV266(targetSec);
+            var isYtSeek = Boolean(curMode === 'youtube' || window._isYoutubeDeckAActiveV253 || (snap.extAud && (snap.extAud._ytVideoIdV252 || snap.extAud._previewOwnerModalV241 === 'jennyYoutubeStudioModalV230')));
+            if (isYtSeek) {
+                if (typeof window.seekYoutubeStreamToSecV252 === 'function') {
+                    window.seekYoutubeStreamToSecV252(snap.extAud, targetSec);
+                } else if (snap.player) {
+                    try { snap.player.currentTime = targetSec; } catch (e) {}
                 }
-                window.syncPermanentForegroundNotificationV212(true);
-                return;
-            }
-            if ((curMode === 'soundcloud' || snap.extPlaying) && snap.extAud) {
+            } else if ((curMode === 'soundcloud' || snap.extPlaying) && snap.extAud) {
                 if (typeof window.seekSoundCloudStreamToSecV250 === 'function') {
                     window.seekSoundCloudStreamToSecV250(snap.extAud, targetSec);
                 } else if (isFinite(snap.extAud.duration) && snap.extAud.duration > 0 && typeof window.seekKhMiniPlayerV90 === 'function') {
@@ -1276,7 +1305,6 @@
             syncInAppModalsForModeV245(mode);
 
             if (mode === 'music') {
-                if (typeof window.pauseYtStreamV266 === 'function') window.pauseYtStreamV266();
                 if (snap.radioPlaying && typeof window.stopFlacRadioStreamV91 === 'function') {
                     window.stopFlacRadioStreamV91();
                 }
@@ -1292,7 +1320,6 @@
                     window.togglePlay();
                 }
             } else if (mode === 'radio') {
-                if (typeof window.pauseYtStreamV266 === 'function') window.pauseYtStreamV266();
                 if (snap.deckAPlaying && typeof window.pauseMainPlayerForOstV90 === 'function') {
                     window.pauseMainPlayerForOstV90();
                 } else if (snap.deckAPlaying && typeof window.togglePlay === 'function') {
@@ -1304,7 +1331,6 @@
                 window._lastActiveMediaSourceV243 = 'radio';
                 startOrResumeOriginalRadioV245();
             } else if (mode === 'soundcloud') {
-                if (typeof window.pauseYtStreamV266 === 'function') window.pauseYtStreamV266();
                 if (snap.deckAPlaying && typeof window.pauseMainPlayerForOstV90 === 'function') {
                     window.pauseMainPlayerForOstV90();
                 } else if (snap.deckAPlaying && typeof window.togglePlay === 'function') {
@@ -1327,7 +1353,6 @@
                 if (snap.extPlaying && typeof window.toggleKhMiniPlayPauseV90 === 'function') {
                     window.toggleKhMiniPlayPauseV90();
                 }
-                window._lastActiveMediaSourceV243 = 'youtube';
             }
             setTimeout(function() { window.syncPermanentForegroundNotificationV212(true); }, 100);
             return;
@@ -1335,17 +1360,36 @@
 
         if (curMode === 'youtube') {
             window._lastActiveMediaSourceV243 = 'youtube';
+            var ytList = (window._ytStudioStateV252 && window._ytStudioStateV252.results) || [];
+            var curYtIdx = (typeof window._lastYtTrackIdxV252 === 'number' && window._lastYtTrackIdxV252 >= 0) ? window._lastYtTrackIdxV252 : 0;
+            var ytPlayingNow = Boolean(snap.extPlaying || (snap.deckAPlaying && window._isYoutubeDeckAActiveV253));
             if (c === 'next' || c === 'prev') {
-                if (typeof window.stepYtStreamTrackV266 === 'function') {
-                    window.stepYtStreamTrackV266(c === 'next' ? 1 : -1);
+                if (ytList.length > 0 && typeof window.playYtStudioItemByIndexV252 === 'function') {
+                    var nextYtIdx = (curYtIdx + (c === 'next' ? 1 : -1) + ytList.length) % ytList.length;
+                    window.playYtStudioItemByIndexV252(nextYtIdx, null);
                 }
                 return;
             }
-            if (c === 'play' || c === 'pause' || c === 'toggle') {
-                if (typeof window.toggleYtStreamPlayPauseV266 === 'function') {
-                    window.toggleYtStreamPlayPauseV266(c);
+            if (c === 'pause' || (c === 'toggle' && ytPlayingNow)) {
+                if (window._isYoutubeDeckAActiveV253 && typeof window.togglePlay === 'function') {
+                    window.togglePlay();
+                } else if (snap.extAud) {
+                    try { snap.extAud.pause(); } catch (e) {}
                 }
-                setTimeout(function() { window.syncPermanentForegroundNotificationV212(true); }, 100);
+                setTimeout(function() { window.syncPermanentForegroundNotificationV212(true); }, 80);
+                return;
+            }
+            if (c === 'play' || (c === 'toggle' && !ytPlayingNow)) {
+                if (window._isYoutubeDeckAActiveV253 && window.currentPlayingTrack && typeof window.togglePlay === 'function') {
+                    window.togglePlay();
+                } else if (snap.extAud && snap.extAud._ytVideoIdV252) {
+                    snap.extAud.play().catch(function() {});
+                } else if (ytList.length > 0 && typeof window.playYtStudioItemByIndexV252 === 'function') {
+                    window.playYtStudioItemByIndexV252(curYtIdx, null);
+                } else if (typeof window.openYoutubeStudioModalV230 === 'function') {
+                    window.openYoutubeStudioModalV230('music');
+                }
+                setTimeout(function() { window.syncPermanentForegroundNotificationV212(true); }, 120);
                 return;
             }
             window.syncPermanentForegroundNotificationV212(true);

@@ -87,8 +87,11 @@
         if (cfg.opt_autoRms) {
             var tRms = parseFloat(cfg.val_autoRms);
             if (isNaN(tRms)) tRms = -10;
+            var vd = window.videoDeckV131;
+            var hasBuf = Boolean(vd && vd.studioBuffer);
             if (tRms > -12) {
-                var vr = (tRms + 12) * 0.75;
+                var mult = hasBuf ? 0.75 : 0.25;
+                var vr = (tRms + 12) * mult;
                 if (vr > 0.05) hotDb += vr;
             }
         }
