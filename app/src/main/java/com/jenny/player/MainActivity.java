@@ -1736,6 +1736,17 @@ public class MainActivity extends AppCompatActivity {
     private void startPythonServer() {
         if (!Python.isStarted()) {
             Python.start(new AndroidPlatform(this));
+            try {
+                String nd = getApplicationInfo().nativeLibraryDir;
+                String fd = getFilesDir().getAbsolutePath();
+                com.chaquo.python.PyObject pyEnv = Python.getInstance().getModule("os").get("environ");
+                pyEnv.callAttr("__setitem__", "JENNY_NATIVE_DIR", nd);
+                pyEnv.callAttr("__setitem__", "JENNY_FILES_DIR", fd);
+                pyEnv.callAttr("__setitem__", "FFMPEG_BINARY", new File(nd, "libffmpeg.so").getAbsolutePath());
+                pyEnv.callAttr("__setitem__", "XFLAC_LIB_PATH", new File(nd, "libxflac.so").getAbsolutePath());
+                String curPath = pyEnv.callAttr("get", "PATH", "").toString();
+                pyEnv.callAttr("__setitem__", "PATH", nd + ":" + fd + ":" + curPath);
+            } catch (Throwable ignored) {}
             new Thread(() -> {
                 try {
                     Python.getInstance().getModule("player").callAttr("start_server");
