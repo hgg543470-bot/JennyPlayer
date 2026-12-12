@@ -3308,7 +3308,7 @@
         if (!vid || !st) return;
 
         var isRevMode = Boolean(vd.isReversed || window.isReversedDeckB || (window.scrubStateDeckB && window.scrubStateDeckB.isPhysicallyReversed));
-        var isActuallyPlaying = (!st.userPaused && (window._vidPlayIntentV132 || (!vid.paused && !vid.ended))) || isRevMode;
+        var isActuallyPlaying = !st.userPaused && Boolean(window._vidPlayIntentV132 || (!vid.paused && !vid.ended) || isRevMode);
         if (st.userPaused || !isActuallyPlaying) {
             var curDeckBModeV263 = (window._isYoutubeDeckBActiveV262 || String(st.currentUrl || '').indexOf('/api/youtube/') !== -1 || String(st.currentTitle || '').indexOf('[YT') === 0) ? 'youtube' : 'music';
             if (typeof window.pauseOtherIslandModesV263 === 'function') {
@@ -5740,7 +5740,7 @@
                 var key = window.getVideoResumeKeyV135(titleStr, streamUrl);
                 if (key && map && map[key]) {
                     delete map[key];
-                    localStorage.setItem('jenny_video_resume_v135', JSON.stringify(map));
+                    localStorage.setItem('ytm_video_resume_map_v135', JSON.stringify(map));
                 }
             }
         } catch (e) {}
@@ -6794,6 +6794,13 @@
                     var candBwd = curPiece - bwd * stepDir;
                     if (candBwd >= 0 && candBwd < numPieces && pieceMap[candBwd] === 0 && failCounts[candBwd] < 4) {
                         return { idx: candBwd, count: 1, urgent: false };
+                    }
+                }
+                // 3) Once ±1 min around cursor is ready, fill remaining pieces in background so Buffer #3/#4 complete 100%
+                for (var off = 1; off < numPieces; off++) {
+                    var candSeq = (curPiece + off * stepDir + numPieces * 2) % numPieces;
+                    if (pieceMap[candSeq] === 0 && failCounts[candSeq] < 4) {
+                        return { idx: candSeq, count: 1, urgent: false };
                     }
                 }
                 return null;

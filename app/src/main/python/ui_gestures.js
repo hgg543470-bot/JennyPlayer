@@ -230,6 +230,7 @@ initTop = r.top;
 
 stage.addEventListener('touchmove', (e) => {
 const st = window._vidStateV130;
+if (e.target && (e.target.closest('input') || e.target.closest('button'))) return;
 // Блокируем старые обработчики яркости/громкости и JS-перетаскивания оверлея!
 e.stopImmediatePropagation();
 if (st.desktopOverlay || st.isLocked) return;

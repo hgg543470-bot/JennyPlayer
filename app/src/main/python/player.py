@@ -4552,11 +4552,12 @@ def _get_native_lib_dirs_v140():
     except Exception:
         pass
 
-    # 3. Через любые штатные функции поиска .so в player.py
-    for fn_name, fn_obj in list(globals().items()):
-        if callable(fn_obj) and ("native" in fn_name.lower() or "so" in fn_name.lower()):
+    # 3. Через штатные функции поиска .so в player.py
+    for fn_name in ("find_jtorrent_binary_v96", "find_omnitorrent_binary_v96"):
+        fn_obj = globals().get(fn_name)
+        if callable(fn_obj):
             try:
-                probe = fn_obj("libomnitorrent.so")
+                probe = fn_obj()
                 if isinstance(probe, str) and os.path.isfile(probe):
                     d = os.path.dirname(probe)
                     if d not in dirs:
@@ -7764,7 +7765,7 @@ def _probe_torrent_partial_file_duration_v214(raw_src: str) -> float:
                 pass
             ff_bin = find_ffmpeg_binary()
             pr = subprocess.run(
-                [ff_bin, '-hide_banner', '-seekable', '0', '-probesize', '262144', '-analyzeduration', '400000', '-i', local_p],
+                [ff_bin, '-hide_banner', '-probesize', '262144', '-analyzeduration', '400000', '-i', local_p],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=2.0
             )
             raw = (pr.stderr or "") + (pr.stdout or "")
@@ -7830,7 +7831,7 @@ def api_video_pcm_meta_v216():
         if dur_sec <= 1.0:
             ff_bin = find_ffmpeg_binary()
             pr = subprocess.run(
-                [ff_bin, '-hide_banner', '-seekable', '0', '-probesize', '262144', '-analyzeduration', '400000', '-i', src_input],
+                [ff_bin, '-hide_banner', '-probesize', '262144', '-analyzeduration', '400000', '-i', src_input],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=4
             )
             raw = (pr.stderr or "") + (pr.stdout or "")
@@ -8823,6 +8824,43 @@ def _estimate_duration_from_torrent_meta_v218(h_low: str, f_idx: int) -> float:
     return 0.0
 
 
+def _locate_p2p_file_with_completion_v263(h_low: str, f_idx: int) -> tuple:
+    """Возвращает (local_path, is_complete_bool, file_length_bytes, completed_bytes)."""
+    h_clean = (h_low or "").strip().lower()
+    local_p, _, _, _ = _locate_downloaded_p2p_file_v163("", h_clean, f_idx)
+    f_len = 0
+    f_done = 0
+    is_comp = False
+    found_in_daemon = False
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{_JTORRENT_PORT_V96}/status", timeout=0.8) as sr:
+            st_obj = json.loads(_safe_decode_bytes_v218(sr.read()))
+        for tor in (st_obj.get("torrents") or []):
+            if (tor.get("hash") or "").strip().lower() == h_clean:
+                for fobj in (tor.get("files") or []) + (tor.get("all_files") or []):
+                    if int(fobj.get("index", -1)) == int(f_idx):
+                        found_in_daemon = True
+                        f_len = int(fobj.get("length") or fobj.get("size") or 0)
+                        f_done = int(fobj.get("completed") or 0)
+                        is_comp = bool(fobj.get("done") or (f_len > 0 and f_done >= f_len))
+                        if not local_p:
+                            fp_cand = (fobj.get("full_path") or fobj.get("path") or "").strip()
+                            if fp_cand and os.path.isfile(fp_cand):
+                                local_p = fp_cand
+                        break
+                break
+    except Exception:
+        pass
+    if not found_in_daemon and local_p and os.path.isfile(local_p):
+        try:
+            f_len = os.path.getsize(local_p)
+            f_done = f_len
+            is_comp = (f_len > 65536)
+        except Exception:
+            pass
+    return local_p, is_comp, f_len, f_done
+
+
 def _probe_torrent_partial_file_duration_v218(raw_src: str) -> tuple:
     """Возвращает (duration_sec, audio_streams_count, file_size_bytes)."""
     src = (raw_src or "").strip()
@@ -8833,6 +8871,17 @@ def _probe_torrent_partial_file_duration_v218(raw_src: str) -> tuple:
     sz_bytes = 0
 
     if not src.startswith('/api/torrent/stream/'):
+        if '/api/youtube/' in src or src.startswith('yt://') or '[YT' in src:
+            try:
+                m_yt = re.search(r'(?:[?&](?:v|id)=|yt://|\[)([A-Za-z0-9_-]{11})', src)
+                yt_vid = m_yt.group(1) if m_yt else ""
+                if yt_vid and "_YT_V252_META_CACHE" in globals():
+                    c_entry = _YT_V252_META_CACHE.get(yt_vid)
+                    c_dur = float((c_entry.get("data") or {}).get("duration") or 0.0) if isinstance(c_entry, dict) else 0.0
+                    if c_dur > 1.0:
+                        return round(c_dur, 2), 1, 0
+            except Exception:
+                pass
         real_p = _resolve_any_media_path_v218(src)
         if real_p and os.path.isfile(real_p):
             try:
@@ -8844,7 +8893,7 @@ def _probe_torrent_partial_file_duration_v218(raw_src: str) -> tuple:
                 d_bin = 0.0
             ff_bin = find_ffmpeg_binary()
             _, out_s, err_s = _safe_run_cmd_text_v218(
-                [ff_bin, '-hide_banner', '-seekable', '0', '-probesize', '262144', '-analyzeduration', '400000', '-i', real_p],
+                [ff_bin, '-hide_banner', '-probesize', '262144', '-analyzeduration', '400000', '-i', real_p],
                 timeout_sec=2.5
             )
             raw = err_s + out_s
@@ -8871,7 +8920,7 @@ def _probe_torrent_partial_file_duration_v218(raw_src: str) -> tuple:
 
     # 1. Проверяем локальный файл в torrents_tmp / JennyVideo
     try:
-        local_p, _, f_total, _ = _locate_downloaded_p2p_file_v163("", h_low, f_idx)
+        local_p, _, f_total, _ = _locate_p2p_file_with_completion_v263(h_low, f_idx)
         if f_total and f_total > 0:
             sz_bytes = int(f_total)
         if local_p and os.path.isfile(local_p) and os.path.getsize(local_p) >= 65536:
@@ -8886,7 +8935,7 @@ def _probe_torrent_partial_file_duration_v218(raw_src: str) -> tuple:
                 pass
             ff_bin = find_ffmpeg_binary()
             _, out_s, err_s = _safe_run_cmd_text_v218(
-                [ff_bin, '-hide_banner', '-seekable', '0', '-probesize', '262144', '-analyzeduration', '400000', '-i', local_p],
+                [ff_bin, '-hide_banner', '-probesize', '262144', '-analyzeduration', '400000', '-i', local_p],
                 timeout_sec=2.0
             )
             raw = err_s + out_s
@@ -9069,7 +9118,7 @@ def api_video_live_remux_v218():
 
             # Если файл уже скачан на 100% на диск — читаем его напрямую с диска (мгновенная перемотка в любую точку!)
             try:
-                local_p, is_comp, f_len, f_done = _locate_downloaded_p2p_file_v163("", h_low, f_idx)
+                local_p, is_comp, f_len, f_done = _locate_p2p_file_with_completion_v263(h_low, f_idx)
                 if local_p and os.path.isfile(local_p) and (is_comp or (f_len > 0 and f_done >= f_len)):
                     src_input = local_p
             except Exception:
@@ -9289,7 +9338,7 @@ def api_video_live_remux_v219():
             _boost_torrent_file_and_pieces_v218(h_low, f_idx, ratio=ratio, sync_start=True)
 
             try:
-                local_p, is_comp, f_len, f_done = _locate_downloaded_p2p_file_v163("", h_low, f_idx)
+                local_p, is_comp, f_len, f_done = _locate_p2p_file_with_completion_v263(h_low, f_idx)
                 if local_p and os.path.isfile(local_p) and (is_comp or (f_len > 0 and f_done >= f_len)):
                     src_input = local_p
             except Exception:
@@ -9464,9 +9513,6 @@ def api_video_reverse_remux_v219():
                         pass
                 _ACTIVE_REMUX_PROCS_BY_KEY_V214.pop(k_existing, None)
 
-    # Если в live_remux попал потоковый YouTube-муксер (/api/youtube/live_mux_v253),
-    # НИКОГДА не оборачиваем его во второй внешний FFmpeg (иначе труба pipe:1 читается с 0:00!),
-    # а вызываем api_youtube_live_mux_v253 напрямую с переданным start_sec!
     if '/api/youtube/live_mux_v253' in str(src):
         try:
             q_part = str(src).split('?', 1)[1] if '?' in str(src) else ''
@@ -9476,7 +9522,7 @@ def api_video_reverse_remux_v219():
             if yt_v and 'api_youtube_live_mux_v253' in globals():
                 request.query['v'] = yt_v
                 request.query['h'] = str(yt_h)
-                request.query['start'] = f"{start_sec:.2f}"
+                request.query['start'] = f"{seg_start:.2f}"
                 return api_youtube_live_mux_v253()
         except Exception:
             pass
@@ -9492,7 +9538,7 @@ def api_video_reverse_remux_v219():
             except Exception:
                 f_idx = 0
             try:
-                local_p, is_comp, f_len, f_done = _locate_downloaded_p2p_file_v163("", h_low, f_idx)
+                local_p, is_comp, f_len, f_done = _locate_p2p_file_with_completion_v263(h_low, f_idx)
                 if local_p and os.path.isfile(local_p) and (is_comp or (f_len > 0 and f_done >= f_len)):
                     src_input = local_p
             except Exception:
@@ -9620,20 +9666,15 @@ def _prune_rev_ram_cache_v223(keep_src=None, keep_aidx=None, max_completed_items
 
 
 def _resolve_rev_src_input_v223(src, seg_start):
-    # Если в live_remux попал потоковый YouTube-муксер (/api/youtube/live_mux_v253),
-    # НИКОГДА не оборачиваем его во второй внешний FFmpeg (иначе труба pipe:1 читается с 0:00!),
-    # а вызываем api_youtube_live_mux_v253 напрямую с переданным start_sec!
-    if '/api/youtube/live_mux_v253' in str(src):
+    if '/api/youtube/live_mux_v253' in str(src) or '/api/youtube/range_proxy' in str(src):
         try:
             q_part = str(src).split('?', 1)[1] if '?' in str(src) else ''
             q_map = urllib.parse.parse_qs(q_part)
             yt_v = (q_map.get('v') or q_map.get('id') or [''])[0]
             yt_h = int((q_map.get('h') or ['1080'])[0] or 1080)
-            if yt_v and 'api_youtube_live_mux_v253' in globals():
-                request.query['v'] = yt_v
-                request.query['h'] = str(yt_h)
-                request.query['start'] = f"{start_sec:.2f}"
-                return api_youtube_live_mux_v253()
+            if yt_v:
+                port = globals().get('_INTERNAL_STREAM_PORT_V238', 8080)
+                return f"http://127.0.0.1:{port}/api/youtube/range_proxy?v={yt_v}&kind=video&h={yt_h}"
         except Exception:
             pass
 
@@ -9648,7 +9689,7 @@ def _resolve_rev_src_input_v223(src, seg_start):
             except Exception:
                 f_idx = 0
             try:
-                local_p, is_comp, f_len, f_done = _locate_downloaded_p2p_file_v163("", h_low, f_idx)
+                local_p, is_comp, f_len, f_done = _locate_p2p_file_with_completion_v263(h_low, f_idx)
                 if local_p and os.path.isfile(local_p) and (is_comp or (f_len > 0 and f_done >= f_len)):
                     src_input = local_p
             except Exception:
@@ -9995,9 +10036,6 @@ def start_server():
         cleanup_stale_temps(MUSIC_DIR)
     print("🎧 АВТОНОМНЫЙ ПЛЕЕР ЗАПУЩЕН НА ПОРТУ 8080")
     run(host='127.0.0.1', port=8080, quiet=True, server='waitress', threads=64)
-
-if __name__ == "__main__":
-    start_server()
 
 # ==============================================================================
 # === ▶️🧠 JENNY V230..V233 (#328): EMBEDDED YT-DLP + VISITORDATA INNERTUBE + LIVE MIRROR FALLBACK + .SO QUALITY ENGINE ===
@@ -12429,7 +12467,7 @@ def api_video_live_remux_v240():
             _boost_torrent_file_and_pieces_v218(h_low, f_idx, ratio=ratio, sync_start=True)
 
             try:
-                local_p, is_comp, f_len, f_done = _locate_downloaded_p2p_file_v163("", h_low, f_idx)
+                local_p, is_comp, f_len, f_done = _locate_p2p_file_with_completion_v263(h_low, f_idx)
                 if local_p and os.path.isfile(local_p) and (is_comp or (f_len > 0 and f_done >= f_len)):
                     src_input = local_p
             except Exception:
@@ -16172,9 +16210,11 @@ def _load_yt_tasks_disk_v259():
         for t in tasks:
             sub_s = str(t.get("sub_info") or "")
             enc_s = str(t.get("encoder_info") or "")
-            if t.get("active") or (t.get("phase") == "crashed" and ("(100%)" in sub_s or "100% завершена" in enc_s)):
+            ph_s = str(t.get("phase") or "")
+            is_actually_done = (ph_s == "done") or (int(t.get("pct") or 0) >= 100 and ph_s != "transcode") or ("успешно" in enc_s) or ("завершил сборку" in enc_s)
+            if t.get("active") or (ph_s == "crashed" and is_actually_done):
                 t["active"] = False
-                if "(100%)" in sub_s or "100% завершена" in enc_s or int(t.get("pct") or 0) >= 100:
+                if is_actually_done:
                     t["phase"] = "done"
                     t["pct"] = 100
                     t["dl_pct"] = 100
@@ -16285,8 +16325,9 @@ def api_youtube_progress_v256():
                 age = now_ts - float(t.get("updated_ts") or now_ts)
                 sub_s = str(t.get("sub_info") or "")
                 enc_s = str(t.get("encoder_info") or "")
-                # Авто-исправление «зависших» задач, которые уже скачались на 100%, но остались active=True
-                if age > 20.0 and ("(100%)" in sub_s or "100% завершена" in enc_s):
+                ph_s = str(t.get("phase") or "")
+                # Авто-исправление «зависших» задач закачки, которые уже скачались на 100%, но не перешли в transcode
+                if age > 20.0 and ph_s != "transcode" and ("(100%)" in sub_s or "100% завершена" in enc_s):
                     t["active"] = False
                     t["phase"] = "done"
                     t["pct"] = 100
@@ -16821,10 +16862,12 @@ def _ensure_yt_deckb_mp4_cached_v252(vid: str, preferred_height: int = 2160) -> 
             _run_ffmpeg_with_live_progress_v259(
                 cmd_fb, mux_tmp, dur_v, vid, meta.get("title") or vid, "video", f"Перекодирование H.264 {h_tag}p", timeout_sec=1800
             )
-        try:
-            os.remove(v_tmp)
-        except Exception:
-            pass
+        for tmp_f in (v_tmp, a_tmp):
+            try:
+                if os.path.exists(tmp_f):
+                    os.remove(tmp_f)
+            except Exception:
+                pass
         if os.path.isfile(mux_tmp) and os.path.getsize(mux_tmp) > 65536:
             _safe_move_file_v253(mux_tmp, out_mp4)
             out_sz_mb = round(os.path.getsize(out_mp4) / (1024.0 * 1024.0), 2)
@@ -16945,6 +16988,7 @@ def _fetch_yt_range_chunk_cached_v253(url: str, hdrs: dict, chunk_idx: int, tota
         return b""
     key = (url, chunk_idx)
     wait_ev = None
+    is_owner = False
     with _YT_RANGE_CHUNK_LOCK_V253:
         if key in _YT_RANGE_CHUNK_CACHE_V253:
             return _YT_RANGE_CHUNK_CACHE_V253[key]
@@ -16952,18 +16996,8 @@ def _fetch_yt_range_chunk_cached_v253(url: str, hdrs: dict, chunk_idx: int, tota
             wait_ev = _YT_RANGE_INFLIGHT_V263[key]
         else:
             wait_ev = threading.Event()
-            _YT_RANGE_INFLIGHT_V263[key] = wait_ev
-
-    if not wait_ev.is_set() and _YT_RANGE_INFLIGHT_V263.get(key) is wait_ev:
-        # Check if we are the owner that just created wait_ev vs a waiter
-        pass
-    # Determine ownership cleanly
-    is_owner = False
-    with _YT_RANGE_CHUNK_LOCK_V253:
-        if key in _YT_RANGE_CHUNK_CACHE_V253:
-            return _YT_RANGE_CHUNK_CACHE_V253[key]
-        if not getattr(wait_ev, "_claimed_v263", False):
             wait_ev._claimed_v263 = True
+            _YT_RANGE_INFLIGHT_V263[key] = wait_ev
             is_owner = True
 
     if not is_owner:

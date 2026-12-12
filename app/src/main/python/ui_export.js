@@ -399,21 +399,21 @@ function bufferToWav(abuffer, len) {
 // 🎛️ ПАТЧ V69.1: СТРОГИЙ СПИСОК ЗВУКОВЫХ DSP-ЭФФЕКТОВ В 2 СТОЛБИКА (БЕЗ ТЕМ И UI-НАСТРОЕК)
 
 window.DSP_EXPORT_EFFECTS_V69 = [
-    { key: 'opt_autoCeiling',  domId: 'chk_autoCeiling',  label: '🛡️ Авто-Мастер-Потолок' },
-    { key: 'opt_cleanFir',     domId: 'chk_cleanFir',     label: '✨ Драйв Чистый FIR (dB)' },
-    { key: 'opt_midPhase',     domId: 'chk_midPhase',     label: '🎯 Фаза СЧ Вокал (dB)' },
-    { key: 'opt_midQ',         domId: 'chk_midQ',         label: '📐 Ширина СЧ купола (%)' },
-    { key: 'opt_deEsser',      domId: 'chk_deEsser',      label: '🐍 Де-эссер ВЧ (dB)' },
-    { key: 'opt_autoRms',      domId: 'chk_autoRms',      label: '⚡ Авто-RMS Цель (dB)' },
-    { key: 'opt_subMono',      domId: 'chk_subMono',      label: '🧲 Моно-Саббас (Hz)' },
-    { key: 'opt_stereoWidth',  domId: 'chk_stereoWidth',  label: '🎭 Стерео-Ширина (%)' },
-    { key: 'opt_punch',        domId: 'chk_punch',        label: '🥁 Панч-Хлыст (dB)' },
-    { key: 'opt_binaural',     domId: 'chk_binaural',     label: '🎧 Бинаурал-Колонки (%)' },
-    { key: 'firEnabled',       domId: 'firToggle',        label: '✨ FIR Сатуратор (Импульс)' },
-    { key: 'eqEnabled',        domId: 'eqToggle',         label: '🎚️ Эквалайзер (5 полос)' },
-    { key: 'limiterEnabled',   domId: 'limiterToggle',    label: '🛡️ Лимитер / Компрессор' },
-    { key: 'multiBandEnabled', domId: 'multiBandToggle',  label: '🎛️ 3-полосный кроссовер (Разделение частот)' },
-    { key: 'phaseFixEnabled',  domId: 'phaseFixToggle',   label: '🎯 Фазовый фокус (Выравнивание вокала 3D)' }
+    { key: 'opt_masterCeil',   domId: 'cfg_opt_masterCeil',   label: '🛡️ Авто-Мастер-Потолок' },
+    { key: 'opt_cleanFir',     domId: 'cfg_opt_cleanFir',     label: '✨ Драйв Чистый FIR (dB)' },
+    { key: 'opt_midPhase',     domId: 'cfg_opt_midPhase',     label: '🎯 Фаза СЧ Вокал (dB)' },
+    { key: 'opt_midQ',         domId: 'cfg_opt_midQ',         label: '📐 Ширина СЧ купола (%)' },
+    { key: 'opt_deEsser',      domId: 'cfg_opt_deEsser',      label: '🐍 Де-эссер ВЧ (dB)' },
+    { key: 'opt_autoRms',      domId: 'cfg_opt_autoRms',      label: '⚡ Авто-RMS Цель (dB)' },
+    { key: 'opt_monoBass',     domId: 'cfg_opt_monoBass',     label: '🧲 Моно-Саббас (Hz)' },
+    { key: 'opt_msWidth',      domId: 'cfg_opt_msWidth',      label: '🎭 Стерео-Ширина (%)' },
+    { key: 'opt_punch',        domId: 'cfg_opt_punch',        label: '🥁 Панч-Хлыст (dB)' },
+    { key: 'opt_crossfeed',    domId: 'cfg_opt_crossfeed',    label: '🎧 Бинаурал-Колонки (%)' },
+    { key: 'firEnabled',       domId: 'cfg_firEnabled',       label: '✨ FIR Сатуратор (Импульс)' },
+    { key: 'eqEnabled',        domId: 'cfg_eqEnabled',        label: '🎚️ Эквалайзер (5 полос)' },
+    { key: 'limiterEnabled',   domId: 'cfg_limiterEnabled',   label: '🛡️ Лимитер / Компрессор' },
+    { key: 'multiBandEnabled', domId: 'cfg_multiBandEnabled', label: '🎛️ 3-полосный кроссовер (Разделение частот)' },
+    { key: 'phaseFixEnabled',  domId: 'cfg_phaseFix',         label: '🎯 Фазовый фокус (Выравнивание вокала 3D)' }
 ];
 
 window.getGearboxSummaryV69 = function() {
@@ -710,7 +710,7 @@ window.selectExportSampleRateV86 = function(sr) {
         b.style.color = act ? '#ffffff' : '#8b949e';
         b.style.fontWeight = act ? 'bold' : 'normal';
     });
-    if (typeof window.updateExportModalSummaryBtnV69 === 'function') window.updateExportModalSummaryBtnV69();
+    if (typeof window.updateExportConfirmBtnLabelV79 === 'function') window.updateExportConfirmBtnLabelV79();
 };
 
 window.selectExportBitDepthV157 = function(bd) {
@@ -726,7 +726,7 @@ window.selectExportBitDepthV157 = function(bd) {
         b.style.color = act ? '#ffffff' : '#8b949e';
         b.style.fontWeight = act ? 'bold' : 'normal';
     });
-    if (typeof window.updateExportModalSummaryBtnV69 === 'function') window.updateExportModalSummaryBtnV69();
+    if (typeof window.updateExportConfirmBtnLabelV79 === 'function') window.updateExportConfirmBtnLabelV79();
 };
 
 window.bindSrAndBdButtonsV161 = function() {

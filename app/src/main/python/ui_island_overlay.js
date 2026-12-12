@@ -495,6 +495,28 @@
             window.playTrack._v245Hooked = true;
         }
 
+        if (typeof window.togglePlayV75_2 === 'function' && !window.togglePlayV75_2._v263IslandHooked) {
+            var origTogglePlayA = window.togglePlayV75_2;
+            var wrappedTogglePlayA = function(ev) {
+                var wasPlayingA = (typeof window.isDeckAActuallyPlayingV232 === 'function') ? window.isDeckAActuallyPlayingV232() : false;
+                if (!wasPlayingA) {
+                    window._islandPauseOptimisticUntilV263 = 0;
+                    var isYtTrkA = Boolean(window._isYoutubeDeckAActiveV253 || isYtTaggedNameV262(window.currentPlayingTrack));
+                    window._islandActiveModeV245 = isYtTrkA ? 'youtube' : 'music';
+                    window._lastActiveMediaSourceV243 = isYtTrkA ? 'youtube' : 'deckA';
+                    window._islandExplicitModeTsV245 = Date.now();
+                    if (typeof window.pauseOtherIslandModesV263 === 'function') {
+                        try { window.pauseOtherIslandModesV263(isYtTrkA ? 'youtube' : 'music', 'deckA'); } catch (e) {}
+                    }
+                }
+                return origTogglePlayA.apply(this, arguments);
+            };
+            wrappedTogglePlayA._v263IslandHooked = true;
+            window.togglePlayV75_2 = wrappedTogglePlayA;
+            window.togglePlay = wrappedTogglePlayA;
+            window.togglePlayPause = wrappedTogglePlayA;
+        }
+
         if (typeof window.openJennyVideoPlayerV130 === 'function' && !window.openJennyVideoPlayerV130._v262IslandHooked) {
             var origOpenVidIsland = window.openJennyVideoPlayerV130;
             window.openJennyVideoPlayerV130 = function(streamUrl, titleStr, opts) {
@@ -643,7 +665,7 @@
         var vd = window.videoDeckV131 || {};
         if (!st || !st.active) return;
         var isRevB = Boolean(vd.isReversed || window.isReversedDeckB || (window.scrubStateDeckB && window.scrubStateDeckB.isPhysicallyReversed));
-        var isPlayingB = (!st.userPaused && (window._vidPlayIntentV132 || (vid && !vid.paused && !vid.ended))) || isRevB;
+        var isPlayingB = !st.userPaused && Boolean(window._vidPlayIntentV132 || (vid && !vid.paused && !vid.ended) || isRevB);
         if (isPlayingB && typeof window.toggleVideoPlayPauseV130 === 'function') {
             try { window.toggleVideoPlayPauseV130(); } catch (e) {}
         }
@@ -1568,7 +1590,7 @@
                 } else {
                     try { snap.extAud.currentTime = targetSec; } catch (e) {}
                 }
-            } else if (snap.deckBPlaying && ! isYtDeckBCmd && (!snap.deckAPlaying || isYtDeckACmd) && snap.vid) {
+            } else if (((snap.deckBPlaying && !isYtDeckBCmd) || (snap.stVid && snap.stVid.active && !isYtDeckBCmd && window._lastActiveMediaSourceV243 === 'deckB')) && (!snap.deckAPlaying || isYtDeckACmd) && snap.vid) {
                 if (typeof window.seekDeckBAndPlayerSyncedV212 === 'function') {
                     window.seekDeckBAndPlayerSyncedV212(targetSec, false, true);
                 } else {
@@ -1617,6 +1639,7 @@
         }
 
         if (curMode === 'youtube') {
+            var prevYtSource = window._lastActiveMediaSourceV243;
             window._islandActiveModeV245 = 'youtube';
             window._islandExplicitModeTsV245 = Date.now();
             window._lastActiveMediaSourceV243 = 'youtube';
@@ -1655,7 +1678,7 @@
             }
             if (c === 'play' || (c === 'toggle' && !ytPlayingNow)) {
                 window._islandPauseOptimisticUntilV263 = 0;
-                if (isYtDeckBCmd && snap.stVid && snap.stVid.active && (!isYtDeckACmd || window._lastActiveMediaSourceV243 === 'deckB')) {
+                if (isYtDeckBCmd && snap.stVid && snap.stVid.active && (!isYtDeckACmd || prevYtSource === 'deckB')) {
                     window.pauseOtherIslandModesV263('youtube', 'deckB');
                     if (typeof window.toggleVideoPlayPauseV130 === 'function') {
                         window.toggleVideoPlayPauseV130();
@@ -1748,7 +1771,9 @@
         var localBPlayingCmd = Boolean(snap.deckBPlaying && !isYtDeckBCmd);
         var localAPlayingCmd = Boolean(snap.deckAPlaying && !isYtDeckACmd);
         var localAnyPlayingCmd = Boolean(localAPlayingCmd || localBPlayingCmd);
-        window._lastActiveMediaSourceV243 = (localBPlayingCmd && !localAPlayingCmd) ? 'deckB' : 'deckA';
+        if (localAnyPlayingCmd) {
+            window._lastActiveMediaSourceV243 = (localBPlayingCmd && !localAPlayingCmd) ? 'deckB' : 'deckA';
+        }
 
         if (c === 'next') {
             window._islandPauseOptimisticUntilV263 = 0;

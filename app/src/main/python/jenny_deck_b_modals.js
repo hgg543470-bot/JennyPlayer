@@ -1124,6 +1124,7 @@
     window.saveDeckBDspModRowV359 = function(key, btnEl, ev) {
         window.onDeckBDspModChangeV359(key, ev);
         saveAndRebuildDeckB(true);
+        try { localStorage.setItem('ytm_video_deck_config_v131', JSON.stringify(getDeckBConfig())); } catch (e) {}
         if (btnEl) {
             var old = btnEl.innerHTML;
             btnEl.innerHTML = '✅';
@@ -1134,7 +1135,7 @@
     window.loadDeckBDspModRowV359 = function(key, btnEl, ev) {
         var cfg = getDeckBConfig();
         try {
-            var saved = JSON.parse(localStorage.getItem('ytm_video_deck_config_v131') || '{}');
+            var saved = JSON.parse(localStorage.getItem('ytm_video_deck_config_v131') || localStorage.getItem('ytm_video_config') || '{}');
             if (saved['opt_' + key] !== undefined) cfg['opt_' + key] = Boolean(saved['opt_' + key]);
             if (saved['val_' + key] !== undefined) cfg['val_' + key] = parseFloat(saved['val_' + key]);
         } catch (e) {}
@@ -1326,6 +1327,7 @@
     window.saveDeckBSingleV359 = function(cat, key, elId) {
         window.updateDeckBSettingsFromDOMV359();
         saveAndRebuildDeckB(true);
+        try { localStorage.setItem('ytm_video_deck_config_v131', JSON.stringify(getDeckBConfig())); } catch (e) {}
         var el = document.getElementById(elId);
         if (el && el.nextElementSibling) {
             var btn = el.nextElementSibling;
@@ -1337,7 +1339,7 @@
 
     window.loadDeckBSingleV359 = function(cat, key, elId) {
         try {
-            var saved = JSON.parse(localStorage.getItem('ytm_video_deck_config_v131') || '{}');
+            var saved = JSON.parse(localStorage.getItem('ytm_video_deck_config_v131') || localStorage.getItem('ytm_video_config') || '{}');
             var val = (cat === 'main') ? saved[key] : (saved[cat] && saved[cat][key]);
             var el = document.getElementById(elId);
             if (el && val !== undefined) {

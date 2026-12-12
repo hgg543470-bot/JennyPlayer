@@ -325,7 +325,10 @@
                 });
             }
             window._torStatusInFlightV238 = _origFetchV238(input, init)
-                .then(function(resp) { return resp.text(); })
+                .then(function(resp) {
+                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    return resp.text();
+                })
                 .then(function(rawTxt) {
                     window._torStatusInFlightV238 = null;
                     window._torStatusCachedTextV238 = rawTxt;

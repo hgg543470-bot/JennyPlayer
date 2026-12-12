@@ -30,16 +30,17 @@ typedef struct {
 #define SUBBLOCK_SIZE 256
 
 typedef struct { uint8_t* data; size_t size, cap; } ByteVec;
-static inline void bv_init(ByteVec* v, size_t c) { v->size = 0; v->cap = c ? c : 1024; v->data = (uint8_t*)malloc(v->cap); }
+static inline void bv_init(ByteVec* v, size_t c) { v->size = 0; v->cap = c ? c : 1024; v->data = (uint8_t*)malloc(v->cap); if (!v->data) v->cap = 0; }
 static inline void bv_free(ByteVec* v) { if (v->data) free(v->data); v->data = NULL; v->size = v->cap = 0; }
 static inline void bv_reserve(ByteVec* v, size_t need) {
     if (v->size + need > v->cap) {
-        v->cap = (v->cap * 2) + need + 1024;
-        v->data = (uint8_t*)realloc(v->data, v->cap);
+        size_t new_cap = (v->cap * 2) + need + 1024;
+        uint8_t* nb = (uint8_t*)realloc(v->data, new_cap);
+        if (nb) { v->data = nb; v->cap = new_cap; }
     }
 }
-static inline void bv_push(ByteVec* v, uint8_t b) { bv_reserve(v, 1); v->data[v->size++] = b; }
-static inline void bv_append(ByteVec* v, const void* s, size_t n) { if (!n) return; bv_reserve(v, n); memcpy(v->data + v->size, s, n); v->size += n; }
+static inline void bv_push(ByteVec* v, uint8_t b) { bv_reserve(v, 1); if (v->data && v->size < v->cap) v->data[v->size++] = b; }
+static inline void bv_append(ByteVec* v, const void* s, size_t n) { if (!n) return; bv_reserve(v, n); if (v->data && v->size + n <= v->cap) { memcpy(v->data + v->size, s, n); v->size += n; } }
 static inline void bv_u16(ByteVec* v, uint16_t x) { bv_append(v, &x, 2); }
 static inline void bv_u32(ByteVec* v, uint32_t x) { bv_append(v, &x, 4); }
 static inline void bv_i32(ByteVec* v, int32_t x)  { bv_append(v, &x, 4); }

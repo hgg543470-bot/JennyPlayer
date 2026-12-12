@@ -2,7 +2,8 @@ name: Build Jenny Player APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main", "master", "test-*" ]
+  workflow_dispatch:
 
 jobs:
   build:

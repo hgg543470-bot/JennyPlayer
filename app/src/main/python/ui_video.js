@@ -1572,8 +1572,8 @@ window.saveCurrentVideoProgressV135 = function() {
 const st = window._vidStateV130;
 const vid = document.getElementById('jennyVideoElV130');
 if (!st || !st.currentUrl || !vid) return;
-const curSec = (vid.currentTime || 0) + (st.remuxBaseOffset || 0);
-const durSec = isFinite(vid.duration) && vid.duration > 0 ? (vid.duration + (st.remuxBaseOffset || 0)) : 0;
+const curSec = window.getEffectiveVideoCurrentTimeV167 ? window.getEffectiveVideoCurrentTimeV167(vid) : ((vid.currentTime || 0) + (st.remuxBaseOffset || 0));
+const durSec = window.getEffectiveVideoDurationV167 ? window.getEffectiveVideoDurationV167(vid) : (isFinite(vid.duration) && vid.duration > 0 ? (vid.duration + (st.remuxBaseOffset || 0)) : 0);
 const key = window.getVideoResumeKeyV135(st.currentTitle, st.currentUrl);
 const map = window.loadVideoResumeMapV135();
 const prev = map[key] || {};

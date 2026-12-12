@@ -4503,17 +4503,15 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
     if (typeof _origPaintJobV215 === 'function' && !_origPaintJobV215._v215Wrapped) {
         window.paintOpenedTorrentJobProgressV112 = function(job, te) {
             var r = _origPaintJobV215.apply(this, arguments);
-            cleanAndHighlightTorrentFileRowsV215();
+            if (typeof window.cleanAndHighlightTorrentFileRowsV218 === 'function') {
+                window.cleanAndHighlightTorrentFileRowsV218();
+            } else {
+                cleanAndHighlightTorrentFileRowsV215();
+            }
             return r;
         };
         window.paintOpenedTorrentJobProgressV112._v215Wrapped = true;
     }
-    setInterval(function() {
-        var tm = document.getElementById('jennyTorrentModalV91');
-        if (!tm || tm.style.display === 'none') return;
-        if (window.runIsolatedTorrents) window.runIsolatedTorrents(cleanAndHighlightTorrentFileRowsV215);
-        else cleanAndHighlightTorrentFileRowsV215();
-    }, 613);
 
     // -------------------------------------------------------------------------
     // 6. ОЧИСТКА КЭША ПРОГРЕССА ПРИ СТОПЕ / УДАЛЕНИИ + ОНБОРДИНГ 24/7 + ФИЛЬТРЫ ТОРРЕНТА
@@ -4749,7 +4747,7 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ hash: sess.hash, immediate: true })
                 });
-                await fetch('/api/torrent/cleanup_stream', {
+                await fetch('/api/torrent/stream_stop', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ hash: sess.hash, file_index: sess.fileIdx, reason: reason || 'close' })

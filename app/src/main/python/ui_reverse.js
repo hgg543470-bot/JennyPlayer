@@ -1994,6 +1994,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                 return res;
             };
             wrappedSync._v360ClockWrapped = true;
+            wrappedSync._v370Wrapped = Boolean(origSync._v370Wrapped);
             window.syncMasterPlaybackEngineV59 = wrappedSync;
             window.applyElasticHoseBufferLiveV46 = wrappedSync;
         }
@@ -2249,9 +2250,19 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                         }
                     }
                 }
+                // Если приоритетное окно ±1 мин уже готово, докачиваем остальные куски по порядку,
+                // чтобы workerLoop завершился, собрал реверс-буфер #2 и не блокировал playTrack!
                 if (pick === -1) {
-                    await new Promise(function(r) { setTimeout(r, 350); });
-                    continue;
+                    for (var off = 1; off < numPieces; off++) {
+                        var candSeq = (curP + off * stepDir + numPieces * 2) % numPieces;
+                        if (pieceMap[candSeq] === 0 && pieceFailCounts[candSeq] < 3) {
+                            pick = candSeq;
+                            break;
+                        }
+                    }
+                }
+                if (pick === -1) {
+                    break;
                 }
                 var ok = await fetchPiece(pick);
                 if (!ok) {
@@ -2264,9 +2275,9 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                             ? ('RAM 🚀: ' + filename)
                             : ('RAM 🚀 (' + audioBuf._loadedCountV72 + '/' + numPieces + '): ' + filename);
                     }
-                    // Пересобираем буфер только если подгрузился кусок прямо под курсором и скорость != 1.0x
+                    // Пересобираем буфер только если подгрузился кусок прямо под курсором (или следующий при скорости != 1.0x)
                     var spdNow = (typeof window.getActiveTargetSpeedV59 === 'function') ? window.getActiveTargetSpeedV59() : 1.0;
-                    if (pick === curP && Math.abs(spdNow - 1.0) > 0.003 && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                    if ((pick === curP || pick === curP + stepDir) && Math.abs(spdNow - 1.0) > 0.003 && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                         window.syncMasterPlaybackEngineV59(false);
                     }
                     await new Promise(function(r) { setTimeout(r, 25); });
@@ -2428,6 +2439,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
         };
 
         wrappedV370._v370Wrapped = true;
+        wrappedV370._v360ClockWrapped = Boolean(prevSync._v360ClockWrapped);
         window.syncMasterPlaybackEngineV59 = wrappedV370;
         window.applyElasticHoseBufferLiveV46 = wrappedV370;
     }
