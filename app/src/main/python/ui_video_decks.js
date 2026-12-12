@@ -3257,9 +3257,10 @@
             // Прямая перемотка потокового видео YouTube через входные HTTP Range прокси без обёртки во второй внешний live_remux!
             st.usingRemux = true;
             st.remuxBaseOffset = clamped;
-            var cleanYtMux = String(rawBaseUrl).replace(/([?&])(start|t)=[^&]*/g, '').replace(/[?&]+$/, '');
+            var cleanYtMux = String(rawBaseUrl).replace(/([?&])(start|t|no_audio|audio_only)=[^&]*/g, '').replace(/[?&]+$/, '');
             var sepMux = cleanYtMux.indexOf('?') !== -1 ? '&' : '?';
-            vid.src = cleanYtMux + sepMux + 'start=' + clamped.toFixed(2) + '&t=' + Date.now();
+            var ytModeParam = (sMode === 'v_only') ? '&no_audio=1' : ((sMode === 'a_only') ? '&audio_only=1' : '');
+            vid.src = cleanYtMux + sepMux + 'start=' + clamped.toFixed(2) + ytModeParam + '&t=' + Date.now();
             var spdYt = window._jennyVideoSpeedV170 || (window.videoDeckV131 && window.videoDeckV131.speed) || 1.0;
             try {
                 vid.defaultPlaybackRate = spdYt;
@@ -3465,6 +3466,9 @@
         var curSec = window.getEffectiveVideoCurrentTimeV167 ? window.getEffectiveVideoCurrentTimeV167(vid) : (vid.currentTime || 0);
         var dur = window.getEffectiveVideoDurationV167 ? window.getEffectiveVideoDurationV167(vid) : (vid.duration || 0);
         var rawBaseUrl = st.rawTorStreamUrlV214 || st.currentUrl || '';
+        var isYtLiveMux = String(rawBaseUrl).indexOf('/api/youtube/live_mux_v253') !== -1;
+        var cleanYtMux = isYtLiveMux ? String(rawBaseUrl).replace(/([?&])(start|t|no_audio|audio_only)=[^&]*/g, '').replace(/[?&]+$/, '') : '';
+        var sepYtMux = cleanYtMux.indexOf('?') !== -1 ? '&' : '?';
         var checkStr = String(st.currentTitle || '') + ' ' + String(rawBaseUrl || '');
         var isAvi = /\.(avi|wmv|flv|mpg|mpeg|vob)(\?|$)/i.test(checkStr);
         var tcFlag = isAvi ? '1' : '0';
@@ -3499,10 +3503,14 @@
                 st.remuxBaseOffset = curSec;
                 st._pendingSeekSecV167 = curSec;
                 st._pendingSeekTsV167 = performance.now();
-                vid.src = '/api/video/live_remux?src=' + encodeURIComponent(rawBaseUrl) +
-                    '&start=' + curSec.toFixed(2) +
-                    '&dur=' + (dur || 0).toFixed(2) +
-                    '&no_audio=1&transcode=' + tcFlag + '&t=' + Date.now();
+                if (isYtLiveMux) {
+                    vid.src = cleanYtMux + sepYtMux + 'start=' + curSec.toFixed(2) + '&no_audio=1&t=' + Date.now();
+                } else {
+                    vid.src = '/api/video/live_remux?src=' + encodeURIComponent(rawBaseUrl) +
+                        '&start=' + curSec.toFixed(2) +
+                        '&dur=' + (dur || 0).toFixed(2) +
+                        '&no_audio=1&transcode=' + tcFlag + '&t=' + Date.now();
+                }
                 try { vid.defaultPlaybackRate = spd; vid.playbackRate = spd; } catch (e) {}
                 if (!st.userPaused) vid.play().catch(function(){});
             }
@@ -3532,7 +3540,15 @@
             }
 
             var isContainerNeedingRemux = /\.(mkv|avi|ts|m2ts|wmv|flv|mpg|mpeg|vob)(\?|$)/i.test(checkStr);
-            if (rawBaseUrl && isContainerNeedingRemux) {
+            if (rawBaseUrl && isYtLiveMux) {
+                st.usingRemux = true;
+                st.remuxBaseOffset = curSec;
+                st._pendingSeekSecV167 = curSec;
+                st._pendingSeekTsV167 = performance.now();
+                vid.src = cleanYtMux + sepYtMux + 'start=' + curSec.toFixed(2) + '&audio_only=1&t=' + Date.now();
+                try { vid.defaultPlaybackRate = spd; vid.playbackRate = spd; } catch (e) {}
+                vid.play().catch(function(){});
+            } else if (rawBaseUrl && isContainerNeedingRemux) {
                 st.usingRemux = true;
                 st.remuxBaseOffset = curSec;
                 st._pendingSeekSecV167 = curSec;
@@ -3552,6 +3568,12 @@
                 vid.addEventListener('canplay', playAudioOnly, { once: true });
                 playAudioOnly();
             } else {
+                if (rawBaseUrl && String(vid.src || '').indexOf('no_audio=1') !== -1) {
+                    st.usingRemux = false;
+                    st.remuxBaseOffset = 0;
+                    vid.src = rawBaseUrl;
+                    try { vid.currentTime = curSec; } catch (e) {}
+                }
                 // Нативный MP4/WebM уже играет напрямую — не перезапускаем FFmpeg live_remux и не сбиваем позицию 52:27!
                 try { vid.defaultPlaybackRate = spd; vid.playbackRate = spd; } catch (e) {}
                 if (!st.userPaused && vid.paused) {
@@ -3584,7 +3606,13 @@
             if (typeof window.syncNativeFullscreenLockV132 === 'function') window.syncNativeFullscreenLockV132();
 
             if (rawBaseUrl) {
-                if (/\.(mkv|avi|ts|m2ts|wmv|flv|mpg|mpeg|vob)(\?|$)/i.test(checkStr) || st.usingRemux) {
+                if (isYtLiveMux) {
+                    st.usingRemux = true;
+                    st.remuxBaseOffset = curSec;
+                    st._pendingSeekSecV167 = curSec;
+                    st._pendingSeekTsV167 = performance.now();
+                    vid.src = cleanYtMux + sepYtMux + 'start=' + curSec.toFixed(2) + '&t=' + Date.now();
+                } else if (/\.(mkv|avi|ts|m2ts|wmv|flv|mpg|mpeg|vob)(\?|$)/i.test(checkStr) || st.usingRemux) {
                     st.usingRemux = true;
                     st.remuxBaseOffset = curSec;
                     st._pendingSeekSecV167 = curSec;
@@ -8328,6 +8356,7 @@
                 duration: Number(j.duration || 0)
             };
             window._isYoutubeDeckBActiveV262 = true;
+            window._lastYtActiveDeckV263 = 'deckB';
             window._islandActiveModeV245 = 'youtube';
             window._lastActiveMediaSourceV243 = 'youtube';
             window._islandExplicitModeTsV245 = Date.now();
@@ -8341,6 +8370,7 @@
                 await window.openJennyVideoPlayerV130(j.stream_url, dispName, { isYoutube: true, duration: Number(j.duration || 0) });
             }
             window._isYoutubeDeckBActiveV262 = true;
+            window._lastYtActiveDeckV263 = 'deckB';
             window._islandActiveModeV245 = 'youtube';
             window._lastActiveMediaSourceV243 = 'youtube';
             window._islandExplicitModeTsV245 = Date.now();

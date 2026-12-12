@@ -5133,10 +5133,15 @@ window.stopAllExternalStreamsV97 = function() {
                 '</div>' +
                 '</div>' +
                 '<div style="display:flex;flex-wrap:wrap;gap:6px;">' +
-                '<button id="ytPlayBtnV252_' + i + '" onclick="window.playYtStudioItemByIndexV252(' + i + ', this)" style="flex:1;min-width:95px;padding:7px 10px;border-radius:8px;border:1px solid #ff5555;background:linear-gradient(135deg,#ff3b3b,#b91c1c);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">▶ Слушать</button>' +
-                '<button id="ytXflacBtnV252_' + i + '" onclick="window.saveYtItemAsXflacV252(' + i + ', this)" style="flex:1;min-width:110px;padding:7px 10px;border-radius:8px;border:1px solid rgba(163,113,247,0.55);background:rgba(110,56,197,0.28);color:#e2c5ff;font-weight:700;font-size:12px;cursor:pointer;">💾 В .xFLAC</button>' +
-                '<button id="ytDeckBBtnV252_' + i + '" onclick="window.openYtItemInDeckBV252(' + i + ', this)" style="flex:1;min-width:105px;padding:7px 10px;border-radius:8px;border:1px solid rgba(88,166,255,0.55);background:rgba(31,111,235,0.28);color:#9ecbff;font-weight:700;font-size:12px;cursor:pointer;">🎬 В Деку Б</button>' +
-                '<button id="ytMp4BtnV252_' + i + '" onclick="window.downloadYtItemMp4V252(' + i + ', this)" style="flex:1;min-width:95px;padding:7px 10px;border-radius:8px;border:1px solid rgba(46,160,67,0.55);background:rgba(35,134,54,0.28);color:#7ee787;font-weight:700;font-size:12px;cursor:pointer;">📹 MP4</button>' +
+                (st.mode === 'video'
+                    ? ('<button id="ytPlayBtnV252_' + i + '" onclick="window.openYtItemInDeckBV252(' + i + ', this)" style="flex:1;min-width:115px;padding:7px 10px;border-radius:8px;border:1px solid #ff5555;background:linear-gradient(135deg,#ff3b3b,#b91c1c);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">🎬 Смотреть (Дека Б)</button>' +
+                       '<button id="ytMp4BtnV252_' + i + '" onclick="window.downloadYtItemMp4V252(' + i + ', this)" style="flex:1;min-width:95px;padding:7px 10px;border-radius:8px;border:1px solid rgba(46,160,67,0.55);background:rgba(35,134,54,0.28);color:#7ee787;font-weight:700;font-size:12px;cursor:pointer;">📹 MP4</button>' +
+                       '<button id="ytDeckABtnV252_' + i + '" onclick="window.playYtStudioItemByIndexV252(' + i + ', this)" style="flex:1;min-width:95px;padding:7px 10px;border-radius:8px;border:1px solid rgba(88,166,255,0.55);background:rgba(31,111,235,0.28);color:#9ecbff;font-weight:700;font-size:12px;cursor:pointer;">▶ Звук (Дека А)</button>' +
+                       '<button id="ytXflacBtnV252_' + i + '" onclick="window.saveYtItemAsXflacV252(' + i + ', this)" style="flex:1;min-width:105px;padding:7px 10px;border-radius:8px;border:1px solid rgba(163,113,247,0.55);background:rgba(110,56,197,0.28);color:#e2c5ff;font-weight:700;font-size:12px;cursor:pointer;">💾 В .xFLAC</button>')
+                    : ('<button id="ytPlayBtnV252_' + i + '" onclick="window.playYtStudioItemByIndexV252(' + i + ', this)" style="flex:1;min-width:95px;padding:7px 10px;border-radius:8px;border:1px solid #ff5555;background:linear-gradient(135deg,#ff3b3b,#b91c1c);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">▶ Слушать</button>' +
+                       '<button id="ytXflacBtnV252_' + i + '" onclick="window.saveYtItemAsXflacV252(' + i + ', this)" style="flex:1;min-width:110px;padding:7px 10px;border-radius:8px;border:1px solid rgba(163,113,247,0.55);background:rgba(110,56,197,0.28);color:#e2c5ff;font-weight:700;font-size:12px;cursor:pointer;">💾 В .xFLAC</button>' +
+                       '<button id="ytDeckBBtnV252_' + i + '" onclick="window.openYtItemInDeckBV252(' + i + ', this)" style="flex:1;min-width:105px;padding:7px 10px;border-radius:8px;border:1px solid rgba(88,166,255,0.55);background:rgba(31,111,235,0.28);color:#9ecbff;font-weight:700;font-size:12px;cursor:pointer;">🎬 В Деку Б</button>' +
+                       '<button id="ytMp4BtnV252_' + i + '" onclick="window.downloadYtItemMp4V252(' + i + ', this)" style="flex:1;min-width:95px;padding:7px 10px;border-radius:8px;border:1px solid rgba(46,160,67,0.55);background:rgba(35,134,54,0.28);color:#7ee787;font-weight:700;font-size:12px;cursor:pointer;">📹 MP4</button>')) +
                 '</div>' +
                 '</div>';
         }
@@ -5199,20 +5204,23 @@ window.stopAllExternalStreamsV97 = function() {
             return;
         }
 
+        var stVidCheck = window._vidStateV130 || {};
+        var isDeckBYtNow = Boolean(
+            window._isYoutubeDeckBActiveV262 ||
+            (stVidCheck.active && (String(stVidCheck.currentTitle || '').indexOf('[YT') === 0 || String(stVidCheck.currentUrl || '').indexOf('/api/youtube/') !== -1))
+        );
+        if (isDeckBYtNow && typeof window.closeVideoPlayerV130 === 'function') {
+            window._isYoutubeDeckBActiveV262 = false;
+            try { window.closeVideoPlayerV130(); } catch (e) {}
+        }
         if (typeof window.pauseOtherIslandModesV263 === 'function') {
             try { window.pauseOtherIslandModesV263('youtube', 'deckA'); } catch (e) {}
-        } else {
-            if (typeof window.stopAllExternalStreamsV97 === 'function') {
-                try { window.stopAllExternalStreamsV97(); } catch (e) {}
-            }
-            var stVidCheck = window._vidStateV130 || {};
-            var isDeckBYtNow = Boolean(
-                window._isYoutubeDeckBActiveV262 ||
-                (stVidCheck.active && (String(stVidCheck.currentTitle || '').indexOf('[YT') === 0 || String(stVidCheck.currentUrl || '').indexOf('/api/youtube/') !== -1))
-            );
-            if (isDeckBYtNow && typeof window.closeVideoPlayerV130 === 'function') {
-                window._isYoutubeDeckBActiveV262 = false;
-                try { window.closeVideoPlayerV130(); } catch (e) {}
+        } else if (typeof window.stopAllExternalStreamsV97 === 'function') {
+            try { window.stopAllExternalStreamsV97(); } catch (e) {}
+        }
+        if (!window._vidStateV130 || !window._vidStateV130.active) {
+            if (window.AndroidBridge && typeof window.AndroidBridge.setVideoActiveState === 'function') {
+                try { window.AndroidBridge.setVideoActiveState(false); } catch (e) {}
             }
         }
 
@@ -5221,6 +5229,7 @@ window.stopAllExternalStreamsV97 = function() {
         window._lastYtVideoIdV252 = item.id;
         window._lastYtTrackMetaV252 = item;
         window._isYoutubeDeckAActiveV253 = true;
+        window._lastYtActiveDeckV263 = 'deckA';
         window._islandActiveModeV245 = 'youtube';
         window._islandExplicitModeTsV245 = Date.now();
         window._forcedIslandModeV245 = 'youtube';
@@ -5322,6 +5331,32 @@ window.stopAllExternalStreamsV97 = function() {
                         window.bindAudioToSingleModalMiniPlayerV241(mainPlayer, (idx + 1) + '. ' + (item.title || 'YouTube'), 'jennyYoutubeStudioModalV230');
                     }
                     await mainPlayer.play();
+                    if (typeof window.decodeHugeTrackToRamV71 === 'function') {
+                        var streamFnYt = prepJson.filename;
+                        var streamSeqYt = (window._audioTrackLoadSeqV216 = (window._audioTrackLoadSeqV216 || 0) + 1);
+                        window._trackActivelyLoadingToRamV237 = true;
+                        (async function() {
+                            try {
+                                var decBufYt = await window.decodeHugeTrackToRamV71(streamFnYt, titleEl, mainPlayer, {
+                                    duration: Number(prepJson.duration || 0),
+                                    size: Math.round(Number(prepJson.size_mb || 20) * 1048576)
+                                });
+                                if (decBufYt && streamSeqYt === window._audioTrackLoadSeqV216 && window.currentPlayingTrack === streamFnYt) {
+                                    window.studioBuffer = decBufYt;
+                                    if (!window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                                        window.syncMasterPlaybackEngineV59(false);
+                                    }
+                                    if (typeof window.updateCenterCurrentTime === 'function') {
+                                        window.updateCenterCurrentTime((mainPlayer && mainPlayer.currentTime) || 0, decBufYt.duration || Number(prepJson.duration || 0), Boolean(window.isReversed));
+                                    }
+                                }
+                            } catch (eRamYt) {} finally {
+                                if (streamSeqYt === window._audioTrackLoadSeqV216) {
+                                    window._trackActivelyLoadingToRamV237 = false;
+                                }
+                            }
+                        })();
+                    }
                 }
             }
 

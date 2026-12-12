@@ -1229,6 +1229,16 @@ def get_pcm_meta_v71(filename):
     fp = resolve_track_full_path_v71(filename)
     response.content_type = 'application/json'
     if not fp or not os.path.isfile(fp):
+        m_yt = re.search(r'(?:[?&](?:v|id)=|yt://|\[)([A-Za-z0-9_-]{11})(?:\]|$|[.&?])', str(filename or ''))
+        if m_yt and "_extract_yt_full_v252" in globals():
+            try:
+                meta_yt = _extract_yt_full_v252(m_yt.group(1))
+                dur_yt = float(meta_yt.get("duration") or 0.0)
+                ba_yt = meta_yt.get("best_audio") or {}
+                sz_yt = int(ba_yt.get("filesize") or 0) or int(dur_yt * 16000)
+                return json.dumps({"duration": dur_yt, "size": sz_yt})
+            except Exception:
+                pass
         return json.dumps({"duration": 0, "size": 0})
     if filename.lower().endswith('.xflac'):
         xf_dur, xf_wav_sz = _get_xflac_fast_header_info_v87(fp)
@@ -1260,9 +1270,15 @@ def get_pcm_meta_v71(filename):
 @route('/api/pcm_chunk_v71/<filename:path>')
 def get_pcm_chunk_v71(filename):
     fp = resolve_track_full_path_v71(filename)
+    yt_http_src = ""
     if not fp or not os.path.isfile(fp):
-        response.status = 404
-        return "Not found"
+        m_yt = re.search(r'(?:[?&](?:v|id)=|yt://|\[)([A-Za-z0-9_-]{11})(?:\]|$|[.&?])', str(filename or ''))
+        if m_yt:
+            port = globals().get("_INTERNAL_STREAM_PORT_V238", 8080)
+            yt_http_src = f"http://127.0.0.1:{port}/api/youtube/range_proxy?v={m_yt.group(1)}&kind=audio"
+        else:
+            response.status = 404
+            return "Not found"
     try:
         st_sec = max(0.0, float(request.query.get('start', 0.0)))
         dur_sec = max(0.1, min(600.0, float(request.query.get('dur', 60.0))))
@@ -1270,10 +1286,12 @@ def get_pcm_chunk_v71(filename):
         if sr < 8000 or sr > 384000:
             sr = 48000
 
-        src_path = _ensure_xflac_wav_cache_v87(fp) if filename.lower().endswith('.xflac') else fp
+        src_path = yt_http_src if yt_http_src else (_ensure_xflac_wav_cache_v87(fp) if filename.lower().endswith('.xflac') else fp)
+        net_in_args = ['-seekable', '1', '-reconnect', '1', '-reconnect_streamed', '1'] if yt_http_src else []
         ffmpeg_bin = find_ffmpeg_binary()
         cmd = [
             ffmpeg_bin, '-v', 'error',
+            *net_in_args,
             '-probesize', '262144',
             '-analyzeduration', '200000',
             '-noaccurate_seek',
@@ -1307,6 +1325,8 @@ def get_pcm_chunk_v71(filename):
 
 
 def _sniff_true_audio_mime_v370(fp):
+    bn_low = os.path.basename(fp).lower()
+    is_yt_aud = bn_low.startswith(("yt_aud_", "[yt]"))
     ext = os.path.splitext(fp)[1].lower()
     try:
         with open(fp, "rb") as mf:
@@ -1315,7 +1335,7 @@ def _sniff_true_audio_mime_v370(fp):
             if hdr[:4] == b"OggS":
                 return "audio/ogg"
             if hdr[:4] == b"\x1a\x45\xdf\xa3":
-                return "video/webm" if ext in (".webm", ".mkv") else "audio/webm"
+                return "audio/webm" if is_yt_aud else ("video/webm" if ext in (".webm", ".mkv") else "audio/webm")
             if hdr[:4] == b"RIFF":
                 return "audio/wav"
             if hdr[:4] == b"fLaC":
@@ -8878,11 +8898,16 @@ def _probe_torrent_partial_file_duration_v218(raw_src: str) -> tuple:
             try:
                 m_yt = re.search(r'(?:[?&](?:v|id)=|yt://|\[)([A-Za-z0-9_-]{11})', src)
                 yt_vid = m_yt.group(1) if m_yt else ""
-                if yt_vid and "_YT_V252_META_CACHE" in globals():
-                    c_entry = _YT_V252_META_CACHE.get(yt_vid)
-                    c_dur = float((c_entry.get("data") or {}).get("duration") or 0.0) if isinstance(c_entry, dict) else 0.0
+                if yt_vid:
+                    c_dur = 0.0
+                    if "_YT_V252_META_CACHE" in globals():
+                        c_entry = _YT_V252_META_CACHE.get(yt_vid)
+                        c_dur = float((c_entry.get("data") or {}).get("duration") or 0.0) if isinstance(c_entry, dict) else 0.0
+                    if c_dur <= 1.0 and "_extract_yt_full_v252" in globals():
+                        meta_yt = _extract_yt_full_v252(yt_vid)
+                        c_dur = float(meta_yt.get("duration") or 0.0)
                     if c_dur > 1.0:
-                        return round(c_dur, 2), 1, 0
+                        return round(c_dur, 2), 1, int(c_dur * 16000)
             except Exception:
                 pass
         real_p = _resolve_any_media_path_v218(src)
@@ -9971,8 +9996,14 @@ def api_video_pcm_chunk_v220():
     if not src:
         response.status = 400
         return b""
-    src_input = _resolve_video_src_input_v131(src)
-    if not src_input or str(src_input).startswith(('http://', 'https://')) or not os.path.isfile(src_input):
+    yt_http_src = ""
+    if '/api/youtube/' in src or src.startswith('yt://') or '[YT' in src:
+        m_yt = re.search(r'(?:[?&](?:v|id)=|yt://|\[)([A-Za-z0-9_-]{11})', src)
+        if m_yt:
+            port = globals().get("_INTERNAL_STREAM_PORT_V238", 8080)
+            yt_http_src = f"http://127.0.0.1:{port}/api/youtube/range_proxy?v={m_yt.group(1)}&kind=audio&audio_pref=aac_140"
+    src_input = yt_http_src if yt_http_src else _resolve_video_src_input_v131(src)
+    if not yt_http_src and (not src_input or str(src_input).startswith(('http://', 'https://')) or not os.path.isfile(src_input)):
         response.content_type = 'application/octet-stream'
         return b""
 
@@ -9987,8 +10018,10 @@ def api_video_pcm_chunk_v220():
             aidx = max(0, int(request.query.get('aidx') or 0))
         except Exception:
             aidx = 0
+        net_in_args = ['-seekable', '1', '-reconnect', '1', '-reconnect_streamed', '1'] if yt_http_src else []
         cmd = [
             find_ffmpeg_binary(), '-hide_banner', '-v', 'error',
+            *net_in_args,
             '-probesize', '262144', '-analyzeduration', '200000',
             '-noaccurate_seek',
             '-ss', f"{st_sec:.3f}", '-t', f"{dur_sec:.3f}",
@@ -15732,16 +15765,20 @@ def _init_qjs_runtime_v252():
             break
 
     if not _YT_V252_NODE_BIN_PATH:
-        # Create a placeholder file in eng_dir/bin/node so yt-dlp's os.path.exists(path) check succeeds
-        fake_node = os.path.join(eng_dir, "bin", "node")
-        try:
-            if not os.path.isfile(fake_node):
-                with open(fake_node, "wb") as f:
-                    f.write(b"#!/bin/sh\n")
-                os.chmod(fake_node, 0o755)
-            _YT_V252_NODE_BIN_PATH = fake_node
-        except Exception:
-            pass
+        sys_node = _ORIG_SHUTIL_WHICH_V252("node") or _ORIG_SHUTIL_WHICH_V252("nodejs") or ("/usr/bin/node" if os.path.isfile("/usr/bin/node") else "")
+        if _YT_V252_QJS_CDLL is None and sys_node and os.path.isfile(sys_node):
+            _YT_V252_NODE_BIN_PATH = sys_node
+        else:
+            # Create a placeholder file in eng_dir/bin/node so yt-dlp's os.path.exists(path) check succeeds
+            fake_node = os.path.join(eng_dir, "bin", "node")
+            try:
+                if not os.path.isfile(fake_node):
+                    with open(fake_node, "wb") as f:
+                        f.write(b"#!/bin/sh\n")
+                    os.chmod(fake_node, 0o755)
+                _YT_V252_NODE_BIN_PATH = fake_node
+            except Exception:
+                pass
 
     if not _YT_V252_POPEN_HOOKED:
         subprocess.Popen = _JennyHookedPopenV252
@@ -16763,8 +16800,14 @@ def _select_yt_quality_entry_v253(meta: dict, preferred_height: int = 2160) -> t
     quals = meta.get("qualities") or []
     if not quals:
         return None, 360
-    # Default Auto-Max: if preferred_height >= 1080 or 0, pick the highest available resolution (quals[0])!
+    # Default Auto-Max: prefer highest hardware-native H.264 MP4 (>= 720p) for instant 0% CPU copy/playback
     if not preferred_height or preferred_height >= 1080:
+        for q in quals:
+            vf = q.get("video") or {}
+            vc = str(vf.get("vcodec") or "").lower()
+            ve = str(vf.get("ext") or "").lower()
+            if ("avc" in vc or "h264" in vc) and ve == "mp4" and int(q.get("height") or 0) >= 720:
+                return q, int(q.get("height") or 1080)
         chosen = quals[0]
         return chosen, int(chosen.get("height") or 1080)
     chosen = None
@@ -17655,11 +17698,17 @@ def api_youtube_resolve_deck_b_v252():
         meta = _extract_yt_full_v252(vid)
         chosen, h_tag = _select_yt_quality_entry_v253(meta, pref_h)
         est_mb = _estimate_yt_quality_size_mb_v253(meta, chosen)
+        dur_v = int(meta.get("duration") or 0)
+        vf_obj = (chosen or {}).get("video") or {}
+        vc_str = str(vf_obj.get("vcodec") or "").lower()
+        ve_str = str(vf_obj.get("ext") or "").lower()
+        is_h264_mp4 = ("avc" in vc_str or "h264" in vc_str) and ve_str == "mp4"
         cache_dir = _get_yt_stream_cache_dir_v252()
         cached_mp4 = os.path.join(cache_dir, f"yt_deckb_{vid}_{h_tag}p.mp4")
         already_cached = os.path.isfile(cached_mp4) and os.path.getsize(cached_mp4) > 65536
+        eff_vid_limit = min(limit_mb, 14.0) if (dur_v > 210 or est_mb > 14.0 or not is_h264_mp4) else limit_mb
 
-        if already_cached or (limit_mb > 0 and est_mb <= limit_mb):
+        if already_cached or (eff_vid_limit > 0 and est_mb <= eff_vid_limit and (dur_v == 0 or dur_v <= 210) and is_h264_mp4):
             mp4_path, meta, actual_h = _ensure_yt_deckb_mp4_cached_v252(vid, preferred_height=pref_h)
             fn = os.path.basename(mp4_path)
             _register_yt_virtual_file_v253(fn, mp4_path)
@@ -17758,6 +17807,8 @@ def api_youtube_live_mux_v253():
         response.status = 404
         return b""
 
+    no_audio = str(request.query.get("no_audio") or "").strip() == "1"
+    audio_only = str(request.query.get("audio_only") or "").strip() == "1"
     port = globals().get("_INTERNAL_STREAM_PORT_V238", 8080)
     v_proxy = f"http://127.0.0.1:{port}/api/youtube/range_proxy?v={vid}&kind=video&h={eff_h}"
     a_proxy = f"http://127.0.0.1:{port}/api/youtube/range_proxy?v={vid}&kind=audio&audio_pref=aac_140"
@@ -17774,20 +17825,45 @@ def api_youtube_live_mux_v253():
 
     ss_v_args = (["-noaccurate_seek", "-ss", f"{start_sec:.2f}"] if can_copy_v else ["-ss", f"{start_sec:.2f}"]) if start_sec > 0.5 else []
     ss_a_args = (["-noaccurate_seek", "-ss", f"{start_sec:.2f}"] if can_copy_a else ["-ss", f"{start_sec:.2f}"]) if start_sec > 0.5 else []
-    cmd = [
-        ff, "-hide_banner", "-loglevel", "error",
-        "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1",
-        *ss_v_args, "-i", v_proxy,
-        "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1",
-        *ss_a_args, "-i", a_proxy,
-        "-map", "0:v:0", "-map", "1:a:0?",
-        *v_args,
-        *a_args,
-        "-avoid_negative_ts", "make_zero",
-        "-f", "mp4",
-        "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-        "pipe:1",
-    ]
+    if audio_only:
+        cmd = [
+            ff, "-hide_banner", "-loglevel", "error",
+            "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1",
+            *ss_a_args, "-i", a_proxy,
+            "-vn", "-map", "0:a:0",
+            *a_args,
+            "-avoid_negative_ts", "make_zero",
+            "-f", "mp4",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "pipe:1",
+        ]
+    elif no_audio:
+        cmd = [
+            ff, "-hide_banner", "-loglevel", "error",
+            "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1",
+            *ss_v_args, "-i", v_proxy,
+            "-an", "-map", "0:v:0",
+            *v_args,
+            "-avoid_negative_ts", "make_zero",
+            "-f", "mp4",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "pipe:1",
+        ]
+    else:
+        cmd = [
+            ff, "-hide_banner", "-loglevel", "error",
+            "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1",
+            *ss_v_args, "-i", v_proxy,
+            "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1",
+            *ss_a_args, "-i", a_proxy,
+            "-map", "0:v:0", "-map", "1:a:0?",
+            *v_args,
+            *a_args,
+            "-avoid_negative_ts", "make_zero",
+            "-f", "mp4",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "pipe:1",
+        ]
     response.set_header("Content-Type", "video/mp4")
     response.set_header("Cache-Control", "no-store")
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=262144)

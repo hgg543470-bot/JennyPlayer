@@ -14,7 +14,10 @@
 
 window.VIDEO_EXTS_V130 = ['.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.3gp'];
 window.isVideoFileNameV130 = function(nameOrPath) {
-const s = String(nameOrPath || '').split('?')[0].toLowerCase().trim();
+const raw = String(nameOrPath || '').toLowerCase().trim();
+if (raw.indexOf('yt_aud_') !== -1 || raw.indexOf('kind=audio') !== -1) return false;
+const s = raw.split('?')[0].trim();
+if (/\[yt[^\]]*\]/i.test(s) && !/\[\d{3,4}p\]\.(mp4|webm|mkv)$/i.test(s) && s.indexOf('yt_deckb_') === -1 && s.indexOf('yt_stream_') === -1) return false;
 return window.VIDEO_EXTS_V130.some(ext => s.endsWith(ext));
 };
 
@@ -2173,8 +2176,11 @@ window.ensureDualDeckFormatSlotsV150 = function() {
 };
 
 window.isVideoFileNameV130 = function(nameOrPath) {
-    const s = String(nameOrPath || '').split('?')[0].toLowerCase().trim();
+    const raw = String(nameOrPath || '').toLowerCase().trim();
+    if (!raw || raw.indexOf('yt_aud_') !== -1 || raw.indexOf('kind=audio') !== -1) return false;
+    const s = raw.split('?')[0].trim();
     if (!s) return false;
+    if (/\[yt[^\]]*\]/i.test(s) && !/\[\d{3,4}p\]\.(mp4|webm|mkv)$/i.test(s) && s.indexOf('yt_deckb_') === -1 && s.indexOf('yt_stream_') === -1) return false;
     const { videoSlots } = window.ensureDualDeckFormatSlotsV150();
     for (const slot of videoSlots) {
         const ext = '.' + String(slot.ext || '').toLowerCase().trim().replace(/^\.+/, '');
