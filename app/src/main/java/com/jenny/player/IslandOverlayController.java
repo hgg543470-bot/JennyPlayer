@@ -1146,6 +1146,11 @@ public class IslandOverlayController {
         }
 
         float u = targetPlateW / 364.0f;
+        int longSide = Math.max(screenW, screenH);
+        float maxByHeight = (longSide * 0.36f) / 168.0f;
+        if (maxByHeight > 0.35f && u > maxByHeight) {
+            u = maxByHeight;
+        }
         int targetPlateH = Math.round(168.0f * u);
         int statusBarH = getRealStatusBarTopInsetPx();
         int targetPlateY = Math.max(statusBarH + Math.round(4.0f * u), Math.round(52.0f * u));

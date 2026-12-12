@@ -96,6 +96,9 @@
         if (window._inLayoutSyncGuardV363) return;
         window._inLayoutSyncGuardV363 = true;
         try {
+            if (typeof window.syncPocoUltraViewportScaleV264 === 'function') {
+                window.syncPocoUltraViewportScaleV264();
+            }
             var st = getOpenModalStateV363();
             var isOpen = st.anyOpen;
             if (document.body) {
@@ -181,6 +184,17 @@
     window.syncEdgeToEdgeLayoutBoundsV242 = function() {
         window.syncHeaderHeightWithModalsV71();
     };
+
+    var _prevDesktopOverlayHookV264 = window.onDesktopOverlayStateChangedV133;
+    if (typeof _prevDesktopOverlayHookV264 === 'function' && !_prevDesktopOverlayHookV264._v264ViewportHooked) {
+        window.onDesktopOverlayStateChangedV133 = function(isOverlay) {
+            if (typeof window.syncPocoUltraViewportScaleV264 === 'function') {
+                window.syncPocoUltraViewportScaleV264(Boolean(isOverlay));
+            }
+            return _prevDesktopOverlayHookV264.apply(this, arguments);
+        };
+        window.onDesktopOverlayStateChangedV133._v264ViewportHooked = true;
+    }
 
     window._inUpdateTopBarGuardV363 = false;
 })();

@@ -45,7 +45,40 @@
 </script>
 <!-- [JENNY_BLACKBOX_HUD_V20_END] -->
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
+    <meta id="jennyViewportMetaV264" name="viewport" content="width=412, user-scalable=no, interactive-widget=resizes-content">
+    <script>
+    (function() {
+        window.syncPocoUltraViewportScaleV264 = function(forceDesktopOverlay) {
+            var vp = document.getElementById('jennyViewportMetaV264') || document.querySelector('meta[name="viewport"]');
+            if (!vp) return;
+            var isOverlay = Boolean(
+                forceDesktopOverlay === true ||
+                (forceDesktopOverlay !== false && (
+                    (document.body && document.body.classList.contains('jenny-desktop-overlay-active-v221')) ||
+                    (window._vidStateV130 && window._vidStateV130.desktopOverlay)
+                ))
+            );
+            if (isOverlay) {
+                var wantOv = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content';
+                if (vp.getAttribute('content') !== wantOv) vp.setAttribute('content', wantOv);
+                return;
+            }
+            var sw = Math.min(window.screen.width || 412, window.screen.height || 915);
+            var sh = Math.max(window.screen.width || 412, window.screen.height || 915);
+            var refW = 412;
+            var refMinH = 780;
+            if (sw > 0 && sh > 0) {
+                var estVirtualH = Math.round(sh * (refW / sw));
+                if (estVirtualH < refMinH) {
+                    refW = Math.min(540, Math.round(refW * (refMinH / Math.max(240, estVirtualH))));
+                }
+            }
+            var wantApp = 'width=' + refW + ', user-scalable=no, interactive-widget=resizes-content';
+            if (vp.getAttribute('content') !== wantApp) vp.setAttribute('content', wantApp);
+        };
+        window.syncPocoUltraViewportScaleV264(false);
+    })();
+    </script>
     <title>🎧🅹🅴🅽🅽🆈́🆂 🅿🅻🅰🆈🅴🆁🎧</title>
     <link rel="stylesheet" href="/style.css?v=372">
     <link rel="stylesheet" href="/deck_b_modals.css?v=372">
