@@ -307,6 +307,28 @@ window.executeTrackExportV69 = async function() {
         sourceNode.start(0);
 
         let renderedBuffer = await offlineCtx.startRendering();
+        const clampBufferTruePeakV263 = function(buf) {
+            if (!buf) return buf;
+            let maxPeak = 0;
+            for (let c = 0; c < buf.numberOfChannels; c++) {
+                let d = buf.getChannelData(c);
+                for (let i = 0, n = d.length; i < n; i++) {
+                    let a = Math.abs(d[i]);
+                    if (a > maxPeak) maxPeak = a;
+                }
+            }
+            if (maxPeak > 0.98) {
+                let scale = 0.98 / maxPeak;
+                for (let c = 0; c < buf.numberOfChannels; c++) {
+                    let d = buf.getChannelData(c);
+                    for (let i = 0, n = d.length; i < n; i++) {
+                        d[i] *= scale;
+                    }
+                }
+            }
+            return buf;
+        };
+        clampBufferTruePeakV263(renderedBuffer);
         let revExportPkg = null;
 
         let dspDna = (typeof window.captureExportDspDnaV76 === 'function')
@@ -318,6 +340,7 @@ window.executeTrackExportV69 = async function() {
                 revExportPkg = window.buildReversibleExportDataV67(renderedBuffer, speed, tensionPct, gearKey, isRev, dspDna);
             }
             renderedBuffer = window.buildElasticHoseBufferV46(renderedBuffer, speed, tensionPct);
+            clampBufferTruePeakV263(renderedBuffer);
         } else if (typeof window.buildReversibleExportDataV67 === 'function') {
             revExportPkg = window.buildReversibleExportDataV67(renderedBuffer, speed, 100, gearKey, isRev, dspDna);
         }

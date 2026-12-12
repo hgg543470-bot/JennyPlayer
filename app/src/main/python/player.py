@@ -1711,9 +1711,10 @@ def export_track():
                 try:
                     pr_bits = subprocess.run([ffmpeg_bin, '-hide_banner', '-i', orig_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=4)
                     info_b = (pr_bits.stderr or '') + (pr_bits.stdout or '')
-                    if any(w in info_b for w in ('24 bit', 'pcm_s24', 's24')):
+                    aud_lines = "\n".join(ln for ln in info_b.splitlines() if "Audio:" in ln)
+                    if any(w in aud_lines for w in ('24 bit', 'pcm_s24', 's24')):
                         orig_bits = 24
-                    elif any(w in info_b for w in ('32 bit', 'pcm_s32', 'pcm_f32', 's32 (32 bit)')):
+                    elif any(w in aud_lines for w in ('32 bit', 'pcm_s32', 'pcm_f32', 's32 (32 bit)')):
                         orig_bits = 32
                 except Exception:
                     pass
@@ -1863,6 +1864,8 @@ def export_track():
                     save_custom_tags_db_v74(db_t)
             except Exception:
                 pass
+            if '_invalidate_fs_caches_v237' in globals():
+                _invalidate_fs_caches_v237()
             return {"status": "ok", "new_file": new_filename, "rev_badge": rev_badge}
 
         err_msg = (r1.stderr or r2.stderr or f"Код возврата {r1.returncode}")[-200:]

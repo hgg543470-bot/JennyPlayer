@@ -108,6 +108,27 @@ window.calculateAutoMasterPadDb = function(cfg) {
             parts.push(`✨FIR -${firHot.toFixed(1)}`);
         }
     }
+    if (cfg.eqEnabled) {
+        let eqSrc = (window._deckAEqV218 && typeof window._deckAEqV218 === 'object') ? window._deckAEqV218 : (cfg.eq || {});
+        let getBandDb = (f) => {
+            if (window.eqNodes && window.eqNodes['band' + f] && window.eqNodes['band' + f].gain) {
+                return parseFloat(window.eqNodes['band' + f].gain.value) || 0;
+            }
+            return parseFloat(eqSrc['b' + f]) || 0;
+        };
+        let b60 = Math.max(0, getBandDb(60));
+        let b230 = Math.max(0, getBandDb(230));
+        let b910 = Math.max(0, getBandDb(910));
+        let b3600 = Math.max(0, getBandDb(3600));
+        let b14000 = Math.max(0, getBandDb(14000));
+        let bassHot = Math.max(b60 * 0.78 + b230 * 0.35, b230 * 0.72 + b60 * 0.35);
+        let midHighHot = Math.max(b910, b3600, b14000) * 0.45 + (b910 + b3600 + b14000) * 0.12;
+        let eqHot = Math.min(20, bassHot + midHighHot * 0.55);
+        if (eqHot > 0.05) {
+            hotDb += eqHot;
+            parts.push(`🎚️EQ -${eqHot.toFixed(1)}`);
+        }
+    }
     if (cfg.opt_midPhase) {
         let mpDb = Math.min(15, parseFloat(cfg.val_midPhase) || 0);
         if (mpDb > 0) {
@@ -170,6 +191,9 @@ window.calculateAutoMasterPadDb = function(cfg) {
     let padDb = -Math.max(0.5, hotDb);
     window.lastComputedCeilingDb = Math.round(padDb * 10) / 10;
     window.lastCeilingBreakdown = parts.length > 0 ? parts.join(' │ ') : 'Базовый запас -0.5 dB';
+    if (window._liveAutoPadNode && window._liveAutoPadNode.gain) {
+        try { window._liveAutoPadNode.gain.value = window.dbToLinear(padDb); } catch (e) {}
+    }
 
     const badge = document.getElementById('autoCeilStatusBadge');
     if (badge) {
@@ -192,6 +216,9 @@ window.computeBufferAutoGain = function(audioBuffer, targetDb) {
     // Если для этого трека уже рассчитан эталонный RMS по первому куску — держим его железобетонно, чтобы громкость никогда не прыгала!
     if (refBuf._lockedRmsDbV72 !== undefined) {
         let diffLocked = Math.max(-30, Math.min(24, tDb - refBuf._lockedRmsDbV72));
+        if (refBuf._lockedPeakDbV72 !== undefined) {
+            diffLocked = Math.min(diffLocked, -0.35 - refBuf._lockedPeakDbV72);
+        }
         return Math.pow(10, diffLocked / 20);
     }
 
@@ -200,11 +227,15 @@ window.computeBufferAutoGain = function(audioBuffer, targetDb) {
     let len = ch0.length;
     let step = Math.max(1, Math.floor(len / 80000));
     let sumSq = 0;
+    let maxPeak = 0;
     let count = 0;
     for (let i = 0; i < len; i += step) {
         let s0 = ch0[i], s1 = ch1[i];
         // Пропускаем нераспакованные нулевые области торрент-буфера
         if (s0 === 0 && s1 === 0) continue;
+        let a0 = Math.abs(s0), a1 = Math.abs(s1);
+        if (a0 > maxPeak) maxPeak = a0;
+        if (a1 > maxPeak) maxPeak = a1;
         let s = 0.5 * (s0 + s1);
         sumSq += s * s;
         count++;
@@ -213,8 +244,11 @@ window.computeBufferAutoGain = function(audioBuffer, targetDb) {
     let rms = Math.sqrt(sumSq / count);
     if (rms < 0.0001) return 1.0;
     let currentDb = 20 * Math.log10(rms);
+    let peakDb = maxPeak > 0.0001 ? (20 * Math.log10(maxPeak)) : currentDb;
     refBuf._lockedRmsDbV72 = currentDb;
+    refBuf._lockedPeakDbV72 = peakDb;
     let diffDb = Math.max(-30, Math.min(24, tDb - currentDb));
+    diffDb = Math.min(diffDb, -0.35 - peakDb);
     return Math.pow(10, diffDb / 20);
 };
 
@@ -263,7 +297,7 @@ window.insertProStudioPreChain = function(ctx, inputNode, cfg, bucket, sourceBuf
 
     if (cfg.opt_autoRms) {
         let buf = sourceBuf || window.studioBuffer;
-        let fullGain = buf ? window.computeBufferAutoGain(buf, cfg.val_autoRms) : window.dbToLinear((parseFloat(cfg.val_autoRms) || -10) + 10);
+        let fullGain = buf ? window.computeBufferAutoGain(buf, cfg.val_autoRms) : 1.0;
         let preGain = reg(ctx.createGain());
         preGain.gain.value = Math.pow(fullGain, 0.65);
         cur.connect(preGain);
@@ -324,7 +358,7 @@ window.insertProStudioPostChain = function(ctx, inputNode, cfg, bucket, sourceBu
 
     if (cfg.opt_autoRms) {
         let buf = sourceBuf || window.studioBuffer;
-        let fullGain = buf ? window.computeBufferAutoGain(buf, cfg.val_autoRms) : window.dbToLinear((parseFloat(cfg.val_autoRms) || -10) + 10);
+        let fullGain = buf ? window.computeBufferAutoGain(buf, cfg.val_autoRms) : 1.0;
         let postRms = reg(ctx.createGain());
         postRms.gain.value = Math.pow(fullGain, 0.35);
         cur.connect(postRms);
@@ -492,10 +526,13 @@ window.insertProStudioPostChain = function(ctx, inputNode, cfg, bucket, sourceBu
     if (cfg.opt_masterCeil) {
         let autoPad = reg(ctx.createGain());
         autoPad.gain.value = window.dbToLinear(padDb);
+        if (ctx === window.audioCtx) window._liveAutoPadNode = autoPad;
         let softClipper = window.createSoftClipWaveShaper(ctx, bucket);
         cur.connect(autoPad);
         autoPad.connect(softClipper);
         cur = softClipper;
+    } else if (ctx === window.audioCtx) {
+        window._liveAutoPadNode = null;
     }
 
     return cur;

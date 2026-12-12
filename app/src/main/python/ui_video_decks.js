@@ -2820,6 +2820,9 @@
         }
         try { localStorage.setItem('jenny_eq_deckA_v218', JSON.stringify(window._deckAEqV218)); } catch (e) {}
         window.applyBothDecksEQNodesV218();
+        if (typeof window.calculateAutoMasterPadDb === 'function') {
+            window.calculateAutoMasterPadDb(window.appConfig || {});
+        }
         window.syncPersistentUserDataV218(false);
     };
 

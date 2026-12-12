@@ -1530,12 +1530,12 @@ return _origHandleTrackPlayV130.apply(this, arguments);
         var abortCtrl = new AbortController();
         window._audioRamAbortCtrlV216 = abortCtrl;
 
-        // Цельный потоковый декодер готового WAV из .xflac в единый AudioBuffer (0% кусков FFmpeg, без лимита decodeAudioData!)
+        // Цельный потоковый декодер готового WAV из .xflac в единый AudioBuffer (0% кусков FFmpeg, без лимита decodeAudioData, поддержка 16/24/32-bit!)
         async function decodeWholeXflacWavResponseV262(resp, ctx) {
             if (resp.body && typeof resp.body.getReader === 'function') {
                 var reader = resp.body.getReader();
                 var headerBuf = new Uint8Array(0);
-                while (headerBuf.length < 128) {
+                while (headerBuf.length < 4096) {
                     var step = await reader.read();
                     if (step.done) break;
                     if (step.value && step.value.length > 0) {
@@ -1547,7 +1547,7 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 }
                 if (headerBuf.length >= 44 && headerBuf[0] === 0x52 && headerBuf[1] === 0x49 && headerBuf[2] === 0x46 && headerBuf[3] === 0x46) {
                     var dv = new DataView(headerBuf.buffer, headerBuf.byteOffset, headerBuf.byteLength);
-                    var pos = 12, fmtTag = 1, numCh = 2, sRate = 44100, bits = 16, dataOff = 44, dataBytes = 0;
+                    var pos = 12, fmtTag = 1, numCh = 2, sRate = 44100, bits = 16, dataOff = 0, dataBytes = 0;
                     while (pos + 8 <= headerBuf.length) {
                         var id0 = headerBuf[pos], id1 = headerBuf[pos + 1], id2 = headerBuf[pos + 2], id3 = headerBuf[pos + 3];
                         var cSize = dv.getUint32(pos + 4, true);
@@ -1556,6 +1556,9 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                             numCh = Math.max(1, Math.min(2, dv.getUint16(pos + 10, true)));
                             sRate = dv.getUint32(pos + 12, true) || 44100;
                             bits = dv.getUint16(pos + 22, true) || 16;
+                            if (fmtTag === 0xFFFE && cSize >= 40 && pos + 34 <= headerBuf.length) {
+                                fmtTag = dv.getUint16(pos + 32, true) || 1;
+                            }
                         } else if (id0 === 0x64 && id1 === 0x61 && id2 === 0x74 && id3 === 0x61) {
                             dataOff = pos + 8;
                             dataBytes = cSize;
@@ -1563,10 +1566,11 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                         }
                         pos += 8 + cSize + (cSize & 1);
                     }
-                    if (bits === 16 && dataOff <= headerBuf.length) {
+                    if ((bits === 16 || bits === 24 || bits === 32) && dataOff >= 44 && dataOff <= headerBuf.length) {
                         var clHdr = Number(resp.headers.get('Content-Length') || 0);
                         var totalPcmBytes = (clHdr > dataOff) ? (clHdr - dataOff) : dataBytes;
-                        var bytesPerFrame = numCh * 2;
+                        var bytesPerSample = bits >> 3;
+                        var bytesPerFrame = numCh * bytesPerSample;
                         var totalFrames = Math.floor(totalPcmBytes / bytesPerFrame);
                         if (totalFrames > 0) {
                             var stride = 1;
@@ -1584,6 +1588,9 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                             var chL = audioBuf.getChannelData(0);
                             var chR = numCh > 1 ? audioBuf.getChannelData(1) : chL;
                             var inv16 = 1.0 / 32768.0;
+                            var inv24 = 1.0 / 8388608.0;
+                            var inv32 = 1.0 / 2147483648.0;
+                            var isFloat32 = (bits === 32 && fmtTag === 3);
                             var frameIdx = 0;
                             var outIdx = 0;
                             var leftover = headerBuf.subarray(dataOff);
@@ -1591,24 +1598,70 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                             var processPcmChunk = function(chunkBytes) {
                                 var usableLen = chunkBytes.length - (chunkBytes.length % bytesPerFrame);
                                 if (usableLen <= 0) return chunkBytes;
-                                var i16 = new Int16Array(chunkBytes.buffer, chunkBytes.byteOffset, usableLen >> 1);
-                                var nSamples = i16.length;
-                                if (numCh === 2) {
-                                    for (var s = 0; s < nSamples; s += 2) {
+                                if (bits === 16 && (chunkBytes.byteOffset & 1) === 0) {
+                                    var i16 = new Int16Array(chunkBytes.buffer, chunkBytes.byteOffset, usableLen >> 1);
+                                    var nSamples = i16.length;
+                                    if (numCh === 2) {
+                                        for (var s = 0; s < nSamples; s += 2) {
+                                            if (stride === 1 || (frameIdx & 1) === 0) {
+                                                if (outIdx < outFrames) {
+                                                    chL[outIdx] = i16[s] * inv16;
+                                                    chR[outIdx] = i16[s + 1] * inv16;
+                                                    outIdx++;
+                                                }
+                                            }
+                                            frameIdx++;
+                                        }
+                                    } else {
+                                        for (var s1 = 0; s1 < nSamples; s1++) {
+                                            if (stride === 1 || (frameIdx & 1) === 0) {
+                                                if (outIdx < outFrames) {
+                                                    chL[outIdx++] = i16[s1] * inv16;
+                                                }
+                                            }
+                                            frameIdx++;
+                                        }
+                                    }
+                                } else if (bits === 16) {
+                                    for (var b16 = 0; b16 < usableLen; b16 += bytesPerFrame) {
                                         if (stride === 1 || (frameIdx & 1) === 0) {
                                             if (outIdx < outFrames) {
-                                                chL[outIdx] = i16[s] * inv16;
-                                                chR[outIdx] = i16[s + 1] * inv16;
+                                                var vL16 = ((chunkBytes[b16] | (chunkBytes[b16 + 1] << 8)) << 16) >> 16;
+                                                chL[outIdx] = vL16 * inv16;
+                                                if (numCh === 2) {
+                                                    var vR16 = ((chunkBytes[b16 + 2] | (chunkBytes[b16 + 3] << 8)) << 16) >> 16;
+                                                    chR[outIdx] = vR16 * inv16;
+                                                }
+                                                outIdx++;
+                                            }
+                                        }
+                                        frameIdx++;
+                                    }
+                                } else if (bits === 24) {
+                                    for (var b24 = 0; b24 < usableLen; b24 += bytesPerFrame) {
+                                        if (stride === 1 || (frameIdx & 1) === 0) {
+                                            if (outIdx < outFrames) {
+                                                var vL24 = ((chunkBytes[b24] | (chunkBytes[b24 + 1] << 8) | (chunkBytes[b24 + 2] << 16)) << 8) >> 8;
+                                                chL[outIdx] = vL24 * inv24;
+                                                if (numCh === 2) {
+                                                    var vR24 = ((chunkBytes[b24 + 3] | (chunkBytes[b24 + 4] << 8) | (chunkBytes[b24 + 5] << 16)) << 8) >> 8;
+                                                    chR[outIdx] = vR24 * inv24;
+                                                }
                                                 outIdx++;
                                             }
                                         }
                                         frameIdx++;
                                     }
                                 } else {
-                                    for (var s1 = 0; s1 < nSamples; s1++) {
+                                    var cdv = new DataView(chunkBytes.buffer, chunkBytes.byteOffset, usableLen);
+                                    for (var b32 = 0; b32 < usableLen; b32 += bytesPerFrame) {
                                         if (stride === 1 || (frameIdx & 1) === 0) {
                                             if (outIdx < outFrames) {
-                                                chL[outIdx++] = i16[s1] * inv16;
+                                                chL[outIdx] = isFloat32 ? cdv.getFloat32(b32, true) : (cdv.getInt32(b32, true) * inv32);
+                                                if (numCh === 2) {
+                                                    chR[outIdx] = isFloat32 ? cdv.getFloat32(b32 + 4, true) : (cdv.getInt32(b32 + 4, true) * inv32);
+                                                }
+                                                outIdx++;
                                             }
                                         }
                                         frameIdx++;
@@ -1636,6 +1689,24 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                         }
                     }
                 }
+                // Если заголовок нестандартный, дочитываем уже открытый reader целиком (нельзя вызывать resp.arrayBuffer() после getReader()!)
+                var chunksAll = [headerBuf];
+                var totalLenAll = headerBuf.length;
+                while (true) {
+                    var remStep = await reader.read();
+                    if (remStep.done) break;
+                    if (remStep.value && remStep.value.length > 0) {
+                        chunksAll.push(remStep.value);
+                        totalLenAll += remStep.value.length;
+                    }
+                }
+                var fullBytes = new Uint8Array(totalLenAll);
+                var writeOff = 0;
+                for (var ci = 0; ci < chunksAll.length; ci++) {
+                    fullBytes.set(chunksAll[ci], writeOff);
+                    writeOff += chunksAll[ci].length;
+                }
+                return await ctx.decodeAudioData(fullBytes.buffer);
             }
             var ab = await resp.arrayBuffer();
             return await ctx.decodeAudioData(ab);
@@ -1660,15 +1731,20 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 if (mySeq !== window._audioTrackLoadSeqV216 || window.currentPlayingTrack !== filename) return;
 
                 if (isXflac) {
-                    var xResp = await fetch('/api/media/' + encodeURIComponent(filename), { signal: abortCtrl.signal });
-                    if (xResp.ok) {
-                        decodedBuffer = await decodeWholeXflacWavResponseV262(xResp, window.audioCtx);
-                        if (decodedBuffer && mySeq === window._audioTrackLoadSeqV216) {
-                            window._ramTrackHistoryV71 = window._ramTrackHistoryV71.filter(function(x) { return x.name !== filename; }).slice(0, 1);
-                            window._ramTrackHistoryV71.unshift({ name: filename, buf: decodedBuffer, blobUrl: null });
+                    try {
+                        var xResp = await fetch('/api/media/' + encodeURIComponent(filename), { signal: abortCtrl.signal });
+                        if (xResp.ok) {
+                            decodedBuffer = await decodeWholeXflacWavResponseV262(xResp, window.audioCtx);
+                            if (decodedBuffer && mySeq === window._audioTrackLoadSeqV216) {
+                                window._ramTrackHistoryV71 = window._ramTrackHistoryV71.filter(function(x) { return x.name !== filename; }).slice(0, 1);
+                                window._ramTrackHistoryV71.unshift({ name: filename, buf: decodedBuffer, blobUrl: null });
+                            }
+                        } else {
+                            throw new Error('HTTP ' + xResp.status);
                         }
-                    } else {
-                        throw new Error('HTTP ' + xResp.status);
+                    } catch (xDecErr) {
+                        if (abortCtrl.signal.aborted || mySeq !== window._audioTrackLoadSeqV216) return;
+                        decodedBuffer = await window.decodeHugeTrackToRamV71(filename, titleEl, player, metaCheck);
                     }
                 } else if (!metaCheck.size || metaCheck.size <= 95 * 1024 * 1024) {
                     try {
@@ -1740,6 +1816,9 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 var hasRev = Boolean(window.reversedStudioBuffer);
                 titleEl.innerText = 'RAM 🚀: ' + filename;
             }
+            if (typeof window.updateCenterCurrentTime === 'function') {
+                window.updateCenterCurrentTime((player && player.currentTime) || 0, decodedBuffer.duration || initDur, Boolean(window.isReversed));
+            }
             if (typeof window.updateTrackListPlayIcons === 'function') window.updateTrackListPlayIcons();
         } catch (err) {
             if (mySeq === window._audioTrackLoadSeqV216 && window.currentPlayingTrack === filename && titleEl) {
@@ -1750,6 +1829,10 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             if (mySeq === window._audioTrackLoadSeqV216) {
                 window._resumingFromUserPlayV232 = false;
                 window._trackActivelyLoadingToRamV237 = false;
+                if (typeof window.updateCenterCurrentTime === 'function') {
+                    var effDurFin = (window.studioBuffer && window.studioBuffer.duration) || (player && player.duration) || initDur || 0;
+                    window.updateCenterCurrentTime((player && player.currentTime) || 0, effDurFin, Boolean(window.isReversed));
+                }
                 if (window._userPausedV75_2) {
                     window.forceStopPauseDeckAAudioV232(false);
                 }
