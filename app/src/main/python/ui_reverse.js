@@ -531,7 +531,7 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
 // Обновляем engageHorizonRamEngineV71_5 с проверкой торрент-карты кусков:
 // если кусок в точке клика уже в RAM (pieceMap == 2) — сразу играем из RAM (25-сек окно),
 // если кусок прямо сейчас подкачивается (150 мс) — пингуем торрент-загрузчик и не глушим звук пустыми нулями!
-window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
+window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceTimerV420) {
     const player = document.getElementById('audioPlayer');
     const badge = document.getElementById('hoseLiveTelemetryV44');
     if (!player || !window.audioCtx) return false;
@@ -540,7 +540,26 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
         ? window.getActiveTargetSpeedV59()
         : (player.playbackRate || 1.0);
     const isRev = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
-    const curSec = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : (player.currentTime || 0);
+    let curSec = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : (player.currentTime || 0);
+    // [FIX-HUGE-GAPLESS-WINDOWS] Причина щелчков каждые ~23 секунды на длинных треках: звук играется «окнами»
+    // по 24 секунды, и следующее окно включалось по обычному таймеру — старое обрывалось «примерно вовремя»,
+    // новое стартовало с места, вычисленного по часам на глаз. Расхождение в пару миллисекунд = щелчок.
+    // Теперь, когда таймер зовёт следующее окно, оно ставится в очередь ровно на тот момент звуковых часов,
+    // когда доиграет предыдущее, и берётся ровно с того места трека, где предыдущее кончается. Старое окно
+    // не обрывается, а доигрывает само. При перемотке, паузе, смене скорости всё работает по-старому.
+    let chainV420 = null;
+    if (fromSliceTimerV420 && !isDraggingArc && !isRev) {  // в реверсе пока по-старому
+        const ch = window._horizonChainV420;
+        if (ch && ch.node && ch.node === window.studioSourceNode && window.isStudioPlaying && !window._userPausedV75_2
+            && ch.track === (window.currentPlayingTrack || '') && ch.gear === gearKey && ch.isRev === isRev
+            && Math.abs(ch.spd - targetSpd) < 0.0005 && ch.buf === window.studioBuffer
+            && ch.endCtxTime > window.audioCtx.currentTime + 0.08
+            && window.isRamRangeReadyV72 && window.isRamRangeReadyV72(window.studioBuffer, ch.endTrackSec, 25.0, isRev, (player && isFinite(player.duration) && player.duration > 0) ? player.duration : window.studioBuffer.duration)
+            && ch.endTrackSec < window.studioBuffer.duration - 0.5) {
+            chainV420 = ch;
+            curSec = ch.endTrackSec;
+        }
+    }
     const refDur = (player && isFinite(player.duration) && player.duration > 0)
         ? player.duration
         : (window.studioBuffer ? window.studioBuffer.duration : 0);
@@ -575,6 +594,13 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
         });
         window._activeBufferSourcesV71.clear();
         window.studioSourceNode = null;
+        // [FIX-HUGE-SEEK-RESUME] Причина: после перемотки в ещё не загруженное место длинного трека плеер
+        // оставался «на паузе», пока не нажмёшь Play. Перемотка выставляет isStudioPlaying = false, а когда
+        // кусок наконец приезжает, условие запуска ниже (shouldPlayHorizon) видит «никто не играл» и звук
+        // не включает. Здесь запоминаем, что до ожидания куска трек играл, чтобы потом продолжить самому.
+        window._resumeWhenRamPieceReadyV420 = !window._userPausedV75_2 && Boolean(
+            window.isStudioPlaying || window._resumingFromUserPlayV232 || !player.paused || window._resumeWhenRamPieceReadyV420
+        );
         window.isStudioPlaying = false;
 
         if (!window.studioBuffer && !isRev) {
@@ -643,9 +669,21 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
         nodeRate = targetSpd;
     }
 
-    const shouldPlayHorizon = !window._userPausedV75_2 && Boolean(window.isStudioPlaying || window._resumingFromUserPlayV232 || !player.paused);
+    // [FIX-HUGE-SEEK-RESUME] + window._resumeWhenRamPieceReadyV420: трек играл до ожидания куска (см. выше).
+    const shouldPlayHorizon = !window._userPausedV75_2 && Boolean(window.isStudioPlaying || window._resumingFromUserPlayV232 || !player.paused || window._resumeWhenRamPieceReadyV420);
+    window._resumeWhenRamPieceReadyV420 = false;
     if (shouldPlayHorizon) {
-        if (window.studioSourceNode) {
+        // [FIX-HUGE-GAPLESS-WINDOWS] startAtV420 — точный момент звуковых часов, когда включится это окно.
+        const startAtV420 = chainV420 ? chainV420.endCtxTime : (window.audioCtx.currentTime + 0.03);
+        if (window.studioSourceNode && chainV420) {
+            // Предыдущее окно доигрывает само до своего конца; кладём его в общий список, чтобы перемотка/пауза его остановили.
+            const oldNodeV420 = window.studioSourceNode;
+            oldNodeV420.onended = function() {
+                try { window._activeBufferSourcesV71.delete(oldNodeV420); } catch (e) {}
+                try { oldNodeV420.disconnect(); } catch (e) {}
+            };
+            try { window._activeBufferSourcesV71.add(oldNodeV420); } catch (e) {}
+        } else if (window.studioSourceNode) {
             window.studioSourceNode.onended = null;
             try { window.studioSourceNode.stop(); } catch (e) {}
             try { window.studioSourceNode.disconnect(); } catch (e) {}
@@ -656,23 +694,34 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
         window.studioSourceNode.buffer = playBuf;
         window.studioSourceNode.playbackRate.value = nodeRate;
         window.studioSourceNode.connect(window.inputMixer);
-        window.studioSourceNode.start(0, 0);
+        window.studioSourceNode.start(startAtV420, 0);
         window.isStudioPlaying = true;
-        window._studioClockV74_1 = {
-            active: true,
-            startCtxTime: window.audioCtx.currentTime,
-            startTrackSec: Math.max(0, curSec),
-            lastKnownSec: Math.max(0, curSec),
-            trackName: window.currentPlayingTrack || '',
-            speed: targetSpd
-        };
+        if (!chainV420) {
+            // При стыковке окон встык часы трека не трогаем: они идут ровно и так.
+            window._studioClockV74_1 = {
+                active: true,
+                startCtxTime: startAtV420,
+                startTrackSec: Math.max(0, curSec),
+                lastKnownSec: Math.max(0, curSec),
+                trackName: window.currentPlayingTrack || '',
+                speed: targetSpd
+            };
+        }
 
         const realDurSec = (gearKey === 'jbuf-lock') ? playBuf.duration : (playBuf.duration / Math.max(0.25, nodeRate));
-        const nextWaitMs = Math.max(400, (realDurSec - 1.0) * 1000);
+        window._horizonChainV420 = {
+            node: window.studioSourceNode,
+            endCtxTime: startAtV420 + realDurSec,
+            // место трека, где кончается это окно, с точностью до одного отсчёта (как его режет extractWindowBufferV71)
+            endTrackSec: (Math.floor(Math.max(0, Math.min(window.studioBuffer.duration - 0.05, curSec)) * window.studioBuffer.sampleRate) + rawWindowBuf.length + 0.5) / window.studioBuffer.sampleRate,
+            track: window.currentPlayingTrack || '',
+            gear: gearKey, isRev: isRev, spd: targetSpd, buf: window.studioBuffer
+        };
+        const nextWaitMs = Math.max(400, (startAtV420 + realDurSec - window.audioCtx.currentTime - 1.0) * 1000);
         window._horizonSliceTimerV71 = setTimeout(() => {
             const activeG = (window.appConfig && window.appConfig.gearKeyV66) || 'jbuf-lock';
             if (!window._userPausedV75_2 && (activeG === 'jbuf-lock' || activeG === 'jbuf-shift' || activeG === 'vinyl-shift')) {
-                window.engageHorizonRamEngineV71_5(activeG, false);
+                window.engageHorizonRamEngineV71_5(activeG, false, true);
             }
         }, nextWaitMs);
     }
@@ -2360,7 +2409,11 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     // Никогда не обрываем уже играющий studioSourceNode при фоновой предзагрузке следующих кусков!
                     var curSecAfter = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : curSecNow;
                     var curPAfter = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, curSecAfter) / PIECE_SEC)));
-                    if (pick === curPAfter && (window._WaitingForRamPieceAtSecV264 !== null || !window.isStudioPlaying) && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                    // [FIX-HUGE-SEEK-RESUME] Причина: если перемотать в последние 6 секунд куска, плееру нужен ещё и
+                    // следующий кусок; он приезжал, но продолжение не запускалось, потому что проверялся только
+                    // кусок «под курсором». Теперь, если плеер ждёт (_WaitingForRamPieceAtSecV264), пробуем
+                    // продолжить после любого приехавшего куска — движок сам проверит, всё ли готово.
+                    if ((pick === curPAfter || (typeof window._WaitingForRamPieceAtSecV264 === 'number')) && (window._WaitingForRamPieceAtSecV264 !== null || !window.isStudioPlaying) && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                         window._WaitingForRamPieceAtSecV264 = null;
                         if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
                         window.syncMasterPlaybackEngineV59(false);

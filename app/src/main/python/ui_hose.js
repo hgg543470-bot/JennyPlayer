@@ -336,7 +336,11 @@ window.startHoseWaveScopeV49 = function() {
                 const baseBuf = isRev ? (window.reversedStudioBuffer || window.studioBuffer) : window.studioBuffer;
                 const tensPct = (window.appConfig && window.appConfig.hoseTensionPct !== undefined) ? window.appConfig.hoseTensionPct : 100;
                 const cache = window._hoseSplicerCacheV46;
-                if (!cache.splicedBuffer || cache.srcBuffer !== baseBuf || Math.abs((cache.speed || 1.0) - targetSpd) > 0.002) {
+                // [FIX-HUGE-HOSE-SCOPE] Причина: на длинном треке (загружается кусками, признак _pieceMapV72) осциллограф
+                // на каждом кадре пытался построить растянутую копию ВСЕГО трека (3 часа = несколько гигабайт) и падал
+                // с ошибкой createBuffer, ломая отрисовку. Для таких треков звук строится маленькими окнами в
+                // engageHorizonRamEngineV71_5, а здесь целиком строить нельзя.
+                if (!baseBuf._pieceMapV72 && (!cache.splicedBuffer || cache.srcBuffer !== baseBuf || Math.abs((cache.speed || 1.0) - targetSpd) > 0.002)) {
                     window.buildElasticHoseBufferV46(baseBuf, targetSpd, tensPct);
                 }
             }
