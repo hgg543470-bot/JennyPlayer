@@ -2599,8 +2599,17 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
             enumerable: true,
             get: function() {
                 var rawT = desc.get.call(this);
+                if (window._pendingSeekTargetV75 && (performance.now() - window._pendingSeekTargetV75.ts) < 600) {
+                    return window._pendingSeekTargetV75.sec;
+                }
                 if ((window.isStudioPlaying || window.studioBuffer) && window._studioClockV74_1 && window._studioClockV74_1.trackName === (window.currentPlayingTrack || '')) {
-                    var trueT = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : window._studioClockV74_1.lastKnownSec;
+                    var clk = window._studioClockV74_1;
+                    var trueT = clk.lastKnownSec;
+                    if (clk.active && window.isStudioPlaying && window.studioSourceNode && window.audioCtx) {
+                        var el = Math.max(0, window.audioCtx.currentTime - clk.startCtxTime) * (clk.speed || 1.0);
+                        var isRev = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
+                        trueT = isRev ? Math.max(0, clk.startTrackSec - el) : (clk.startTrackSec + el);
+                    }
                     if (isFinite(trueT) && trueT >= 0 && (!this.src || this.paused || Math.abs(rawT - trueT) > 0.35)) {
                         return trueT;
                     }
