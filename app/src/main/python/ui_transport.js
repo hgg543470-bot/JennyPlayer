@@ -1494,6 +1494,29 @@ return _origHandleTrackPlayV130.apply(this, arguments);
         if (typeof window.updateCenterCurrentTime === 'function') window.updateCenterCurrentTime(0, initDur, isRevMode);
 
         window._ramTrackHistoryV71 = window._ramTrackHistoryV71 || [];
+        // Полная выгрузка буферов предыдущих треков из RAM перед запуском нового трека (0 утечек памяти!)
+        window._hugeTrackWorkerGenV264 = (window._hugeTrackWorkerGenV264 || 0) + 1;
+        window._WaitingForRamPieceAtSecV264 = null;
+        window.triggerUrgentDeckAPieceAtSecV264 = null;
+        if (window._ramTrackHistoryV71.length > 0) {
+            window._ramTrackHistoryV71.forEach(function(item) {
+                if (item && item.name !== filename) {
+                    if (item.blobUrl) {
+                        try { URL.revokeObjectURL(item.blobUrl); } catch (e) {}
+                    }
+                    item.buf = null;
+                }
+            });
+            window._ramTrackHistoryV71 = window._ramTrackHistoryV71.filter(function(x) { return x && x.name === filename && x.buf; });
+        }
+        if (window._hugeRamCacheV71 && window._hugeRamCacheV71.name !== filename) {
+            window._hugeRamCacheV71 = { name: null, buf: null, complete: false };
+        }
+        if (window._hoseSplicerCacheV46) {
+            window._hoseSplicerCacheV46.srcBuffer = null;
+            window._hoseSplicerCacheV46.splicedBuffer = null;
+            window._hoseSplicerCacheV46.seamPointsOut = [];
+        }
         var cachedEntry = window._ramTrackHistoryV71.find(function(x) { return x.name === filename && x.buf; });
         var isXflac = /\.xflac$/i.test(filename);
         var needPreviewStream = isXflac || /\.(wv|ape|alac)$/i.test(filename);
@@ -1863,8 +1886,7 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                         if (xResp.ok) {
                             decodedBuffer = await decodeWholeXflacWavResponseV262(xResp, window.audioCtx);
                             if (decodedBuffer && mySeq === window._audioTrackLoadSeqV216) {
-                                window._ramTrackHistoryV71 = window._ramTrackHistoryV71.filter(function(x) { return x.name !== filename; }).slice(0, 1);
-                                window._ramTrackHistoryV71.unshift({ name: filename, buf: decodedBuffer, blobUrl: null });
+                                window._ramTrackHistoryV71 = [{ name: filename, buf: decodedBuffer, blobUrl: null }];
                             }
                         } else {
                             throw new Error('HTTP ' + xResp.status);
@@ -1887,8 +1909,7 @@ return _origHandleTrackPlayV130.apply(this, arguments);
 
                             decodedBuffer = await window.audioCtx.decodeAudioData(arrayBuffer);
                             if (decodedBuffer) {
-                                window._ramTrackHistoryV71 = window._ramTrackHistoryV71.filter(function(x) { return x.name !== filename; }).slice(0, 1);
-                                window._ramTrackHistoryV71.unshift({ name: filename, buf: decodedBuffer, blobUrl: blobUrl });
+                                window._ramTrackHistoryV71 = [{ name: filename, buf: decodedBuffer, blobUrl: blobUrl }];
                             }
                         } else {
                             throw new Error('HTTP ' + response.status);
@@ -1899,10 +1920,6 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                     }
                 } else {
                     decodedBuffer = await window.decodeHugeTrackToRamV71(filename, titleEl, player, metaCheck);
-                    if (decodedBuffer && mySeq === window._audioTrackLoadSeqV216) {
-                        window._ramTrackHistoryV71 = window._ramTrackHistoryV71.filter(function(x) { return x.name !== filename; }).slice(0, 1);
-                        window._ramTrackHistoryV71.unshift({ name: filename, buf: decodedBuffer, blobUrl: null });
-                    }
                 }
             }
 
@@ -1910,6 +1927,16 @@ return _origHandleTrackPlayV130.apply(this, arguments);
 
             if (!decodedBuffer) {
                 if (titleEl) titleEl.innerText = '🎵 ' + filename;
+                return;
+            }
+
+            // Если это длинный кусковой трек (decodeHugeTrackToRamV71), он УЖЕ плавно перехватил воспроизведение на 1-м куске —
+            // не сбрасываем его часы _studioClockV74_1 и не грузим гигабайтный файл во второй поток <audio>!
+            if (decodedBuffer._pieceMapV72) {
+                if (typeof window.ensureStudioMasterUiTickerV264 === 'function') {
+                    window.ensureStudioMasterUiTickerV264();
+                }
+                if (typeof window.updateTrackListPlayIcons === 'function') window.updateTrackListPlayIcons();
                 return;
             }
 
@@ -1962,20 +1989,11 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             };
             window._pendingSeekTargetV75 = { sec: handoffSec, ts: performance.now() };
 
-            if (deferHtmlSrcForXflacRam && player) {
-                if (window.htmlGain && window.htmlGain.gain) window.htmlGain.gain.value = 0.0;
-                window._internalPauseGuardV239 = true;
-                window._internalSeekSyncGuardV370 = true;
-                window._lastInternalMediaSrcSwitchTsV239 = performance.now();
-                player.src = mediaUrl;
-                setTimeout(function() {
-                    window._internalPauseGuardV239 = false;
-                    window._internalSeekSyncGuardV370 = false;
-                }, 250);
-            }
-
             if (!window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                 window.syncMasterPlaybackEngineV59(false);
+            }
+            if (typeof window.ensureStudioMasterUiTickerV264 === 'function') {
+                window.ensureStudioMasterUiTickerV264();
             }
             if (titleEl) {
                 var hasRev = Boolean(window.reversedStudioBuffer);

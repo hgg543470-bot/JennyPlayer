@@ -18426,8 +18426,9 @@ def _ensure_xflac_slice_wav_v264(full_xf: str, start_sec: float, dur_sec: float)
         except Exception:
             pass
 
-    # Запускаем фоновую распаковку полного файла (если ещё не запущена)
-    if full_xf not in _XFLAC_BG_UNPACK_INFLIGHT_V264:
+    # Для обычных треков (<= 55 МБ) запускаем фоновую распаковку полного файла;
+    # для огромных многочасовых .xflac (> 55 МБ) НЕ тратим 3 ГБ ОЗУ на полную распаковку, а декодируем 30-сек срезы на лету!
+    if st.st_size <= 55 * 1024 * 1024 and full_xf not in _XFLAC_BG_UNPACK_INFLIGHT_V264:
         _XFLAC_BG_UNPACK_INFLIGHT_V264.add(full_xf)
         def _bg_full(p_xf):
             try:
@@ -19928,6 +19929,7 @@ _SPACES_LOCK_V264 = threading.Lock()
 _SPACES_STATIC_RAM_CACHE_V264 = {}
 _SPACES_COOKIES_DICT_V264 = {}
 _SPACES_BASE_MIRRORS_V264 = [
+    "https://world84.spcs.bio",
     "https://spaces.im",
     "https://spaces-social.net",
     "https://world82.spcs.bio",
@@ -20093,10 +20095,50 @@ def _decompress_http_body_if_needed_v264(raw_bytes: bytes, content_encoding: str
     return raw_bytes
 
 
-def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: dict = None, post_data: bytes = None, timeout_sec: float = 7.0) -> tuple:
+def _extract_and_store_spaces_cookies_v264(url_str: str, resp_headers=None) -> bool:
+    changed = False
+    if url_str:
+        m_sid = re.search(r'[?&]sid=([A-Za-z0-9_.-]+)', str(url_str))
+        if m_sid and m_sid.group(1):
+            _SPACES_COOKIES_DICT_V264["sid"] = m_sid.group(1)
+            changed = True
+    if resp_headers is not None:
+        raw_cookies = []
+        if hasattr(resp_headers, "get_all"):
+            raw_cookies = resp_headers.get_all("Set-Cookie") or []
+        elif hasattr(resp_headers, "getheaders"):
+            raw_cookies = resp_headers.getheaders("Set-Cookie") or []
+        elif isinstance(resp_headers, dict) and resp_headers.get("Set-Cookie"):
+            raw_cookies = [resp_headers.get("Set-Cookie")]
+        for sc in raw_cookies:
+            first_pair = str(sc or "").split(";", 1)[0].strip()
+            if "=" in first_pair:
+                ck_k, ck_v = first_pair.split("=", 1)
+                ck_k = ck_k.strip()
+                ck_v = ck_v.strip()
+                if ck_k and ck_v and ck_v.lower() != "deleted":
+                    _SPACES_COOKIES_DICT_V264[ck_k] = ck_v
+                    changed = True
+    return changed
+
+
+def _strip_sid_from_spaces_url_v264(u: str) -> str:
+    try:
+        sp = urllib.parse.urlsplit(u)
+        if not sp.query or "sid=" not in sp.query:
+            return u
+        q_items = [(k, v) for k, v in urllib.parse.parse_qsl(sp.query, keep_blank_values=True) if k.lower() != "sid"]
+        new_q = urllib.parse.urlencode(q_items)
+        return urllib.parse.urlunsplit((sp.scheme, sp.netloc, sp.path or "/", new_q, sp.fragment))
+    except Exception:
+        return u
+
+
+def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: dict = None, post_data: bytes = None, timeout_sec: float = 7.0, _hop: int = 0) -> tuple:
     """Единый транспортный уровень плагина Spaces:
     - Поддерживает прямое соединение с зеркалом ИЛИ работу через внешний РФ-мост (bridge_url) с опциональным шифрованием JSPC1 (cipher_enabled + cipher_key).
-    - Автоматически распаковывает gzip/deflate и сохраняет авторизационные куки Spaces."""
+    - Автоматически перехватывает ?sid=... и Set-Cookie между разными доменами зеркал (spaces.ru -> spaces.im -> world84.spcs.bio)
+      и автоматически переходит по шлюзовым страницам 'Ссылка скоро перестанет существовать'."""
     st = _load_spaces_state_v264()
     bridge_url = str(st.get("bridge_url") or "").strip()
     cipher_en = bool(st.get("cipher_enabled", False))
@@ -20107,6 +20149,8 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
         c_ct, c_body = _SPACES_STATIC_RAM_CACHE_V264[target_url]
         return 200, c_ct, target_url, c_body
 
+    _extract_and_store_spaces_cookies_v264(target_url, None)
+
     req_hdrs = {
         "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -20116,6 +20160,10 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
     }
     if headers:
         req_hdrs.update(headers)
+    if _SPACES_COOKIES_DICT_V264:
+        cookie_str = "; ".join(f"{k}={v}" for k, v in _SPACES_COOKIES_DICT_V264.items() if k and v)
+        if cookie_str:
+            req_hdrs["Cookie"] = cookie_str
 
     with _SPACES_LOCK_V264:
         jar = _get_spaces_cookie_jar_v264()
@@ -20150,6 +20198,7 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
             ct = resp.headers.get("Content-Type") or "text/html; charset=utf-8"
             final_u = resp.headers.get("X-Final-Url") or target_url
             code = getattr(resp, "status", 200) or 200
+            _extract_and_store_spaces_cookies_v264(final_u, resp.headers)
         if cipher_en and resp_raw.startswith(b"JSPC1"):
             resp_raw = _spaces_crypt_envelope_v264(resp_raw, cipher_key, decrypt=True)
         body_out = _decompress_http_body_if_needed_v264(resp_raw, ce)
@@ -20160,13 +20209,51 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
         code = getattr(resp, "status", 200) or 200
         ct = (resp.headers.get("Content-Type") or "text/html; charset=utf-8").strip()
         ce = resp.headers.get("Content-Encoding") or ""
-        has_set_cookie = bool(resp.headers.get("Set-Cookie"))
         final_u = resp.geturl() or target_url
+        cookie_changed = _extract_and_store_spaces_cookies_v264(final_u, resp.headers)
+        for ck in jar:
+            if ck.name and ck.value:
+                _SPACES_COOKIES_DICT_V264[ck.name] = ck.value
+                cookie_changed = True
         raw_body = resp.read(25 * 1024 * 1024)
-    if not is_static_asset and has_set_cookie:
+    if not is_static_asset and cookie_changed:
         with _SPACES_LOCK_V264:
             _save_spaces_cookies_v264()
+            _save_spaces_state_v264()
     body_out = _decompress_http_body_if_needed_v264(raw_body, ce)
+
+    # Автоматический обход шлюзовых страниц ('Ссылка скоро перестанет существовать -> https://world84.spcs.bio/')
+    # и серверное завершение редиректа ?sid=... без зацикливания в браузере!
+    if _hop < 3 and method.upper() == "GET" and ("text/html" in ct.lower() or "application/xhtml" in ct.lower()):
+        html_peek = body_out[:32768].decode("utf-8", errors="ignore")
+        low_peek = html_peek.lower()
+        # 1. Если попали на шлюз 'скоро перестанет существовать' (spcs.me) — сразу забираем актуальный worldXX.spcs.bio!
+        if "перестанет существовать" in low_peek or "актуальный адрес" in low_peek:
+            m_world = re.search(r'https?://(world\d+\.(?:spcs|spaces)\.[a-z]{2,6})(?:/[^\s"\'<>]*)?', html_peek, re.I)
+            if m_world:
+                new_origin = "https://" + m_world.group(1).lower()
+                st["active_mirror"] = new_origin
+                _save_spaces_state_v264()
+                sp_orig = urllib.parse.urlsplit(target_url)
+                next_u = new_origin + (sp_orig.path or "/") + (("?" + sp_orig.query) if sp_orig.query else "")
+                return _spaces_transport_fetch_v264(next_u, method="GET", headers=headers, timeout_sec=timeout_sec, _hop=_hop + 1)
+
+        # 2. Если страница содержит <meta http-equiv="refresh" content="...url=..."> — переходим по ней на сервере!
+        m_meta_ref = re.search(r'<meta[^>]+http-equiv=["\']?refresh["\']?[^>]+content=["\'][^"\']*url=([^"\'\s>]+)', html_peek, re.I)
+        if m_meta_ref:
+            ref_u = urllib.parse.urljoin(final_u, m_meta_ref.group(1).strip())
+            _extract_and_store_spaces_cookies_v264(ref_u, None)
+            clean_ref_u = _strip_sid_from_spaces_url_v264(ref_u)
+            return _spaces_transport_fetch_v264(clean_ref_u, method="GET", headers=headers, timeout_sec=timeout_sec, _hop=_hop + 1)
+
+        # 3. Если URL после редиректа содержит ?sid=..., кука sid уже сохранена в _SPACES_COOKIES_DICT_V264 —
+        #    если тело короткое (редирект-заглушка) или содержит location.replace, сразу запрашиваем чистый URL с кукой!
+        if "sid=" in final_u and (len(body_out) < 4096 or "location.replace" in low_peek or "location.href" in low_peek):
+            clean_final = _strip_sid_from_spaces_url_v264(final_u)
+            if clean_final != final_u:
+                return _spaces_transport_fetch_v264(clean_final, method="GET", headers=headers, timeout_sec=timeout_sec, _hop=_hop + 1)
+        final_u = _strip_sid_from_spaces_url_v264(final_u)
+
     if is_static_asset and len(body_out) <= 512 * 1024:
         if len(_SPACES_STATIC_RAM_CACHE_V264) > 120:
             _SPACES_STATIC_RAM_CACHE_V264.clear()
@@ -20363,12 +20450,12 @@ def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: s
             return ""
         return urllib.parse.urljoin(current_full_url or (base_origin + "/"), v)
 
-    # Обезвреживаем только фрейм-бастеры внутри inline-скриптов (top.location -> self.location),
-    # сохраняя рабочими все JS-скрипты инициализации Spaces и Cloudflare!
-    html_str = re.sub(r'\b(window\.)?top\.location\b', 'window.self.location', html_str)
-    html_str = re.sub(r'\b(window\.)?parent\.location\b', 'window.self.location', html_str)
-    html_str = re.sub(r'\btop\s*!==?\s*self\b', 'false', html_str)
-    html_str = re.sub(r'\bself\s*!==?\s*top\b', 'false', html_str)
+    # Удаляем <meta http-equiv="refresh"> и клиентские SPA-скрипты Spaces (<script ...>),
+    # которые при проверке location.hostname !== "spaces.im" или ?sid=... вызывают location.replace("https://spaces.im/")
+    # и уводят iframe в бесконечный цикл перезагрузки!
+    html_str = re.sub(r'<meta[^>]+http-equiv=["\']?refresh["\']?[^>]*>', '', html_str, flags=re.I)
+    html_str = re.sub(r'<script\b[^>]*>[\s\S]*?</script>', '', html_str, flags=re.I)
+    html_str = re.sub(r'<noscript\b[^>]*>([\s\S]*?)</noscript>', r'\1', html_str, flags=re.I)
 
     def _tag_repl(m_tag):
         full_tag = m_tag.group(0)

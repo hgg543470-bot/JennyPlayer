@@ -89,7 +89,10 @@
         if (typeof window.getTruePlaybackTimeV74_2 === 'function' && !window.getTruePlaybackTimeV74_2._v247Fixed) {
             window.getTruePlaybackTimeV74_2 = function() {
                 var player = document.getElementById('audioPlayer');
-                if (window._pendingSeekTargetV75 && (performance.now() - window._pendingSeekTargetV75.ts < 320)) {
+                if (typeof window._WaitingForRamPieceAtSecV264 === 'number' && isFinite(window._WaitingForRamPieceAtSecV264)) {
+                    return window._WaitingForRamPieceAtSecV264;
+                }
+                if (window._pendingSeekTargetV75 && (performance.now() - window._pendingSeekTargetV75.ts < 450)) {
                     return window._pendingSeekTargetV75.sec;
                 }
                 var pTime = (player && isFinite(player.currentTime)) ? player.currentTime : 0;
@@ -101,27 +104,23 @@
                     ? window.studioBuffer.duration
                     : ((player && isFinite(player.duration) && player.duration > 0) ? player.duration : 999999);
 
-                if (clk && clk.active && window.audioCtx && !window._userPausedV75_2 && clk.trackName === (window.currentPlayingTrack || '')) {
+                if (clk && clk.active && window.audioCtx && !window._userPausedV75_2 && clk.trackName === (window.currentPlayingTrack || '') && (window.isStudioPlaying || window._xflacPreviewNodeV264)) {
                     var spd = clk.speed || ((typeof window.getActiveTargetSpeedV59 === 'function') ? window.getActiveTargetSpeedV59() : 1.0);
                     var elapsedCtx = Math.max(0, window.audioCtx.currentTime - clk.startCtxTime);
                     var est = clk.startTrackSec + elapsedCtx * spd;
                     var clampedEst = Math.max(0, Math.min(maxDur, est));
                     clk.lastKnownSec = clampedEst;
                     if (window.isStudioPlaying && maxDur > 2.0 && maxDur < 900000 && est >= maxDur - 0.12) {
-                        var stillLoading = Boolean(window.studioBuffer && window.studioBuffer._pieceMapV72 && !window.studioBuffer._allPiecesLoadedV72);
+                        var stillLoading = Boolean(window.studioBuffer && window.studioBuffer._pieceMapV72 && !window.studioBuffer._allPiecesLoadedV72 && est < maxDur - 1.5);
                         if (!stillLoading && typeof window.handleAutoTrackEndedV247 === 'function') {
                             setTimeout(function() { window.handleAutoTrackEndedV247(); }, 0);
                         }
                     }
-                    if (window.isStudioPlaying || !player || player.paused || pTime < 0.08 || Math.abs(pTime - clampedEst) > 0.45) {
-                        return clampedEst;
-                    }
+                    return clampedEst;
                 }
 
                 if (clk && typeof clk.lastKnownSec === 'number' && isFinite(clk.lastKnownSec) && clk.trackName === (window.currentPlayingTrack || '')) {
-                    if (!player || player.paused || pTime < 0.08 || clk.lastKnownSec > pTime + 0.45) {
-                        return Math.max(0, Math.min(maxDur, clk.lastKnownSec));
-                    }
+                    return Math.max(0, Math.min(maxDur, clk.lastKnownSec));
                 }
                 return pTime;
             };
@@ -212,8 +211,8 @@
                             return;
                         }
 
-                        // Перезапускаем буфер ТОЛЬКО если трек ещё докачивается по кускам и реально не дошёл до конца
-                        var stillLoadingPieces = Boolean(window.studioBuffer && window.studioBuffer._pieceMapV72 && !window.studioBuffer._allPiecesLoadedV72);
+                        // Перезапускаем буфер если это 24-секундное окно Horizon ИЛИ трек ещё докачивается по кускам и реально не дошёл до конца
+                        var stillLoadingPieces = Boolean(window.studioBuffer && (node._isHorizonWindowV71 || (window.studioBuffer._pieceMapV72 && !window.studioBuffer._allPiecesLoadedV72)));
                         if (stillLoadingPieces && dur > 2.0 && trueSec < dur - 1.5) {
                             if (clk) {
                                 clk.lastKnownSec = trueSec;

@@ -6441,6 +6441,7 @@ window.stopAllExternalStreamsV97 = function() {
         if (!box) return;
         var st = window._spacesStudioStateV264;
         var defaults = [
+            'https://world84.spcs.bio',
             'https://spaces.im',
             'https://spaces-social.net',
             'https://world82.spcs.bio',

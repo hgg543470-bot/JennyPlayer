@@ -544,7 +544,7 @@ document.addEventListener("DOMContentLoaded", () => {
         player.onseeking = () => {};
 
         player.onseeked = () => {
-            if (window._internalSeekSyncGuardV370) return;
+            if (window._internalSeekSyncGuardV370 || window.studioBuffer) return;
             if (!player.paused && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                 window.syncMasterPlaybackEngineV59(false);
             }
@@ -581,9 +581,9 @@ document.addEventListener("DOMContentLoaded", () => {
         };
 
         player.ontimeupdate = () => {
-            if (window._xflacPreviewNodeV264) return;
-            let effDur = (window.studioBuffer && window.studioBuffer.duration > 0) ? window.studioBuffer.duration : ((isFinite(player.duration) && player.duration > 0) ? player.duration : 0);
-            let effTime = (window.isStudioPlaying && window.studioSourceNode && typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : player.currentTime;
+            if (window._xflacPreviewNodeV264 || window.studioBuffer) return;
+            let effDur = (isFinite(player.duration) && player.duration > 0) ? player.duration : 0;
+            let effTime = player.currentTime;
             if (effDur > 0 && isFinite(effTime)) {
                 let isVisualReverse = window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed);
                 if(typeof window.updateProgressUI === 'function') window.updateProgressUI(effTime, effDur, isVisualReverse);

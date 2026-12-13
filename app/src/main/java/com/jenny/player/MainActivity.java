@@ -2097,6 +2097,28 @@ public class MainActivity extends AppCompatActivity {
 
     private static final class JennyDirectMediaWebViewClientV238 extends WebViewClient {
         @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (request != null && !request.isForMainFrame()) {
+                Uri u = request.getUrl();
+                if (u != null) {
+                    String host = u.getHost();
+                    if (host != null && !"127.0.0.1".equals(host) && !"localhost".equalsIgnoreCase(host)) {
+                        String fullUrl = u.toString();
+                        if (fullUrl.startsWith("http://") || fullUrl.startsWith("https://")) {
+                            String escaped = fullUrl.replace("\\", "\\\\").replace("'", "\\'");
+                            view.post(() -> view.evaluateJavascript(
+                                "if(window.navigateSpacesFrameV264) window.navigateSpacesFrameV264('" + escaped + "', false);",
+                                null
+                            ));
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             if (request == null) return null;
             Uri uri = request.getUrl();

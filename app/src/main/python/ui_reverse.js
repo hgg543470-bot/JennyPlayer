@@ -550,7 +550,21 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
         : Boolean(window.studioBuffer);
 
     if (!window.studioBuffer || !readyNow) {
-        // Кусок в точке клика ещё подлетает из FFmpeg (~150 мс): даём приоритет этой точке!
+        // Кусок в точке клика ещё подлетает из FFmpeg (~200 мс): фиксируем часы на точке сика и даём приоритет этой точке!
+        if (window.studioBuffer && window.studioBuffer._pieceMapV72) {
+            window._WaitingForRamPieceAtSecV264 = curSec;
+            window._studioClockV74_1 = {
+                active: false,
+                startCtxTime: window.audioCtx ? window.audioCtx.currentTime : 0,
+                startTrackSec: curSec,
+                lastKnownSec: curSec,
+                trackName: window.currentPlayingTrack || '',
+                speed: targetSpd
+            };
+            if (typeof window.triggerUrgentDeckAPieceAtSecV264 === 'function') {
+                try { window.triggerUrgentDeckAPieceAtSecV264(curSec); } catch (e) {}
+            }
+        }
         if (typeof window.prioritizeRamPieceAtCursorV72 === 'function') {
             window.prioritizeRamPieceAtCursorV72();
         }
@@ -563,7 +577,7 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
         window.studioSourceNode = null;
         window.isStudioPlaying = false;
 
-        if (!isRev) {
+        if (!window.studioBuffer && !isRev) {
             if (window.htmlGain && window.htmlGain.gain) window.htmlGain.gain.value = 1.0;
             const wantPitchLock = (gearKey === 'jbuf-lock' || gearKey === 'web-lock' || gearKey === 'neutral');
             player.preservesPitch = wantPitchLock;
@@ -582,6 +596,7 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc) {
         }
         return true;
     }
+    window._WaitingForRamPieceAtSecV264 = null;
 
     if (window.studioBuffer.duration <= 600 && !(isRev && !window.reversedStudioBuffer)) {
         return false;
@@ -1959,7 +1974,9 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     ? window.getTruePlaybackTimeV74_2()
                     : ((player && player.currentTime) || 0);
 
-                if (player && shouldPlay && !isDraggingArc) {
+                var gKey = (window.appConfig && window.appConfig.gearKeyV66) || 'jbuf-lock';
+                var isWebOrNeutral = (gKey === 'neutral' || gKey === 'n' || gKey === 'web-lock' || gKey === 'web-shift');
+                if (player && shouldPlay && !isDraggingArc && (isWebOrNeutral || !window.studioBuffer) && player.src) {
                     window._internalSeekSyncGuardV370 = true;
                     try {
                         if (isFinite(trueSec) && trueSec >= 0 && Math.abs((player.currentTime || 0) - trueSec) > 0.35) {
@@ -1971,8 +1988,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
 
                 // Перед перестроением графа/передачи всегда останавливаем прежний studioSourceNode,
                 // чтобы при переходе 1-я -> Нейтраль (N) -> 1-я старый буфер НИКОГДА не оставался играть вторым голосом!
-                var gKey = (window.appConfig && window.appConfig.gearKeyV66) || 'jbuf-lock';
-                if (!isDraggingArc && (gKey === 'neutral' || gKey === 'n' || gKey === 'web-lock' || gKey === 'web-shift')) {
+                if (!isDraggingArc && isWebOrNeutral) {
                     stopAllDeckABufferNodesCleanlyV363();
                 }
 
@@ -1982,10 +1998,11 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     window._activeBufferSourcesV71.add(window.studioSourceNode);
                 }
 
-                if (!isDraggingArc && shouldPlay && window.studioBuffer && window.audioCtx && !window.isStudioPlaying) {
+                var isHorizonTrack = Boolean(window.studioBuffer && (window.studioBuffer.duration > 600 || window._WaitingForRamPieceAtSecV264 !== null));
+                if (!isDraggingArc && shouldPlay && window.studioBuffer && window.audioCtx && !window.isStudioPlaying && !isHorizonTrack) {
                     var hoseChk = document.getElementById('cfg_elasticHoseV44');
                     var isHose = Boolean(hoseChk ? hoseChk.checked : (window.appConfig && window.appConfig.elasticHoseMode));
-                    if ((isHose || gKey === 'jbuf-lock') && gKey !== 'neutral' && gKey !== 'n' && gKey !== 'web-lock' && gKey !== 'web-shift') {
+                    if ((isHose || gKey === 'jbuf-lock') && !isWebOrNeutral) {
                         startHoseBufferDirectWebAudioV362(trueSec);
                     }
                 } else if (!isDraggingArc && window.isStudioPlaying && window.studioSourceNode) {
@@ -2053,7 +2070,10 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
 
     window.getTruePlaybackTimeV74_2 = function() {
         var player = document.getElementById('audioPlayer');
-        if (window._pendingSeekTargetV75 && (performance.now() - window._pendingSeekTargetV75.ts < 320)) {
+        if (typeof window._WaitingForRamPieceAtSecV264 === 'number' && isFinite(window._WaitingForRamPieceAtSecV264)) {
+            return window._WaitingForRamPieceAtSecV264;
+        }
+        if (window._pendingSeekTargetV75 && (performance.now() - window._pendingSeekTargetV75.ts < 450)) {
             return window._pendingSeekTargetV75.sec;
         }
         var pTime = (player && isFinite(player.currentTime)) ? player.currentTime : 0;
@@ -2069,15 +2089,11 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
             var clampedEst = Math.max(0, Math.min(maxDur - 0.02, est));
             clk.lastKnownSec = clampedEst;
             clk.trackName = window.currentPlayingTrack || '';
-            if (!player || player.paused || pTime < 0.08 || Math.abs(pTime - clampedEst) > 0.45) {
-                return clampedEst;
-            }
+            return clampedEst;
         }
 
-        if (clk && typeof clk.lastKnownSec === 'number' && isFinite(clk.lastKnownSec) && clk.trackName === (window.currentPlayingTrack || '')) {
-            if (pTime < 0.08 && clk.lastKnownSec > 0.25) {
-                return Math.max(0, Math.min(maxDur - 0.02, clk.lastKnownSec));
-            }
+        if (window.studioBuffer && clk && typeof clk.lastKnownSec === 'number' && isFinite(clk.lastKnownSec) && clk.trackName === (window.currentPlayingTrack || '')) {
+            return Math.max(0, Math.min(maxDur - 0.02, clk.lastKnownSec));
         }
         return pTime;
     };
@@ -2207,18 +2223,29 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
         // 1) Сначала мгновенно загружаем стартовый кусок под курсором,
         //    чтобы музыка заиграла в первые же мгновения!
         var initCurSec = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : ((player && player.currentTime) || 0);
+        var myWorkerGen = (window._hugeTrackWorkerGenV264 = (window._hugeTrackWorkerGenV264 || 0) + 1);
         var firstPiece = Math.max(0, Math.min(numPieces - 1, Math.floor(initCurSec / PIECE_SEC)));
         await fetchPiece(firstPiece);
-        if (window.currentPlayingTrack !== filename) return null;
+        if (window.currentPlayingTrack !== filename || myWorkerGen !== window._hugeTrackWorkerGenV264) return null;
 
         if (pieceMap[firstPiece] === 2) {
+            var hSec = initCurSec;
             if (typeof window.stopXflacPreviewNodeV264 === 'function' && window._xflacPreviewNodeV264) {
-                var hSec = (window._xflacPreviewStartCtxTimeV264 && window.audioCtx)
+                hSec = (window._xflacPreviewStartCtxTimeV264 && window.audioCtx)
                     ? Math.max(0, (window.audioCtx.currentTime - window._xflacPreviewStartCtxTimeV264) * ((window._studioClockV74_1 && window._studioClockV74_1.speed) || 1.0))
                     : 0;
                 window.stopXflacPreviewNodeV264(true);
-                window._pendingSeekTargetV75 = { sec: hSec, ts: performance.now() };
             }
+            window._WaitingForRamPieceAtSecV264 = null;
+            window._pendingSeekTargetV75 = { sec: hSec, ts: performance.now() };
+            window._studioClockV74_1 = {
+                active: true,
+                startCtxTime: window.audioCtx ? window.audioCtx.currentTime : 0,
+                startTrackSec: hSec,
+                lastKnownSec: hSec,
+                trackName: filename,
+                speed: (typeof window.getActiveTargetSpeedV59 === 'function') ? window.getActiveTargetSpeedV59() : 1.0
+            };
             window.studioBuffer = audioBuf;
             if (titleEl && window.currentPlayingTrack === filename) {
                 titleEl.innerText = 'RAM 🚀 (' + audioBuf._loadedCountV72 + '/' + numPieces + '): ' + filename;
@@ -2226,45 +2253,71 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
             if (!window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                 window.syncMasterPlaybackEngineV59(false);
             }
+            if (typeof window.ensureStudioMasterUiTickerV264 === 'function') {
+                window.ensureStudioMasterUiTickerV264();
+            }
         }
 
-        // 2) V263: Скользящее окно подгрузки: берёт текущую позицию и сразу загружает 1 минуту вперёд (+60с) и 1 минуту назад (-60с)!
+        // 2) V264: Умное скользящее окно с авто-выгрузкой старых кусков из RAM (держит только [-30с .. +90с] вокруг курсора,
+        //    не забивая 2.5 ГБ памяти и не перезапуская studioSourceNode во время фоновой докачки!):
         window.triggerUrgentDeckAPieceAtSecV264 = async function(targetSec) {
-            if (window.currentPlayingTrack !== filename || !audioBuf || audioBuf._allPiecesLoadedV72) return;
+            if (window.currentPlayingTrack !== filename || myWorkerGen !== window._hugeTrackWorkerGenV264 || !audioBuf) return;
             var uPiece = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, Number(targetSec) || 0) / PIECE_SEC)));
             if (pieceMap[uPiece] === 0) {
                 var okUrgent = await fetchPiece(uPiece);
-                if (okUrgent && window.currentPlayingTrack === filename) {
+                if (okUrgent && window.currentPlayingTrack === filename && myWorkerGen === window._hugeTrackWorkerGenV264) {
+                    window._WaitingForRamPieceAtSecV264 = null;
                     window.studioBuffer = audioBuf;
                     if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
                     if (!window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                         window.syncMasterPlaybackEngineV59(false);
                     }
                 }
+            } else if (pieceMap[uPiece] === 2) {
+                window._WaitingForRamPieceAtSecV264 = null;
             }
         };
 
-        var piecesPerMin = Math.max(2, Math.ceil(60.0 / PIECE_SEC));
+        var isVeryLongSlidingTrack = (dur > 600);
+        var piecesFwdWin = 3; // +90 секунд вперёд
+        var piecesBwdWin = 1; // -30 секунд назад
+        var maxResidentPieces = 14; // Максимум 14 кусков (~7 минут = ~120 МБ) в RAM одновременно
+
         var workerLoop = async function() {
-            while (audioBuf._loadedCountV72 < numPieces) {
-                if (window.currentPlayingTrack !== filename) return;
+            while (myWorkerGen === window._hugeTrackWorkerGenV264 && window.currentPlayingTrack === filename) {
                 var curSecNow = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : ((player && player.currentTime) || 0);
                 var curP = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, curSecNow) / PIECE_SEC)));
                 var isRevNow = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
                 var stepDir = isRevNow ? -1 : 1;
-                var pick = -1;
 
-                // +1 минута вперёд по направлению воспроизведения
-                for (var fwd = 0; fwd <= piecesPerMin; fwd++) {
+                // Авто-выгрузка далёких кусков из RAM на длинных треках (освобождает память!)
+                if (isVeryLongSlidingTrack && audioBuf._loadedCountV72 > maxResidentPieces) {
+                    for (var evP = 0; evP < numPieces; evP++) {
+                        if (pieceMap[evP] === 2 && Math.abs(evP - curP) > 8) {
+                            var evStart = Math.min(totalFrames, Math.floor(evP * PIECE_SEC * sr));
+                            var evEnd = Math.min(totalFrames, Math.floor((evP + 1) * PIECE_SEC * sr));
+                            if (evEnd > evStart) {
+                                chL.fill(0, evStart, evEnd);
+                                chR.fill(0, evStart, evEnd);
+                            }
+                            pieceMap[evP] = 0;
+                            audioBuf._loadedCountV72 = Math.max(0, audioBuf._loadedCountV72 - 1);
+                        }
+                    }
+                }
+
+                var pick = -1;
+                // Приоритет 1: окно вперёд по направлению воспроизведения (+90с)
+                for (var fwd = 0; fwd <= piecesFwdWin; fwd++) {
                     var candFwd = curP + fwd * stepDir;
                     if (candFwd >= 0 && candFwd < numPieces && pieceMap[candFwd] === 0 && pieceFailCounts[candFwd] < 3) {
                         pick = candFwd;
                         break;
                     }
                 }
-                // -1 минута назад от текущей позиции
+                // Приоритет 2: окно назад (-30с)
                 if (pick === -1) {
-                    for (var bwd = 1; bwd <= piecesPerMin; bwd++) {
+                    for (var bwd = 1; bwd <= piecesBwdWin; bwd++) {
                         var candBwd = curP - bwd * stepDir;
                         if (candBwd >= 0 && candBwd < numPieces && pieceMap[candBwd] === 0 && pieceFailCounts[candBwd] < 3) {
                             pick = candBwd;
@@ -2272,9 +2325,8 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                         }
                     }
                 }
-                // Если приоритетное окно ±1 мин уже готово, докачиваем остальные куски по порядку,
-                // чтобы workerLoop завершился, собрал реверс-буфер #2 и не блокировал playTrack!
-                if (pick === -1) {
+                // Для треков <= 10 минут докачиваем остальные куски; для огромных треков (> 10 мин) спим, не нагружая CPU и RAM!
+                if (pick === -1 && !isVeryLongSlidingTrack) {
                     for (var off = 1; off < numPieces; off++) {
                         var candSeq = (curP + off * stepDir + numPieces * 2) % numPieces;
                         if (pieceMap[candSeq] === 0 && pieceFailCounts[candSeq] < 3) {
@@ -2284,48 +2336,42 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     }
                 }
                 if (pick === -1) {
-                    break;
+                    if (!isVeryLongSlidingTrack) {
+                        audioBuf._allPiecesLoadedV72 = true;
+                        break;
+                    }
+                    await new Promise(function(r) { setTimeout(r, 350); });
+                    continue;
                 }
+
                 var ok = await fetchPiece(pick);
+                if (myWorkerGen !== window._hugeTrackWorkerGenV264 || window.currentPlayingTrack !== filename) return;
                 if (!ok) {
                     pieceFailCounts[pick] = (pieceFailCounts[pick] || 0) + 1;
-                    await new Promise(function(r) { setTimeout(r, 200); });
-                } else if (window.currentPlayingTrack === filename) {
+                    await new Promise(function(r) { setTimeout(r, 250); });
+                } else {
                     window.studioBuffer = audioBuf;
                     if (titleEl) {
-                        titleEl.innerText = (audioBuf._loadedCountV72 >= numPieces)
+                        titleEl.innerText = isVeryLongSlidingTrack
                             ? ('RAM 🚀: ' + filename)
-                            : ('RAM 🚀 (' + audioBuf._loadedCountV72 + '/' + numPieces + '): ' + filename);
+                            : ((audioBuf._loadedCountV72 >= numPieces) ? ('RAM 🚀: ' + filename) : ('RAM 🚀 (' + audioBuf._loadedCountV72 + '/' + numPieces + '): ' + filename));
                     }
-                    // Пересобираем буфер если подгрузился кусок прямо под курсором (на любой скорости, включая 1.0x после сика!)
+                    // Запускаем syncMasterPlaybackEngineV59 ТОЛЬКО если плеер ждал подгрузки куска после сика (или ещё не играет)!
+                    // Никогда не обрываем уже играющий studioSourceNode при фоновой предзагрузке следующих кусков!
                     var curSecAfter = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : curSecNow;
                     var curPAfter = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, curSecAfter) / PIECE_SEC)));
-                    if ((pick === curP || pick === curPAfter || pick === curPAfter + stepDir) && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                    if (pick === curPAfter && (window._WaitingForRamPieceAtSecV264 !== null || !window.isStudioPlaying) && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                        window._WaitingForRamPieceAtSecV264 = null;
                         if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
                         window.syncMasterPlaybackEngineV59(false);
                     }
-                    await new Promise(function(r) { setTimeout(r, 25); });
+                    await new Promise(function(r) { setTimeout(r, 40); });
                 }
             }
         };
 
-        await workerLoop();
-        if (window.currentPlayingTrack !== filename) return null;
-
-        audioBuf._allPiecesLoadedV72 = true;
-        window._hugeRamCacheV71 = { name: filename, buf: audioBuf, complete: true };
-        invalidateDeckAHoseCacheV370();
-
-        if (!window.reversedStudioBuffer) {
-            try {
-                if (typeof window.reverseAudioBufferInDeckAWorker === 'function') {
-                    window.reversedStudioBuffer = await window.reverseAudioBufferInDeckAWorker(audioBuf, window.audioCtx);
-                }
-                if (!window.reversedStudioBuffer && typeof window.cloneAndReverseBuffer === 'function') {
-                    window.reversedStudioBuffer = await window.cloneAndReverseBuffer(audioBuf);
-                }
-            } catch (e) {}
-        }
+        // Запускаем фоновый скользящий загрузчик асинхронно, чтобы сразу вернуть управление в playTrack!
+        workerLoop();
         return audioBuf;
     };
 
@@ -2409,7 +2455,8 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                 (player && !player.paused)
             );
 
-            if (!isDraggingArc && shouldPlay && isRamGear && window.studioBuffer && window.audioCtx && (!window.isStudioPlaying || !window.studioSourceNode)) {
+            var isHorizonOrWaiting = Boolean(window.studioBuffer && (window.studioBuffer.duration > 600 || window._WaitingForRamPieceAtSecV264 !== null));
+            if (!isDraggingArc && shouldPlay && isRamGear && window.studioBuffer && window.audioCtx && (!window.isStudioPlaying || !window.studioSourceNode) && !isHorizonOrWaiting) {
                 var targetSpd = (typeof window.getActiveTargetSpeedV59 === 'function')
                     ? window.getActiveTargetSpeedV59()
                     : ((player && player.playbackRate) || 1.0);
@@ -2577,44 +2624,11 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
         if (!desc || typeof desc.get !== 'function' || typeof desc.set !== 'function') return;
 
         player._v371CurrentTimeHooked = true;
-        var durDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'duration') : null;
-        if (durDesc && typeof durDesc.get === 'function') {
-            Object.defineProperty(player, 'duration', {
-                configurable: true,
-                enumerable: true,
-                get: function() {
-                    if (window.studioBuffer && window.studioBuffer.duration > 0) {
-                        return window.studioBuffer.duration;
-                    }
-                    var rawD = durDesc.get.call(this);
-                    if (isFinite(rawD) && rawD > 0) return rawD;
-                    var fn = window.currentPlayingTrack || '';
-                    var m = (window.lastData && window.lastData.track_meta && window.lastData.track_meta[fn]) || {};
-                    return Number(m.dur || 0) || rawD;
-                }
-            });
-        }
         Object.defineProperty(player, 'currentTime', {
             configurable: true,
             enumerable: true,
             get: function() {
-                var rawT = desc.get.call(this);
-                if (window._pendingSeekTargetV75 && (performance.now() - window._pendingSeekTargetV75.ts) < 600) {
-                    return window._pendingSeekTargetV75.sec;
-                }
-                if ((window.isStudioPlaying || window.studioBuffer) && window._studioClockV74_1 && window._studioClockV74_1.trackName === (window.currentPlayingTrack || '')) {
-                    var clk = window._studioClockV74_1;
-                    var trueT = clk.lastKnownSec;
-                    if (clk.active && window.isStudioPlaying && window.studioSourceNode && window.audioCtx) {
-                        var el = Math.max(0, window.audioCtx.currentTime - clk.startCtxTime) * (clk.speed || 1.0);
-                        var isRev = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
-                        trueT = isRev ? Math.max(0, clk.startTrackSec - el) : (clk.startTrackSec + el);
-                    }
-                    if (isFinite(trueT) && trueT >= 0 && (!this.src || this.paused || Math.abs(rawT - trueT) > 0.35)) {
-                        return trueT;
-                    }
-                }
-                return rawT;
+                return desc.get.call(this);
             },
             set: function(val) {
                 var numVal = Math.max(0, parseFloat(val) || 0);
@@ -2652,6 +2666,20 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
             }
         });
     }
+    // Единый стабильный тикер прогресса для RAM-движка Деки А (обновляет шкалу и таймер строго по часам WebAudio без участия <audio>.ontimeupdate)
+    window.ensureStudioMasterUiTickerV264 = function() {
+        if (window._studioMasterUiTickerV264) return;
+        window._studioMasterUiTickerV264 = setInterval(function() {
+            if (!window.studioBuffer || window._userPausedV75_2) return;
+            var dur = window.studioBuffer.duration || 0;
+            if (dur <= 0) return;
+            var cur = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : 0;
+            var isRev = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
+            if (typeof window.updateProgressUI === 'function') window.updateProgressUI(cur, dur, isRev);
+            if (typeof window.updateCenterCurrentTime === 'function') window.updateCenterCurrentTime(cur, dur, isRev);
+        }, 160);
+    };
+
     installAudioPlayerCurrentTimeSeekHookV371();
     setTimeout(installAudioPlayerCurrentTimeSeekHookV371, 150);
     setTimeout(installAudioPlayerCurrentTimeSeekHookV371, 500);
