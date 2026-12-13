@@ -2309,6 +2309,25 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
 
         // 2) V264: Умное скользящее окно с авто-выгрузкой старых кусков из RAM (держит только [-30с .. +90с] вокруг курсора,
         //    не забивая 2.5 ГБ памяти и не перезапуская studioSourceNode во время фоновой докачки!):
+        // [FIX-HUGE-SEEK-RESUME] Причина: когда кусок после перемотки приезжал, запуск звука упирался в раннюю
+        // «защиту от самозапуска на паузе» (V232 в syncMasterPlaybackEngineV59): она видит, что после перемотки
+        // «никто не играет», и дальше не пускает — до правки в engageHorizonRamEngineV71_5 дело не доходило.
+        // Если трек играл до ожидания куска (_resumeWhenRamPieceReadyV420), запускаем движок с тем же признаком
+        // «продолжение по воле пользователя», какой ставит сама перемотка (seekDeckAToExactSecondV371).
+        var resumeSyncAfterPieceV420 = function() {
+            // Запасной признак: фоновый загрузчик ниже отмечает момент, когда трек последний раз реально играл.
+            // Если это было меньше 15 секунд назад и пользователь не жал паузу — значит, играли и надо продолжать
+            // (на случай, если перемотка пришла другим путём и признак выше выставить было некому).
+            var playedRecently = (performance.now() - (window._hugeLastPlayingTsV420 || -1e9)) < 15000;
+            var wantResume = Boolean(window._resumeWhenRamPieceReadyV420 || playedRecently) && !window._userPausedV75_2;
+            var prevFlag = window._resumingFromUserPlayV232;
+            if (wantResume) window._resumingFromUserPlayV232 = true;
+            try {
+                window.syncMasterPlaybackEngineV59(false);
+            } finally {
+                if (wantResume) window._resumingFromUserPlayV232 = prevFlag;
+            }
+        };
         window.triggerUrgentDeckAPieceAtSecV264 = async function(targetSec) {
             if (window.currentPlayingTrack !== filename || myWorkerGen !== window._hugeTrackWorkerGenV264 || !audioBuf) return;
             var uPiece = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, Number(targetSec) || 0) / PIECE_SEC)));
@@ -2319,7 +2338,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     window.studioBuffer = audioBuf;
                     if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
                     if (!window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
-                        window.syncMasterPlaybackEngineV59(false);
+                        resumeSyncAfterPieceV420();
                     }
                 }
             } else if (pieceMap[uPiece] === 2) {
@@ -2338,6 +2357,8 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                 var curP = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, curSecNow) / PIECE_SEC)));
                 var isRevNow = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
                 var stepDir = isRevNow ? -1 : 1;
+                // [FIX-HUGE-SEEK-RESUME] отметка «трек сейчас реально играет» (см. resumeSyncAfterPieceV420)
+                if (window.isStudioPlaying && !window._userPausedV75_2) window._hugeLastPlayingTsV420 = performance.now();
 
                 // Авто-выгрузка далёких кусков из RAM на длинных треках (освобождает память!)
                 if (isVeryLongSlidingTrack && audioBuf._loadedCountV72 > maxResidentPieces) {
@@ -2416,7 +2437,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     if ((pick === curPAfter || (typeof window._WaitingForRamPieceAtSecV264 === 'number')) && (window._WaitingForRamPieceAtSecV264 !== null || !window.isStudioPlaying) && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                         window._WaitingForRamPieceAtSecV264 = null;
                         if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
-                        window.syncMasterPlaybackEngineV59(false);
+                        resumeSyncAfterPieceV420();
                     }
                     await new Promise(function(r) { setTimeout(r, 40); });
                 }
