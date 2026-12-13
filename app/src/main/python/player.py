@@ -19992,6 +19992,18 @@ def _save_spaces_cookies_v264():
         pass
 
 
+def _normalize_spaces_mirror_origin_v264(u: str) -> str:
+    s = str(u or "").strip()
+    if not s:
+        return ""
+    if not s.startswith(("http://", "https://")):
+        s = "https://" + s
+    parsed = urllib.parse.urlsplit(s)
+    if not parsed.netloc:
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+
+
 def _load_spaces_state_v264() -> dict:
     p = _get_spaces_state_file_v264()
     if os.path.isfile(p):
@@ -20023,18 +20035,6 @@ def _save_spaces_state_v264():
 
 
 _load_spaces_state_v264()
-
-
-def _normalize_spaces_mirror_origin_v264(u: str) -> str:
-    s = str(u or "").strip()
-    if not s:
-        return ""
-    if not s.startswith(("http://", "https://")):
-        s = "https://" + s
-    parsed = urllib.parse.urlsplit(s)
-    if not parsed.netloc:
-        return ""
-    return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
 
 
 import gzip as _gzip_v264
