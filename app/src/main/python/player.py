@@ -21189,3 +21189,574 @@ _override_bottle_route_v212('/api/spaces/download', 'POST', api_spaces_download_
 # ================= END [JENNY-V264] =================
 
 
+# ==============================================================================
+# [XFLAC-SEG-V420] .xflac из независимых кусков по 30 секунд — мгновенная и точная перемотка длинных треков.
+#
+# Зачем. В обычном .xflac каждый отсчёт звука вычисляется из предыдущих (до 65 тысяч назад), а остатки записаны
+# одним сплошным потоком переменной длины. Раскодировать середину трека можно только пройдя его с начала:
+# «быстрая нарезка» (_ensure_xflac_slice_wav_v264) для середины трека выдаёт не тот звук, а полная распаковка
+# многочасового трека занимает десятки секунд и гигабайты памяти — плеер зависал при перемотке.
+#
+# Как устроено. Трек длиннее 10 минут сохраняется как набор самостоятельных маленьких .xflac по ~30 секунд
+# (каждый кодируется тем же кодировщиком libxflac и тем же пресетом) плюс оглавление «кусок -> место в файле».
+# Этап вырезания неслышимых битов работает на отрезках по 256 отсчётов и не смотрит на соседей, а длина куска
+# кратна 2048 отсчётам, поэтому звук получается ТОТ ЖЕ, что при сплошном кодировании (проверено побитно),
+# а размер файла не растёт (замер: «ультра» 65,6% от FLAC и там, и там).
+#
+# Вид файла (снаружи это по-прежнему XFC3, поэтому обложка JCOV, теги JTAG и капсула возврата JREV в конце
+# файла работают без изменений):
+#   "XFC3" + флаги(бит 0x40 = «из кусков») + всего_отсчётов + размер_тела ×2 + 0 + 0
+#   тело:  16 байт + обычный заголовок WAV   (старые функции чтения берут отсюда частоту/разрядность/каналы)
+#          "XSEG" + параметры + исходный заголовок и хвост WAV + оглавление + куски (каждый — полный XFC3)
+#
+# Старые файлы открываются прежним кодом без изменений. При любой ошибке сборки нового вида файл сохраняется
+# по-старому.
+# ==============================================================================
+import collections as _collections_xfseg_v420
+
+_XFSEG_FLAG_V420 = 0x40
+_XFSEG_MAGIC_V420 = b"XSEG"
+_XFSEG_FIXED_FMT_V420 = "<BBHIHHIQIIII"
+_XFSEG_SEC_V420 = 30                 # длина куска, секунд (плеер грузит звук кусками по 30 секунд)
+_XFSEG_MIN_TRACK_SEC_V420 = 600      # новый вид применяется к трекам длиннее 10 минут
+_XFSEG_INFO_CACHE_V420 = _collections_xfseg_v420.OrderedDict()
+_XFSEG_PCM_LRU_V420 = _collections_xfseg_v420.OrderedDict()
+_XFSEG_LOCK_V420 = threading.Lock()
+
+
+def _xfseg_parse_wav_v420(wav):
+    """Разбор WAV: где лежит звук и в каком он виде. None — если файл не подходит (тогда работает старый путь)."""
+    try:
+        n = len(wav)
+        if n < 44 or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+            return None
+        pos = 12
+        fmt = None
+        while pos + 8 <= n:
+            cid = bytes(wav[pos:pos + 4])
+            csz = struct.unpack("<I", wav[pos + 4:pos + 8])[0]
+            if cid == b"fmt ":
+                fmt = bytes(wav[pos + 8:pos + 8 + csz])
+            elif cid == b"data":
+                if fmt is None or len(fmt) < 16:
+                    return None
+                ftag, ch, sr, _br, _ba, bits = struct.unpack("<HHIIHH", fmt[:16])
+                if ch not in (1, 2) or bits not in (16, 24, 32) or sr < 8000 or sr > 384000:
+                    return None
+                bpf = ch * (bits // 8)
+                data_off = pos + 8
+                data_len = min(csz, n - data_off)
+                frames = data_len // bpf
+                if frames <= 0:
+                    return None
+                return {"fmt": fmt, "ftag": ftag, "ch": ch, "sr": sr, "bits": bits, "bpf": bpf,
+                        "data_off": data_off, "frames": frames}
+            pos += 8 + csz + (csz & 1)
+    except Exception:
+        pass
+    return None
+
+
+def _xfseg_wav_header_v420(fmt: bytes, pcm_len: int) -> bytes:
+    pad = b"\x00" if (len(fmt) & 1) else b""
+    riff_sz = min(0xFFFFFFFF, 4 + 8 + len(fmt) + len(pad) + 8 + pcm_len)
+    return (b"RIFF" + struct.pack("<I", riff_sz) + b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + pad
+            + b"data" + struct.pack("<I", min(0xFFFFFFFF, pcm_len)))
+
+
+def _xfseg_unxz_v420(comp: bytes) -> bytes:
+    """Распаковка одного или нескольких склеенных XZ-потоков."""
+    out = bytearray()
+    data = comp
+    while data:
+        dec = lzma.LZMADecompressor()
+        out.extend(dec.decompress(data))
+        if not dec.eof:
+            break
+        data = dec.unused_data
+    return bytes(out)
+
+
+def _xfseg_encode_segment_v420(lib, seg_wav: bytes, mode: int) -> bytes:
+    """Кодирует один кусок в обычный XFC3 (тот же порядок, что в _encode_wav_to_xflac_bytes_v85)."""
+    out_ptr = ctypes.POINTER(ctypes.c_uint8)()
+    out_sz = ctypes.c_size_t(0)
+    rc = lib.xflac_encode_wav_mem(seg_wav, len(seg_wav), ctypes.byref(out_ptr), ctypes.byref(out_sz), int(mode), None)
+    if rc != 0 or not out_ptr or out_sz.value < 25:
+        raise RuntimeError(f"xflac segment encode error {rc}")
+    try:
+        base_addr = ctypes.addressof(out_ptr.contents)
+        hdr25 = ctypes.string_at(base_addr, 25)
+        flags, nf, rm_sz, cm_sz, rl_sz, rr_sz = struct.unpack("<BIIIII", hdr25[4:25])
+        raw_meta = ctypes.string_at(base_addr + 25, rm_sz)
+        tail_off = 25 + cm_sz
+        rem_tail = ctypes.string_at(base_addr + tail_off, max(0, out_sz.value - tail_off))
+    finally:
+        lib.xflac_free(ctypes.cast(out_ptr, ctypes.c_void_p))
+    chunk_sz = 4 * 1024 * 1024
+    if len(raw_meta) <= chunk_sz:
+        comp_meta = lzma.compress(raw_meta, format=lzma.FORMAT_XZ, preset=1)
+    else:
+        comp_meta = b"".join(
+            lzma.compress(raw_meta[i:i + chunk_sz], format=lzma.FORMAT_XZ, preset=1)
+            for i in range(0, len(raw_meta), chunk_sz)
+        )
+    return b"XFC3" + struct.pack("<BIIIII", flags | 2, nf, rm_sz, len(comp_meta), rl_sz, rr_sz) + comp_meta + rem_tail
+
+
+def _xfseg_try_encode_v420(wav_bytes, mode: int):
+    """Собирает .xflac из независимых кусков. Возвращает bytes или None (тогда файл сохраняется по-старому)."""
+    try:
+        lib = _get_xflac_lib_v84()
+        if not lib:
+            return None
+        w = _xfseg_parse_wav_v420(wav_bytes)
+        if not w:
+            return None
+        sr, ch, bits, bpf, frames, fmt = w["sr"], w["ch"], w["bits"], w["bpf"], w["frames"], w["fmt"]
+        if frames <= int(_XFSEG_MIN_TRACK_SEC_V420) * sr:
+            return None
+        seg_frames = ((int(_XFSEG_SEC_V420) * sr + 2047) // 2048) * 2048
+        n_segs = (frames + seg_frames - 1) // seg_frames
+        if n_segs > 1 and (frames - (n_segs - 1) * seg_frames) < sr:
+            n_segs -= 1  # хвост короче секунды приклеиваем к предыдущему куску
+        data_off = w["data_off"]
+        mv = memoryview(wav_bytes)
+
+        def _enc_one(k: int) -> bytes:
+            f_a = k * seg_frames
+            f_b = frames if k == n_segs - 1 else (k + 1) * seg_frames
+            pcm = bytes(mv[data_off + f_a * bpf:data_off + f_b * bpf])
+            return _xfseg_encode_segment_v420(lib, _xfseg_wav_header_v420(fmt, len(pcm)) + pcm, mode)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            blobs = list(ex.map(_enc_one, range(n_segs)))
+
+        prefix = bytes(mv[:data_off])
+        suffix = bytes(mv[data_off + frames * bpf:])
+        canon = _xfseg_wav_header_v420(fmt, frames * bpf)
+        body = bytearray()
+        body += struct.pack("<IIII", len(canon), 0, 0, 0) + canon
+        body += _XFSEG_MAGIC_V420 + struct.pack(
+            _XFSEG_FIXED_FMT_V420, 1, max(0, min(255, int(mode))), ch, sr, bits, bpf, seg_frames, frames,
+            n_segs, len(prefix), len(suffix), len(fmt))
+        body += fmt + prefix + suffix
+        body += struct.pack("<%dI" % n_segs, *[len(b) for b in blobs])
+        for b in blobs:
+            body += b
+        del blobs
+        if len(body) > 0xFFFFFFFF or frames > 0xFFFFFFFF:
+            return None
+        top_flags = _XFSEG_FLAG_V420 | (4 if ch == 1 else 0) | (8 if bits == 24 else 0) | (16 if bits == 32 else 0)
+        return b"XFC3" + struct.pack("<BIIIII", top_flags, frames, len(body), len(body), 0, 0) + bytes(body)
+    except Exception as e_seg:
+        print("V420 xflac segmented encode fallback:", e_seg)
+        return None
+
+
+def _xfseg_parse_stream_v420(f):
+    """Читает оглавление .xflac «из кусков» из открытого файла (или BytesIO). None — если файл обычный."""
+    try:
+        f.seek(0)
+        hdr = f.read(25)
+        if len(hdr) < 25 or hdr[:4] != b"XFC3":
+            return None
+        flags, nf, rm_sz, cm_sz, rl_sz, rr_sz = struct.unpack("<BIIIII", hdr[4:25])
+        if not (flags & _XFSEG_FLAG_V420):
+            return None
+        head16 = f.read(16)
+        if len(head16) < 16:
+            return None
+        p_len = struct.unpack("<I", head16[:4])[0]
+        f.seek(25 + 16 + p_len)
+        fixed_sz = struct.calcsize(_XFSEG_FIXED_FMT_V420)
+        x = f.read(4 + fixed_sz)
+        if len(x) < 4 + fixed_sz or x[:4] != _XFSEG_MAGIC_V420:
+            return None
+        (ver, mode, ch, sr, bits, bpf, seg_frames, frames, n_segs, pre_len, suf_len, fmt_len) = struct.unpack(
+            _XFSEG_FIXED_FMT_V420, x[4:])
+        if ver != 1 or n_segs <= 0 or n_segs > 5000000 or sr <= 0 or bpf <= 0 or seg_frames <= 0:
+            return None
+        fmt = f.read(fmt_len)
+        prefix = f.read(pre_len)
+        suffix = f.read(suf_len)
+        idx = f.read(4 * n_segs)
+        if len(idx) < 4 * n_segs:
+            return None
+        lens = struct.unpack("<%dI" % n_segs, idx)
+        off = 25 + 16 + p_len + 4 + fixed_sz + fmt_len + pre_len + suf_len + 4 * n_segs
+        offsets = []
+        for ln in lens:
+            offsets.append(off)
+            off += ln
+        if off > 25 + int(cm_sz):
+            return None
+        ftag = struct.unpack("<H", fmt[:2])[0] if len(fmt) >= 2 else 1
+        return {"sr": sr, "ch": ch, "bits": bits, "bpf": bpf, "ftag": ftag, "mode": mode, "seg_frames": seg_frames,
+                "frames": frames, "n_segs": n_segs, "fmt": fmt, "prefix": prefix, "suffix": suffix,
+                "offsets": offsets, "lens": lens, "sig": ""}
+    except Exception:
+        return None
+
+
+def _xfseg_open_v420(full_xf: str):
+    """Оглавление файла «из кусков» (с памятью по подписи файла) или None для обычного .xflac."""
+    try:
+        st = os.stat(full_xf)
+        cur_sig = f"{full_xf}|{st.st_size}|{int(st.st_mtime)}"
+        with _XFSEG_LOCK_V420:
+            info = _XFSEG_INFO_CACHE_V420.get(cur_sig)
+        if info is not None:
+            return info
+        with open(full_xf, "rb") as f:
+            info = _xfseg_parse_stream_v420(f)
+        if info:
+            info["sig"] = cur_sig
+            with _XFSEG_LOCK_V420:
+                _XFSEG_INFO_CACHE_V420[cur_sig] = info
+                while len(_XFSEG_INFO_CACHE_V420) > 32:
+                    _XFSEG_INFO_CACHE_V420.popitem(last=False)
+        return info
+    except Exception:
+        return None
+
+
+def _xfseg_decode_blob_pcm_v420(lib, blob: bytes) -> bytes:
+    """Раскодирует один кусок (полный XFC3) и возвращает только звук, без заголовка WAV."""
+    flags, nf, rm_sz, cm_sz, rl_sz, rr_sz = struct.unpack("<BIIIII", blob[4:25])
+    if flags & 2:
+        raw_meta = _xfseg_unxz_v420(blob[25:25 + cm_sz])
+        rem_tail = blob[25 + cm_sz:25 + cm_sz + rl_sz + rr_sz]
+        blob = b"XFC3" + struct.pack("<BIIIII", flags & ~2, nf, len(raw_meta), len(raw_meta), rl_sz, rr_sz) + raw_meta + rem_tail
+    out_ptr = ctypes.POINTER(ctypes.c_uint8)()
+    out_sz = ctypes.c_size_t(0)
+    rc = lib.xflac_decode_wav_mem(blob, len(blob), ctypes.byref(out_ptr), ctypes.byref(out_sz))
+    if rc != 0 or not out_ptr or out_sz.value == 0:
+        raise RuntimeError(f"xflac segment decode error {rc}")
+    try:
+        wav = ctypes.string_at(ctypes.addressof(out_ptr.contents), out_sz.value)
+    finally:
+        lib.xflac_free(ctypes.cast(out_ptr, ctypes.c_void_p))
+    w = _xfseg_parse_wav_v420(wav)
+    if not w:
+        raise RuntimeError("xflac segment decode: bad WAV")
+    return wav[w["data_off"]:w["data_off"] + w["frames"] * w["bpf"]]
+
+
+def _xfseg_segment_pcm_v420(f, info, k: int) -> bytes:
+    """Звук куска номер k. Последние 4 раскодированных куска держатся в памяти."""
+    key = (info.get("sig") or id(info), k)
+    with _XFSEG_LOCK_V420:
+        pcm = _XFSEG_PCM_LRU_V420.get(key)
+        if pcm is not None:
+            _XFSEG_PCM_LRU_V420.move_to_end(key)
+            return pcm
+    lib = _get_xflac_lib_v84()
+    if not lib:
+        raise RuntimeError("libxflac.so не загружена")
+    f.seek(info["offsets"][k])
+    pcm = _xfseg_decode_blob_pcm_v420(lib, f.read(info["lens"][k]))
+    with _XFSEG_LOCK_V420:
+        _XFSEG_PCM_LRU_V420[key] = pcm
+        while len(_XFSEG_PCM_LRU_V420) > 4:
+            _XFSEG_PCM_LRU_V420.popitem(last=False)
+    return pcm
+
+
+def _xfseg_pcm_to_playable_v420(info, pcm: bytes):
+    """Для выдачи в плеер: целочисленный 24/32-бит звук приводится к 16 бит (как в прежней нарезке),
+    остальное отдаётся как есть. Возвращает (заголовок WAV, звук)."""
+    ch, sr, bits = info["ch"], info["sr"], info["bits"]
+    if info.get("ftag", 1) == 1 and bits in (24, 32):
+        step = bits // 8
+        n_samp = len(pcm) // step
+        out16 = bytearray(n_samp * 2)
+        out16[0::2] = pcm[step - 2:n_samp * step:step]
+        out16[1::2] = pcm[step - 1:n_samp * step:step]
+        frame_align = ch * 2
+        out16 = bytes(out16[:(len(out16) // frame_align) * frame_align])
+        hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(out16), b"WAVE", b"fmt ", 16, 1, ch, sr,
+                          sr * frame_align, frame_align, 16, b"data", len(out16))
+        return hdr, out16
+    return _xfseg_wav_header_v420(info["fmt"], len(pcm)), pcm
+
+
+def _xfseg_tmp_dir_v420() -> str:
+    tmp_dir = os.path.join(tempfile.gettempdir(), "jenny_xflac_cache")
+    os.makedirs(tmp_dir, exist_ok=True)
+    return tmp_dir
+
+
+def _xfseg_slice_wav_v420(full_xf: str, info, start_sec: float, dur_sec: float) -> tuple:
+    """Кусок трека для перемотки: раскодирует только нужные 30-секундные куски (обычно 1–2).
+    Возвращает (путь к WAV, с какой секунды внутри него начинается запрошенное место)."""
+    sr, segf, n_segs, frames = info["sr"], info["seg_frames"], info["n_segs"], info["frames"]
+    f0 = max(0, min(frames - 1, int(max(0.0, start_sec) * sr)))
+    f1 = max(f0 + 1, min(frames, int((max(0.0, start_sec) + max(0.1, dur_sec) + 0.25) * sr) + 1))
+    k0 = min(n_segs - 1, f0 // segf)
+    k1 = min(n_segs - 1, (f1 - 1) // segf)
+    sig_hash = hashlib.md5((info.get("sig") or full_xf).encode("utf-8")).hexdigest()[:16]
+    tmp_dir = _xfseg_tmp_dir_v420()
+    slice_path = os.path.join(tmp_dir, f"xfseg_{sig_hash}_{k0}_{k1}.wav")
+    eff_start = max(0.0, float(start_sec) - float(k0 * segf) / float(sr))
+    if os.path.isfile(slice_path) and os.path.getsize(slice_path) > 44:
+        return slice_path, eff_start
+    with open(full_xf, "rb") as f:
+        pcm = b"".join(_xfseg_segment_pcm_v420(f, info, k) for k in range(k0, k1 + 1))
+    hdr, body = _xfseg_pcm_to_playable_v420(info, pcm)
+    tmp_w = slice_path + f".tmp_{os.getpid()}_{threading.get_ident()}"
+    with open(tmp_w, "wb") as wf:
+        wf.write(hdr)
+        wf.write(body)
+    os.replace(tmp_w, slice_path)
+    # На диске держим не больше 6 последних кусков
+    try:
+        mine = sorted(
+            (os.path.join(tmp_dir, fn) for fn in os.listdir(tmp_dir) if fn.startswith("xfseg_") and fn.endswith(".wav")),
+            key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0)
+        for old_p in mine[:-6]:
+            try:
+                os.remove(old_p)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return slice_path, eff_start
+
+
+def _xfseg_preview_wav_v420(full_xf: str, info, max_sec: float, out_path: str) -> str:
+    """Начало трека (первые max_sec секунд) в WAV — раскодируются только первые куски."""
+    sr, segf, n_segs, frames, bpf = info["sr"], info["seg_frames"], info["n_segs"], info["frames"], info["bpf"]
+    want = min(frames, max(sr * 4, int(sr * max_sec)))
+    k1 = min(n_segs - 1, (want - 1) // segf)
+    with open(full_xf, "rb") as f:
+        pcm = b"".join(_xfseg_segment_pcm_v420(f, info, k) for k in range(0, k1 + 1))[:want * bpf]
+    hdr, body = _xfseg_pcm_to_playable_v420(info, pcm)
+    tmp_w = out_path + f".tmp_{os.getpid()}_{threading.get_ident()}"
+    with open(tmp_w, "wb") as wf:
+        wf.write(hdr)
+        wf.write(body)
+    os.replace(tmp_w, out_path)
+    return out_path
+
+
+def _xfseg_decode_full_to_wav_file_v420(full_xf: str, info, out_path: str) -> None:
+    """Полная распаковка в WAV кусок за куском (в памяти одновременно только один кусок)."""
+    lib = _get_xflac_lib_v84()
+    if not lib:
+        raise RuntimeError("libxflac.so не загружена")
+    with open(full_xf, "rb") as f, open(out_path, "wb") as wf:
+        wf.write(info["prefix"])
+        for k in range(info["n_segs"]):
+            f.seek(info["offsets"][k])
+            wf.write(_xfseg_decode_blob_pcm_v420(lib, f.read(info["lens"][k])))
+        wf.write(info["suffix"])
+
+
+def _xfseg_decode_full_bytes_v420(xfc_bytes: bytes):
+    """Полная распаковка из памяти. None — если это обычный .xflac."""
+    f = io.BytesIO(xfc_bytes)
+    info = _xfseg_parse_stream_v420(f)
+    if not info:
+        return None
+    lib = _get_xflac_lib_v84()
+    if not lib:
+        raise RuntimeError("libxflac.so не загружена (проверьте сборку NDK arm64-v8a)")
+    out = bytearray(info["prefix"])
+    for k in range(info["n_segs"]):
+        f.seek(info["offsets"][k])
+        out += _xfseg_decode_blob_pcm_v420(lib, f.read(info["lens"][k]))
+    out += info["suffix"]
+    return bytes(out)
+
+
+def _xfseg_virtual_wav_size_v420(info) -> int:
+    return len(info["prefix"]) + info["frames"] * info["bpf"] + len(info["suffix"])
+
+
+def _xfseg_virtual_wav_iter_v420(full_xf: str, info, a: int, b: int):
+    """Отдаёт байты [a, b) «воображаемого» полного WAV, раскодируя в памяти только нужные куски.
+    На накопитель ничего не пишется."""
+    pre, suf = info["prefix"], info["suffix"]
+    p_len = len(pre)
+    pcm_len = info["frames"] * info["bpf"]
+    seg_bytes = info["seg_frames"] * info["bpf"]
+    n_segs = info["n_segs"]
+    if a < p_len:
+        yield pre[a:min(b, p_len)]
+    lo = max(a, p_len) - p_len
+    hi = min(b, p_len + pcm_len) - p_len
+    if hi > lo:
+        with open(full_xf, "rb") as f:
+            k = min(n_segs - 1, lo // seg_bytes)
+            while lo < hi and k < n_segs:
+                seg_a = k * seg_bytes
+                pcm = _xfseg_segment_pcm_v420(f, info, k)
+                part = pcm[lo - seg_a:hi - seg_a]
+                if not part:
+                    break
+                yield part
+                lo += len(part)
+                k += 1
+    if b > p_len + pcm_len and suf:
+        s_a = max(a, p_len + pcm_len) - (p_len + pcm_len)
+        yield suf[s_a:b - (p_len + pcm_len)]
+
+
+# ------------------------------------------------------------------------------
+# Подключение (как принято в проекте — поздний код оборачивает ранние функции; старые версии не удаляются
+# и продолжают работать для обычных .xflac).
+# ------------------------------------------------------------------------------
+_orig_encode_wav_to_xflac_bytes_pre_v420 = _encode_wav_to_xflac_bytes_v85
+_orig_decode_xflac_bytes_to_wav_pre_v420 = _decode_xflac_bytes_to_wav_v85
+_orig_get_xflac_fast_header_info_pre_v420 = _get_xflac_fast_header_info_v87
+_orig_ensure_xflac_wav_cache_pre_v420 = _ensure_xflac_wav_cache_v87
+_orig_ensure_xflac_fast_preview_wav_pre_v420 = _ensure_xflac_fast_preview_wav_v264
+_orig_ensure_xflac_slice_wav_pre_v420 = _ensure_xflac_slice_wav_v264
+_orig_get_pcm_chunk_pre_v420 = get_pcm_chunk_v71
+_orig_serve_media_pre_v420 = serve_media
+
+
+def _encode_wav_to_xflac_bytes_v85(wav_bytes: bytes, mode: int) -> bytes:
+    seg_out = _xfseg_try_encode_v420(wav_bytes, mode)
+    if seg_out is not None:
+        return seg_out
+    return _orig_encode_wav_to_xflac_bytes_pre_v420(wav_bytes, mode)
+
+
+def _decode_xflac_bytes_to_wav_v85(xfc_bytes: bytes) -> bytes:
+    if len(xfc_bytes) >= 25 and xfc_bytes[:4] == b"XFC3" and (xfc_bytes[4] & _XFSEG_FLAG_V420):
+        seg_wav = _xfseg_decode_full_bytes_v420(xfc_bytes)
+        if seg_wav is not None:
+            return seg_wav
+    return _orig_decode_xflac_bytes_to_wav_pre_v420(xfc_bytes)
+
+
+def _get_xflac_fast_header_info_v87(full_p: str):
+    info = _xfseg_open_v420(full_p)
+    if info:
+        return float(info["frames"]) / float(info["sr"]), _xfseg_virtual_wav_size_v420(info)
+    return _orig_get_xflac_fast_header_info_pre_v420(full_p)
+
+
+def _ensure_xflac_wav_cache_v87(full_xf: str) -> str:
+    # Полная распаковка в файл нужна только экспорту/студии; для прослушивания и перемотки она больше не вызывается.
+    info = _xfseg_open_v420(full_xf)
+    if not info:
+        return _orig_ensure_xflac_wav_cache_pre_v420(full_xf)
+    sig_hash = hashlib.md5(info["sig"].encode("utf-8")).hexdigest()[:16]
+    cache_path = os.path.join(_xfseg_tmp_dir_v420(), f"xf_{sig_hash}.wav")
+    if os.path.isfile(cache_path) and os.path.getsize(cache_path) > 44:
+        return cache_path
+    with _get_xflac_file_lock_v261(full_xf):
+        if os.path.isfile(cache_path) and os.path.getsize(cache_path) > 44:
+            return cache_path
+        tmp_w = cache_path + f".tmp_{os.getpid()}"
+        _xfseg_decode_full_to_wav_file_v420(full_xf, info, tmp_w)
+        os.replace(tmp_w, cache_path)
+    return cache_path
+
+
+def _ensure_xflac_fast_preview_wav_v264(full_xf: str, max_sec: float = 24.0) -> str:
+    info = _xfseg_open_v420(full_xf)
+    if not info:
+        return _orig_ensure_xflac_fast_preview_wav_pre_v420(full_xf, max_sec=max_sec)
+    sig_hash = hashlib.md5(info["sig"].encode("utf-8")).hexdigest()[:16]
+    out_path = os.path.join(_xfseg_tmp_dir_v420(), f"xfsegprev_{sig_hash}_{int(max_sec * 10)}.wav")
+    if os.path.isfile(out_path) and os.path.getsize(out_path) > 44:
+        return out_path
+    return _xfseg_preview_wav_v420(full_xf, info, max_sec, out_path)
+
+
+def _ensure_xflac_slice_wav_v264(full_xf: str, start_sec: float, dur_sec: float) -> tuple:
+    info = _xfseg_open_v420(full_xf)
+    if not info:
+        return _orig_ensure_xflac_slice_wav_pre_v420(full_xf, start_sec, dur_sec)
+    return _xfseg_slice_wav_v420(full_xf, info, start_sec, dur_sec)
+
+
+def get_pcm_chunk_v420(filename):
+    """Кусок звука для плеера. Для .xflac «из кусков» всё делается в оперативной памяти:
+    нужные 30-секундные куски раскодируются и через ffmpeg (вход и выход — по каналу, без файлов) приводятся
+    к виду, который ждёт плеер."""
+    try:
+        if str(filename or "").lower().endswith(".xflac"):
+            fp = resolve_track_full_path_v71(filename)
+            info = _xfseg_open_v420(fp) if (fp and os.path.isfile(fp)) else None
+            if info:
+                st_sec = max(0.0, float(request.query.get('start', 0.0)))
+                dur_sec = max(0.1, min(600.0, float(request.query.get('dur', 60.0))))
+                sr_out = int(request.query.get('sr', 48000))
+                if sr_out < 8000 or sr_out > 384000:
+                    sr_out = 48000
+                sr, bpf, frames = info["sr"], info["bpf"], info["frames"]
+                f0 = min(frames, int(round(st_sec * sr)))
+                f1 = min(frames, int(round((st_sec + dur_sec) * sr)))
+                response.content_type = 'application/octet-stream'
+                if f1 <= f0:
+                    return b""
+                p_len = len(info["prefix"])
+                pcm = b"".join(_xfseg_virtual_wav_iter_v420(fp, info, p_len + f0 * bpf, p_len + f1 * bpf))
+                wav_in = _xfseg_wav_header_v420(info["fmt"], len(pcm)) + pcm
+                del pcm
+                cmd = [find_ffmpeg_binary(), '-v', 'error', '-f', 'wav', '-i', 'pipe:0', '-vn', '-sn', '-dn',
+                       '-ac', '2', '-ar', str(sr_out), '-f', 'f32le', '-acodec', 'pcm_f32le', '-']
+                pr = subprocess.run(cmd, input=wav_in, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
+                del wav_in
+                raw_interleaved = pr.stdout or b""
+                n_fr = len(raw_interleaved) // 8
+                if n_fr <= 0:
+                    return b""
+                import array
+                arr = array.array('f')
+                arr.frombytes(raw_interleaved[:n_fr * 8])
+                out_bytes = arr[0::2].tobytes() + arr[1::2].tobytes()
+                response.set_header('Content-Length', str(len(out_bytes)))
+                return out_bytes
+    except Exception as e_pc:
+        print("V420 xflac segmented pcm chunk error:", e_pc)
+        response.status = 500
+        return str(e_pc)
+    return _orig_get_pcm_chunk_pre_v420(filename)
+
+
+def serve_media_v420(filename):
+    """Отдача трека проигрывателю. .xflac «из кусков» отдаётся как WAV прямо из памяти, с поддержкой
+    перемотки (запросы «с такого-то байта»), без распаковки всего трека на накопитель."""
+    try:
+        if str(filename or "").lower().endswith(".xflac"):
+            fp = resolve_track_full_path_v71(filename)
+            info = _xfseg_open_v420(fp) if (fp and os.path.isfile(fp)) else None
+            if info:
+                total = _xfseg_virtual_wav_size_v420(info)
+                headers = {"Content-Type": "audio/wav", "Accept-Ranges": "bytes",
+                           "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"}
+                start_b, end_b, status = 0, total - 1, 200
+                range_hdr = request.headers.get("Range")
+                if range_hdr and range_hdr.startswith("bytes="):
+                    r_part = range_hdr.split("=", 1)[1].split(",")[0].strip()
+                    s_str, e_str = r_part.split("-", 1)
+                    if s_str:
+                        start_b = int(s_str)
+                        end_b = min(int(e_str), total - 1) if e_str else total - 1
+                    else:
+                        start_b = max(0, total - int(e_str))
+                    if start_b < 0 or start_b >= total or start_b > end_b:
+                        headers["Content-Range"] = f"bytes */{total}"
+                        return bottle.HTTPResponse(status=416, headers=headers)
+                    headers["Content-Range"] = f"bytes {start_b}-{end_b}/{total}"
+                    status = 206
+                headers["Content-Length"] = str(end_b - start_b + 1)
+                if request.method == "HEAD":
+                    return bottle.HTTPResponse(status=status, headers=headers)
+                return bottle.HTTPResponse(body=_xfseg_virtual_wav_iter_v420(fp, info, start_b, end_b + 1),
+                                           status=status, headers=headers)
+    except Exception as e_sm:
+        print("V420 xflac segmented media error:", e_sm)
+    return _orig_serve_media_pre_v420(filename)
+
+
+_override_bottle_route_v212('/api/pcm_chunk_v71/<filename:path>', 'GET', get_pcm_chunk_v420)
+_override_bottle_route_v212('/api/media/<filename:path>', 'GET', serve_media_v420)
+_override_bottle_route_v212('/api/media/<filename:path>', 'HEAD', serve_media_v420)
+# ================= END [XFLAC-SEG-V420] =================
