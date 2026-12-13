@@ -383,13 +383,14 @@ return _origHandleTrackPlayV130.apply(this, arguments);
         var cachedEntry = window._ramTrackHistoryV71.find(function(x) { return x.name === filename && x.buf; });
 
         var mediaUrl = (cachedEntry && cachedEntry.blobUrl) ? cachedEntry.blobUrl : ('/api/media/' + encodeURIComponent(filename));
+        var previewMediaUrl = (cachedEntry && cachedEntry.blobUrl) ? cachedEntry.blobUrl : (mediaUrl + (/\.(xflac|wv|ape|alac)$/i.test(filename) ? '?preview=1' : ''));
 
         // КРИТИЧЕСКИЙ МОМЕНТ V216: СРАЗУ запускаем сжатый/потоковый звук через <audio> в 1-ю миллисекунду (без ожидания fetch/blob!)
         // и СРАЗУ выводим в шкалу прогресса "⏳ RAM (пока играет сжатый...): "!
         if (window.htmlGain && window.htmlGain.gain) window.htmlGain.gain.value = 1.0;
         if (player) {
             player.loop = false;
-            player.src = mediaUrl;
+            player.src = previewMediaUrl;
             player.currentTime = 0;
             try { player.playbackRate = Math.max(0.1, Math.min(16.0, targetSpeed)); } catch (e) {}
             player.preservesPitch = true;
@@ -1496,15 +1497,16 @@ return _origHandleTrackPlayV130.apply(this, arguments);
         window._ramTrackHistoryV71 = window._ramTrackHistoryV71 || [];
         var cachedEntry = window._ramTrackHistoryV71.find(function(x) { return x.name === filename && x.buf; });
         var isXflac = /\.xflac$/i.test(filename);
+        var needPreviewStream = isXflac || /\.(wv|ape|alac)$/i.test(filename);
         var mediaUrl = (cachedEntry && cachedEntry.blobUrl) ? cachedEntry.blobUrl : ('/api/media/' + encodeURIComponent(filename));
+        var previewMediaUrl = (cachedEntry && cachedEntry.blobUrl) ? cachedEntry.blobUrl : (mediaUrl + (needPreviewStream ? '?preview=1' : ''));
 
         if (window.htmlGain && window.htmlGain.gain) window.htmlGain.gain.value = 1.0;
 
-        // Запускаем <audio> сразу в рамках пользовательского жеста (и для обычных файлов, и для .xflac —
-        // на сервере работает пофайловый кэш _ensure_xflac_wav_cache_v87, поэтому второй запрос мгновенно берёт готовый WAV!)
+        // Запускаем <audio> сразу в рамках пользовательского жеста (для .xflac / .wv / .ape отдаётся мгновенный 16-bit WAV превью-поток ?preview=1 без ожидания полной распаковки!)
         if (player) {
             player.loop = false;
-            player.src = mediaUrl;
+            player.src = previewMediaUrl;
             player.currentTime = 0;
             try { player.playbackRate = Math.max(0.1, Math.min(16.0, targetSpeed)); } catch (e) {}
             player.preservesPitch = true;
@@ -1787,7 +1789,7 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             }
 
             var elapsedMs = performance.now() - startPlayWallMs;
-            if (elapsedMs < 1100 && !isRevMode && !isXflac) {
+            if (elapsedMs < 1100 && !isRevMode) {
                 await new Promise(function(r) { setTimeout(r, 1100 - elapsedMs); });
             }
             if (mySeq !== window._audioTrackLoadSeqV216 || window.currentPlayingTrack !== filename) return;

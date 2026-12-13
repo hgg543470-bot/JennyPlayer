@@ -613,7 +613,8 @@ window.openTrackMetadataEditorV71 = async function(filename, ev) {
     m.className = 'jenny-modal-backdrop-v71';
     m.onclick = (e) => { if (e.target === m) m.remove(); };
 
-    m.innerHTML = `<div class="jenny-modal-card-v71" onclick="event.stopPropagation()"><div class="jenny-modal-hdr-v71"><span style="color:#e3b341;font-weight:bold;">🏷️ ${window.tr('Редактор метаданных и капсулы', 'Metadata & Capsule Editor')}</span><button type="button" onclick="document.getElementById('jennyMetaEditorModalV71').remove()" style="background:transparent;border:none;color:#8b949e;font-size:16px;">✖</button></div><div class="jenny-modal-body-v71" id="jennyMetaBodyV71">⏳...</div><div class="jenny-modal-ftr-v71"><button type="button" onclick="document.getElementById('jennyMetaEditorModalV71').remove()" style="flex:1;padding:9px;">Отмена</button><button type="button" id="btnSaveMetaV71" style="flex:1.5;padding:9px;background:#238636;color:#fff;border:none;">💾 Сохранить</button></div></div>`;
+    const safeFnHdr = filename.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    m.innerHTML = `<div class="jenny-modal-card-v71" onclick="event.stopPropagation()"><div class="jenny-modal-hdr-v71" style="gap:6px;"><span style="color:#e3b341;font-weight:bold;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🏷️ ${window.tr('Метаданные и капсула', 'Metadata & Capsule')}</span><button type="button" id="btnWaveFixHeaderV264" onclick="window.runSingleTrackWaveformMetaFixV264('${safeFnHdr}', event)" style="padding:4px 9px;border-radius:7px;border:1px solid #e3b341;background:linear-gradient(135deg,rgba(227,179,65,0.25),rgba(88,166,255,0.16));color:#f2cc60;font-size:11px;font-weight:900;cursor:pointer;flex-shrink:0;box-shadow:0 0 8px rgba(227,179,65,0.28);">🪄 ${window.tr('Исправить МЕТА', 'Fix META')}</button><button type="button" onclick="document.getElementById('jennyMetaEditorModalV71').remove()" style="background:transparent;border:none;color:#8b949e;font-size:16px;flex-shrink:0;">✖</button></div><div class="jenny-modal-body-v71" id="jennyMetaBodyV71">⏳...</div><div class="jenny-modal-ftr-v71"><button type="button" onclick="document.getElementById('jennyMetaEditorModalV71').remove()" style="flex:1;padding:9px;">Отмена</button><button type="button" id="btnSaveMetaV71" style="flex:1.5;padding:9px;background:#238636;color:#fff;border:none;">💾 Сохранить</button></div></div>`;
     document.body.appendChild(m);
 
     const info = await (await fetch('/api/track_meta_v71', { method: 'POST', body: JSON.stringify({ filename }) })).json();
@@ -651,7 +652,7 @@ window.openTrackMetadataEditorV71 = async function(filename, ev) {
         '</select></div></div>'
     ].join('') : '';
 
-    body.innerHTML = `<div style="font-size:11.5px;color:#8b949e;">📝 Имя файла:</div><input type="text" id="inpMetaFilenameV71" value="${info.filename.replace(/"/g, '&quot;')}" style="width:100%;padding:8px;color:#3fb950 !important;text-align:left !important;box-sizing:border-box;"><div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;"><span style="font-size:11.5px;color:#8b949e;">🏷️ Теги:</span><button type="button" onclick="window.addCustomMetaTagRowV71()" style="padding:3px 8px;font-size:11px;">➕ Поле</button></div><div id="metaTagsListV71" style="display:flex;flex-direction:column;gap:6px;">${tagInputs}</div>${revHtml}`;
+    body.innerHTML = `<div id="jennyWaveMetaStatusBoxV264" style="display:none;background:#0d1117;border:1px solid #58a6ff;border-radius:9px;padding:9px 10px;font-size:11.5px;line-height:1.4;"></div><div style="font-size:11.5px;color:#8b949e;">📝 Имя файла:</div><input type="text" id="inpMetaFilenameV71" value="${info.filename.replace(/"/g, '&quot;')}" style="width:100%;padding:8px;color:#3fb950 !important;text-align:left !important;box-sizing:border-box;"><div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;"><span style="font-size:11.5px;color:#8b949e;">🏷️ Теги:</span><button type="button" onclick="window.addCustomMetaTagRowV71()" style="padding:3px 8px;font-size:11px;">➕ Поле</button></div><div id="metaTagsListV71" style="display:flex;flex-direction:column;gap:6px;">${tagInputs}</div>${revHtml}`;
 
     document.getElementById('btnSaveMetaV71').onclick = async () => {
         const new_filename = (document.getElementById('inpMetaFilenameV71')?.value || filename).trim();
@@ -2634,16 +2635,37 @@ window.removeFolderFromPoolV71 = async function(fp) {
     window._jennyV218Installed__playlist = true;
     window._jennyV218Installed = true;
 
+    window.collectAllLocalStorageSnapshotV264 = function() {
+        var map = {};
+        try {
+            for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (!k) continue;
+                var v = localStorage.getItem(k);
+                if (typeof v === 'string' && v.length <= 512 * 1024) {
+                    map[k] = v;
+                }
+            }
+        } catch (e) {}
+        return map;
+    };
+
     window.syncPersistentUserDataV218 = function(immediate) {
+        if (window._suppressAutoStateSyncV264) return;
         var doSync = function() {
+            if (window._suppressAutoStateSyncV264) return;
             try {
                 var payload = {
                     favorites: Array.isArray(window.favorites) ? window.favorites : [],
+                    appConfigFull: window.appConfig || {},
+                    local_storage_map: window.collectAllLocalStorageSnapshotV264(),
                     customPlaylistsV71: (window.appConfig && window.appConfig.customPlaylistsV71) || [],
                     visiblePlaylistTabsV71: (window.appConfig && window.appConfig.visiblePlaylistTabsV71) || {},
                     playlistSortMapV71: (window.appConfig && window.appConfig.playlistSortMapV71) || {},
                     trackPlayStatsV71: (window.appConfig && window.appConfig.trackPlayStatsV71) || {},
                     pinnedSourcesV91: (window.appConfig && window.appConfig.pinnedSourcesV91) || ['ost', 'radio', 'soundcloud', 'torrent'],
+                    activePlaylistTabV71: window.activePlaylistTabV71 || 'all',
+                    lastPlayingTrack: window.currentPlayingTrack || '',
                     deckAEq: window._deckAEqV218 || (window._musicConfigRefV131 && window._musicConfigRefV131.eq) || { b60: 0, b230: 0, b910: 0, b3600: 0, b14000: 0 },
                     deckBEq: window._deckBEqV218 || (window.videoDeckV131 && window.videoDeckV131.config && window.videoDeckV131.config.eq) || { b60: 0, b230: 0, b910: 0, b3600: 0, b14000: 0 },
                     deckAScrubZones: (window._musicConfigRefV131 && window._musicConfigRefV131.scrubZones) || null,
@@ -2652,13 +2674,14 @@ window.removeFolderFromPoolV71 = async function(fp) {
                 fetch('/api/user_data/sync', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
+                    body: JSON.stringify(payload),
+                    keepalive: true
                 }).catch(function(){});
             } catch (e) {}
         };
         if (window._syncUserDataTimerV218) clearTimeout(window._syncUserDataTimerV218);
         if (immediate) doSync();
-        else window._syncUserDataTimerV218 = setTimeout(doSync, 350);
+        else window._syncUserDataTimerV218 = setTimeout(doSync, 320);
     };
 
     window.loadPersistentUserDataV218 = async function() {
@@ -2669,54 +2692,102 @@ window.removeFolderFromPoolV71 = async function(fp) {
             var d = (j && j.data) || {};
             var changed = false;
 
-            if (Array.isArray(d.favorites) && d.favorites.length > 0) {
-                var curFavs = Array.isArray(window.favorites) ? window.favorites : [];
-                d.favorites.forEach(function(fn) {
-                    if (fn && curFavs.indexOf(fn) === -1) {
-                        curFavs.push(fn);
-                        changed = true;
-                    }
-                });
-                window.favorites = curFavs;
-                try { localStorage.setItem('ytm_favs', JSON.stringify(window.favorites)); } catch (e) {}
-            }
-
-            if (window.appConfig) {
-                if (Array.isArray(d.customPlaylistsV71) && d.customPlaylistsV71.length > 0) {
-                    var existingIds = new Set((window.appConfig.customPlaylistsV71 || []).map(function(p) { return p.id; }));
-                    d.customPlaylistsV71.forEach(function(pl) {
-                        if (pl && pl.id && !existingIds.has(pl.id)) {
-                            window.appConfig.customPlaylistsV71.push(pl);
-                            changed = true;
+            window._suppressAutoStateSyncV264 = true;
+            try {
+                // Restore full localStorage snapshot if WebView was wiped by app reinstall
+                if (d.local_storage_map && typeof d.local_storage_map === 'object') {
+                    Object.keys(d.local_storage_map).forEach(function(k) {
+                        var curVal = null;
+                        try { curVal = localStorage.getItem(k); } catch (e) {}
+                        if (curVal === null || curVal === undefined || k === 'ytm_config' || k === 'ytm_favs') {
+                            try {
+                                localStorage.setItem(k, d.local_storage_map[k]);
+                                changed = true;
+                            } catch (e) {}
                         }
                     });
                 }
-                if (d.visiblePlaylistTabsV71 && typeof d.visiblePlaylistTabsV71 === 'object') {
-                    window.appConfig.visiblePlaylistTabsV71 = Object.assign({}, d.visiblePlaylistTabsV71, window.appConfig.visiblePlaylistTabsV71 || {});
-                }
-                if (d.playlistSortMapV71 && typeof d.playlistSortMapV71 === 'object') {
-                    window.appConfig.playlistSortMapV71 = Object.assign({}, d.playlistSortMapV71, window.appConfig.playlistSortMapV71 || {});
-                }
-                if (changed) {
-                    try { localStorage.setItem('ytm_config', JSON.stringify(window.appConfig)); } catch (e) {}
-                }
-            }
 
-            if (d.deckAEq && !localStorage.getItem('jenny_eq_deckA_v218')) {
-                window._deckAEqV218 = d.deckAEq;
-                try { localStorage.setItem('jenny_eq_deckA_v218', JSON.stringify(d.deckAEq)); } catch (e) {}
-            }
-            if (d.deckBEq && !localStorage.getItem('jenny_eq_deckB_v218')) {
-                window._deckBEqV218 = d.deckBEq;
-                try { localStorage.setItem('jenny_eq_deckB_v218', JSON.stringify(d.deckBEq)); } catch (e) {}
+                if (d.appConfigFull && typeof d.appConfigFull === 'object') {
+                    window.appConfig = Object.assign({}, d.appConfigFull, window.appConfig || {});
+                    // Ensure disk-saved DSP/settings keys take effect when localStorage was empty on reinstall
+                    Object.keys(d.appConfigFull).forEach(function(ak) {
+                        if (window.appConfig[ak] === undefined || window.appConfig[ak] === null) {
+                            window.appConfig[ak] = d.appConfigFull[ak];
+                        }
+                    });
+                    changed = true;
+                }
+
+                if (Array.isArray(d.favorites) && d.favorites.length > 0) {
+                    var curFavs = Array.isArray(window.favorites) ? window.favorites : [];
+                    d.favorites.forEach(function(fn) {
+                        if (fn && curFavs.indexOf(fn) === -1) {
+                            curFavs.push(fn);
+                            changed = true;
+                        }
+                    });
+                    window.favorites = curFavs;
+                    try { localStorage.setItem('ytm_favs', JSON.stringify(window.favorites)); } catch (e) {}
+                }
+
+                if (window.appConfig) {
+                    if (Array.isArray(d.customPlaylistsV71) && d.customPlaylistsV71.length > 0) {
+                        var existingIds = new Set((window.appConfig.customPlaylistsV71 || []).map(function(p) { return p.id; }));
+                        window.appConfig.customPlaylistsV71 = window.appConfig.customPlaylistsV71 || [];
+                        d.customPlaylistsV71.forEach(function(pl) {
+                            if (pl && pl.id && !existingIds.has(pl.id)) {
+                                window.appConfig.customPlaylistsV71.push(pl);
+                                changed = true;
+                            }
+                        });
+                    }
+                    if (d.visiblePlaylistTabsV71 && typeof d.visiblePlaylistTabsV71 === 'object') {
+                        window.appConfig.visiblePlaylistTabsV71 = Object.assign({}, d.visiblePlaylistTabsV71, window.appConfig.visiblePlaylistTabsV71 || {});
+                    }
+                    if (d.playlistSortMapV71 && typeof d.playlistSortMapV71 === 'object') {
+                        window.appConfig.playlistSortMapV71 = Object.assign({}, d.playlistSortMapV71, window.appConfig.playlistSortMapV71 || {});
+                    }
+                    if (d.trackPlayStatsV71 && typeof d.trackPlayStatsV71 === 'object') {
+                        window.appConfig.trackPlayStatsV71 = Object.assign({}, d.trackPlayStatsV71, window.appConfig.trackPlayStatsV71 || {});
+                    }
+                    if (Array.isArray(d.pinnedSourcesV91) && d.pinnedSourcesV91.length > 0) {
+                        window.appConfig.pinnedSourcesV91 = d.pinnedSourcesV91;
+                    }
+                    if (changed) {
+                        try { localStorage.setItem('ytm_config', JSON.stringify(window.appConfig)); } catch (e) {}
+                    }
+                }
+
+                if (d.deckAEq) {
+                    window._deckAEqV218 = d.deckAEq;
+                    try { localStorage.setItem('jenny_eq_deckA_v218', JSON.stringify(d.deckAEq)); } catch (e) {}
+                }
+                if (d.deckBEq) {
+                    window._deckBEqV218 = d.deckBEq;
+                    try { localStorage.setItem('jenny_eq_deckB_v218', JSON.stringify(d.deckBEq)); } catch (e) {}
+                }
+            } finally {
+                window._suppressAutoStateSyncV264 = false;
             }
 
             if (changed) {
+                if (typeof window.syncSettingsUIFromConfig === 'function') {
+                    try { window.syncSettingsUIFromConfig(); } catch (e) {}
+                }
+                if (typeof window.applyVisualThemeImmediateV41 === 'function') {
+                    try { window.applyVisualThemeImmediateV41(); } catch (e) {}
+                }
+                if (typeof window.applyEQSettings === 'function') {
+                    try { window.applyEQSettings(); } catch (e) {}
+                }
                 if (typeof window.renderPlaylistStripChipsV71 === 'function') window.renderPlaylistStripChipsV71();
                 if (typeof window.renderActivePlaylistTracksV71 === 'function') window.renderActivePlaylistTracksV71(true);
                 window.syncDeckFavButtonsUIV218();
             }
-        } catch (e) {}
+        } catch (e) {
+            window._suppressAutoStateSyncV264 = false;
+        }
     };
 
     // Оборачиваем toggleFav и savePlaylistStateQuietlyV71, чтобы любое изменение сразу сохранялось на внешний диск
@@ -4126,3 +4197,454 @@ window.removeFolderFromPoolV71 = async function(fp) {
         return (typeof _origCloseAllV71 === 'function') ? _origCloseAllV71.apply(this, arguments) : undefined;
     };
 })();
+
+/* ================= BEGIN JENNY_V264_AUTOSTATE_AND_WAVEFORM_META ================= */
+;(function() {
+    if (window._jennyV264Installed__playlist) return;
+    window._jennyV264Installed__playlist = true;
+
+    // 1. АВТО-ПЕРСИСТЕНТНОСТЬ ВСЕХ ИЗМЕНЕНИЙ НАСТРОЕК В ОТДЕЛЬНЫЙ ВНЕШНИЙ JSON-БЛОК (/storage/emulated/0/JENNY/AutoState/)
+    try {
+        var origSetItem = Storage.prototype.setItem;
+        if (origSetItem && !origSetItem._v264Wrapped) {
+            Storage.prototype.setItem = function(key, val) {
+                var r = origSetItem.apply(this, arguments);
+                if (!window._suppressAutoStateSyncV264 && this === window.localStorage && typeof window.syncPersistentUserDataV218 === 'function') {
+                    window.syncPersistentUserDataV218(false);
+                }
+                return r;
+            };
+            Storage.prototype.setItem._v264Wrapped = true;
+        }
+    } catch (e) {}
+
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden' && typeof window.syncPersistentUserDataV218 === 'function') {
+            window.syncPersistentUserDataV218(true);
+        }
+    });
+    window.addEventListener('pagehide', function() {
+        if (typeof window.syncPersistentUserDataV218 === 'function') {
+            window.syncPersistentUserDataV218(true);
+        }
+    });
+
+    setTimeout(function() {
+        if (typeof window.loadPersistentUserDataV218 === 'function') {
+            window.loadPersistentUserDataV218();
+        }
+    }, 180);
+
+    // 2. КНОПКА СБРОСА В ПРИВЕТСТВЕННОМ ОКНЕ (СБРАСЫВАЕТ АВТО-БЭКАП И ВОЗВРАЩАЕТ ЗАВОДСКОЕ СОСТОЯНИЕ)
+    window.triggerOnboardingFactoryResetV264 = async function(btnEl, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (!btnEl) return;
+        if (!btnEl.dataset.armedV264) {
+            btnEl.dataset.armedV264 = '1';
+            btnEl.style.background = 'rgba(248,81,73,0.32)';
+            btnEl.style.borderColor = '#ff5555';
+            btnEl.style.color = '#ffffff';
+            btnEl.innerHTML = '⚠️ Точно сбросить все настройки, плейлисты и состояние? Нажми ещё раз!';
+            if (btnEl._armTimerV264) clearTimeout(btnEl._armTimerV264);
+            btnEl._armTimerV264 = setTimeout(function() {
+                delete btnEl.dataset.armedV264;
+                btnEl.style.background = 'rgba(248,81,73,0.12)';
+                btnEl.style.borderColor = 'rgba(248,81,73,0.5)';
+                btnEl.style.color = '#ff7b72';
+                btnEl.innerHTML = '🔄 Сбросить сохранённое состояние и настройки до заводских';
+            }, 4000);
+            return;
+        }
+        btnEl.innerHTML = '⏳ Сброс состояния до заводских настроек...';
+        window._suppressAutoStateSyncV264 = true;
+        try {
+            await fetch('/api/user_data/factory_reset', { method: 'POST' });
+        } catch (e) {}
+        try {
+            localStorage.clear();
+            localStorage.setItem('jenny_onboarding_done_v165', '1');
+        } catch (e) {}
+        window.appConfig = {};
+        window.favorites = [];
+        if (typeof window.showToast === 'function') {
+            window.showToast('✅ Все авто-сохранённые настройки и состояние сброшены!', ev);
+        }
+        setTimeout(function() {
+            window.location.reload();
+        }, 450);
+    };
+
+    // 3. ПЕРЕХОД ИЗ ПРИВЕТСТВЕННОГО ОКНА «🪄 ИСПРАВИТЬ МЕТА ВСЕХ ТРЕКОВ» СРАЗУ В ОКНО ВЫБОРА ПАПОК
+    window.startOnboardingWaveMetaFixFlowV264 = function(ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        window._pendingWaveMetaScanAfterFoldersV264 = true;
+        if (typeof window.finishOnboardingV165 === 'function') {
+            window.finishOnboardingV165();
+        }
+        setTimeout(function() {
+            if (typeof window.openFolderManagerModalV62 === 'function') {
+                window.openFolderManagerModalV62();
+            }
+        }, 210);
+    };
+
+    var _origOpenFolderManagerV264 = window.openFolderManagerModalV62;
+    if (typeof _origOpenFolderManagerV264 === 'function' && !_origOpenFolderManagerV264._v264Wrapped) {
+        window.openFolderManagerModalV62 = async function(ev) {
+            var r = await _origOpenFolderManagerV264.apply(this, arguments);
+            var m = document.getElementById('jennyFolderManagerModal');
+            if (!m) return r;
+            var body = m.querySelector('.jenny-modal-body-v71');
+            if (body && !document.getElementById('jennyFolderWaveScanBannerV264')) {
+                var isFromOnb = Boolean(window._pendingWaveMetaScanAfterFoldersV264);
+                var banner = document.createElement('div');
+                banner.id = 'jennyFolderWaveScanBannerV264';
+                banner.style.cssText = 'background:linear-gradient(135deg,rgba(227,179,65,0.18),rgba(88,166,255,0.12));border:1px solid ' + (isFromOnb ? '#e3b341' : 'rgba(227,179,65,0.45)') + ';border-radius:9px;padding:9px 10px;margin-bottom:6px;display:flex;flex-direction:column;gap:6px;';
+                banner.innerHTML =
+                    (isFromOnb ? '<div style="font-size:11.5px;color:#f2cc60;font-weight:800;line-height:1.35;">📁 Шаг 1: Отметьте галочками папки с вашей музыкой ниже, затем запустите распознавание по звуковой волне:</div>' : '') +
+                    '<button type="button" onclick="window._pendingWaveMetaScanAfterFoldersV264=false;document.getElementById(\'jennyFolderManagerModal\')?.remove();window.openBatchWaveMetaScannerModalV264();" style="width:100%;padding:9px 12px;border-radius:8px;border:1px solid #e3b341;background:linear-gradient(135deg,#9e6a03,#d29922);color:#fff;font-size:12px;font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 2px 10px rgba(210,153,34,0.35);">' +
+                        '🪄 Исправить МЕТА всех треков в выбранных папках (по волне)' +
+                    '</button>';
+                body.insertBefore(banner, body.firstChild);
+            }
+            return r;
+        };
+        window.openFolderManagerModalV62._v264Wrapped = true;
+    }
+
+    // 4. РАСПОЗНАВАНИЕ МЕТАДАННЫХ ОДНОГО ТРЕКА ПО ЗВУКОВОЙ ВОЛНЕ В ОКНЕ «🏷️ МЕТА»
+    window._lastWaveMetaCandidatesV264 = [];
+
+    function updateEditorTagFieldV264(tagKey, tagVal) {
+        if (!tagVal) return;
+        var list = document.getElementById('metaTagsListV71');
+        if (!list) return;
+        var found = false;
+        list.querySelectorAll('.meta-tag-row-v71').forEach(function(row) {
+            var kInp = row.querySelector('.meta-tag-key-v71');
+            var vInp = row.querySelector('.meta-tag-val-v71');
+            if (kInp && vInp && kInp.value.trim().toUpperCase() === tagKey.toUpperCase()) {
+                vInp.value = tagVal;
+                vInp.style.borderColor = '#3fb950';
+                found = true;
+            }
+        });
+        if (!found) {
+            var d = document.createElement('div');
+            d.className = 'meta-tag-row-v71';
+            d.style.cssText = 'display:flex;gap:6px;';
+            d.innerHTML = '<input type="text" class="meta-tag-key-v71" value="' + tagKey + '" style="width:34%;padding:6px;font-size:11px;text-align:left !important;"><input type="text" class="meta-tag-val-v71" value="' + String(tagVal).replace(/"/g, '&quot;') + '" style="flex:1;padding:6px;font-size:12px;border-color:#3fb950;text-align:left !important;">';
+            list.appendChild(d);
+        }
+    }
+
+    window.applyWaveCandidateToTrackV264 = async function(filename, idx, autoSaveToFile) {
+        var cand = window._lastWaveMetaCandidatesV264[idx];
+        if (!cand) return;
+        updateEditorTagFieldV264('TITLE', cand.title || '');
+        updateEditorTagFieldV264('ARTIST', cand.artist || '');
+        updateEditorTagFieldV264('ALBUM', cand.album || '');
+        updateEditorTagFieldV264('DATE', cand.date || '');
+        updateEditorTagFieldV264('GENRE', cand.genre || '');
+
+        var fnInp = document.getElementById('inpMetaFilenameV71');
+        if (fnInp && cand.artist && cand.title) {
+            var dotIdx = filename.lastIndexOf('.');
+            var ext = dotIdx !== -1 ? filename.slice(dotIdx) : '.mp3';
+            var cleanFile = (cand.artist + ' - ' + cand.title).replace(/[\\/*?:"<>|]+/g, '_').trim();
+            if (cleanFile) fnInp.value = cleanFile + ext;
+        }
+
+        if (autoSaveToFile) {
+            var stBox = document.getElementById('jennyWaveMetaStatusBoxV264');
+            if (stBox) {
+                stBox.style.display = 'block';
+                stBox.innerHTML = '<div style="color:#58a6ff;font-weight:bold;">⏳ Загрузка обложки и безопасная запись метаданных в контейнер файла...</div>';
+            }
+            try {
+                var r = await fetch('/api/apply_recognized_meta_v264', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ filename: filename, meta: cand, rename_file: true })
+                });
+                var ans = await r.json();
+                if (ans && ans.status === 'ok') {
+                    if (ans.old_filename && ans.new_filename && ans.old_filename !== ans.new_filename) {
+                        if (Array.isArray(window.favorites)) {
+                            var fi = window.favorites.indexOf(ans.old_filename);
+                            if (fi !== -1) window.favorites[fi] = ans.new_filename;
+                            try { localStorage.setItem('ytm_favs', JSON.stringify(window.favorites)); } catch (e) {}
+                        }
+                    }
+                    if (stBox) {
+                        stBox.style.borderColor = '#3fb950';
+                        stBox.innerHTML =
+                            '<div style="display:flex;align-items:center;gap:9px;">' +
+                                (cand.cover_url ? '<img src="' + cand.cover_url + '" style="width:44px;height:44px;border-radius:7px;object-fit:cover;border:1px solid #3fb950;flex-shrink:0;">' : '') +
+                                '<div style="min-width:0;flex:1;">' +
+                                    '<div style="color:#3fb950;font-weight:900;font-size:12px;">✅ Метаданные и обложка успешно вшиты!</div>' +
+                                    '<div style="color:#e6edf3;font-weight:bold;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + (cand.artist || '') + ' — ' + (cand.title || '') + '</div>' +
+                                    '<div style="color:#8b949e;font-size:10.5px;">База: ' + (cand.source_db || 'Multi-DB') + (ans.new_filename ? (' • ' + ans.new_filename) : '') + '</div>' +
+                                '</div>' +
+                            '</div>';
+                    }
+                    await window.fetchData();
+                    if (typeof window.showToast === 'function') {
+                        window.showToast('✅ Обновлено: ' + (ans.new_filename || filename));
+                    }
+                }
+            } catch (e) {}
+        }
+    };
+
+    window.renderWaveCandidatesPickerHTMLV264 = function(filename, cands, durSec, queryHint) {
+        window._lastWaveMetaCandidatesV264 = Array.isArray(cands) ? cands : [];
+        var safeFn = String(filename || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        var safeQ = String(queryHint || '').replace(/"/g, '&quot;');
+        var rowsHtml = '';
+        if (window._lastWaveMetaCandidatesV264.length === 0) {
+            rowsHtml = '<div style="padding:8px;color:#8b949e;text-align:center;font-size:11px;">Введите слова для поиска ниже, чтобы найти трек во всех базах (Apple Music / Deezer / MusicBrainz):</div>';
+        } else {
+            rowsHtml = window._lastWaveMetaCandidatesV264.map(function(c, i) {
+                var t = String(c.title || '').replace(/</g, '&lt;');
+                var a = String(c.artist || '').replace(/</g, '&lt;');
+                var alb = String(c.album || '').replace(/</g, '&lt;');
+                var yr = c.date ? (' • ' + c.date) : '';
+                var db = String(c.source_db || 'DB').replace(/</g, '&lt;');
+                var img = c.cover_url
+                    ? '<img src="' + c.cover_url + '" style="width:38px;height:38px;border-radius:6px;object-fit:cover;flex-shrink:0;border:1px solid #30363d;">'
+                    : '<div style="width:38px;height:38px;border-radius:6px;background:#161b22;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">🎵</div>';
+                return '<div onclick="window.applyWaveCandidateToTrackV264(\'' + safeFn + '\',' + i + ',true)" style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:#161b22;border:1px solid #30363d;border-radius:7px;cursor:pointer;margin-top:5px;">' +
+                    img +
+                    '<div style="flex:1;min-width:0;">' +
+                        '<div style="color:#58a6ff;font-weight:800;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + a + ' — ' + t + '</div>' +
+                        '<div style="color:#8b949e;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + (alb || 'Single') + yr + ' • <span style="color:#a371f7;">' + db + '</span></div>' +
+                    '</div>' +
+                    '<button type="button" style="padding:4px 8px;border-radius:6px;border:1px solid #3fb950;background:rgba(63,185,80,0.16);color:#3fb950;font-size:10.5px;font-weight:800;flex-shrink:0;">Выбрать</button>' +
+                '</div>';
+            }).join('');
+        }
+        return '<div style="margin-top:6px;border-top:1px solid #30363d;padding-top:6px;">' +
+            '<div style="display:flex;gap:5px;margin-bottom:5px;">' +
+                '<input type="text" id="inpWaveManualQueryV264" value="' + safeQ + '" placeholder="Уточнить запрос (артист / название)..." style="flex:1;padding:6px 8px;font-size:11.5px;background:#05070a;color:#e6edf3;border:1px solid #30363d;border-radius:6px;text-align:left !important;">' +
+                '<button type="button" onclick="window.searchManualWaveCandidatesV264(\'' + safeFn + '\',' + (Number(durSec) || 0) + ')" style="padding:6px 10px;border-radius:6px;border:1px solid #58a6ff;background:#1f6feb;color:#fff;font-size:11px;font-weight:800;cursor:pointer;">🔍 Найти</button>' +
+            '</div>' +
+            '<div id="waveCandidatesListInnerV264" style="max-height:190px;overflow-y:auto;">' + rowsHtml + '</div>' +
+        '</div>';
+    };
+
+    window.searchManualWaveCandidatesV264 = async function(filename, durSec) {
+        var inp = document.getElementById('inpWaveManualQueryV264');
+        var q = inp ? inp.value.trim() : '';
+        if (!q) return;
+        var box = document.getElementById('waveCandidatesListInnerV264');
+        if (box) box.innerHTML = '<div style="padding:10px;color:#58a6ff;text-align:center;">⏳ Поиск по базам Apple Music, Deezer и MusicBrainz...</div>';
+        try {
+            var r = await fetch('/api/search_meta_candidates_v264', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query: q, duration_sec: durSec || 0 })
+            });
+            var j = await r.json();
+            var stBox = document.getElementById('jennyWaveMetaStatusBoxV264');
+            if (stBox && j && Array.isArray(j.candidates)) {
+                stBox.innerHTML =
+                    '<div style="color:#e3b341;font-weight:800;font-size:11.5px;">🔍 Выберите наиболее подходящий трек (заменит все поля и обложку):</div>' +
+                    window.renderWaveCandidatesPickerHTMLV264(filename, j.candidates, durSec, q);
+            }
+        } catch (e) {}
+    };
+
+    window.runSingleTrackWaveformMetaFixV264 = async function(filename, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        var stBox = document.getElementById('jennyWaveMetaStatusBoxV264');
+        var btn = document.getElementById('btnWaveFixHeaderV264');
+        if (btn) btn.innerHTML = '⏳ Анализ...';
+        if (stBox) {
+            stBox.style.display = 'block';
+            stBox.style.borderColor = '#58a6ff';
+            stBox.innerHTML = '<div style="color:#58a6ff;font-weight:bold;">🎵 Снятие акустического слепка по звуковой волне (FFT-созвездие) и опрос Shazam / MusicBrainz / Deezer / Apple Music...</div>';
+        }
+        try {
+            var r = await fetch('/api/recognize_track_wave_v264', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filename: filename })
+            });
+            var j = await r.json();
+            if (btn) btn.innerHTML = '🪄 Исправить МЕТА';
+            if (!stBox) return;
+
+            var safeFn = String(filename || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            if (j && j.exact_match && j.match) {
+                window._lastWaveMetaCandidatesV264 = j.candidates && j.candidates.length ? j.candidates : [j.match];
+                await window.applyWaveCandidateToTrackV264(filename, 0, true);
+                if (window._lastWaveMetaCandidatesV264.length > 1) {
+                    var moreBtn = document.createElement('button');
+                    moreBtn.type = 'button';
+                    moreBtn.style.cssText = 'margin-top:6px;width:100%;padding:5px 8px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#79c0ff;font-size:10.5px;cursor:pointer;';
+                    moreBtn.innerText = '🔍 Не тот релиз? Показать другие варианты (' + window._lastWaveMetaCandidatesV264.length + ')';
+                    moreBtn.onclick = function() {
+                        stBox.innerHTML =
+                            '<div style="color:#e3b341;font-weight:800;">🔍 Выберите подходящий вариант из базы:</div>' +
+                            window.renderWaveCandidatesPickerHTMLV264(filename, window._lastWaveMetaCandidatesV264, j.duration_sec, (j.match.artist + ' ' + j.match.title));
+                    };
+                    stBox.appendChild(moreBtn);
+                }
+            } else {
+                // Волна сильно искажена или не дала точного совпадения — предлагаем посмотреть наиболее подходящие!
+                window._lastWaveMetaCandidatesV264 = (j && j.candidates) || [];
+                stBox.style.borderColor = '#e3b341';
+                stBox.innerHTML =
+                    '<div style="color:#f2cc60;font-weight:800;font-size:11.5px;margin-bottom:5px;">' +
+                        '⚠️ Невозможно точно определить трек автоматически (звуковая волна сильно искажена). Хотите посмотреть наиболее подходящие варианты?' +
+                    '</div>' +
+                    '<button type="button" id="btnShowWarpedCandidatesV264" style="width:100%;padding:7px 10px;border-radius:7px;border:1px solid #e3b341;background:rgba(227,179,65,0.18);color:#f2cc60;font-weight:900;font-size:11.5px;cursor:pointer;">' +
+                        '🔍 Показать наиболее подходящие варианты (' + window._lastWaveMetaCandidatesV264.length + ')' +
+                    '</button>';
+                var showBtn = document.getElementById('btnShowWarpedCandidatesV264');
+                if (showBtn) {
+                    showBtn.onclick = function() {
+                        stBox.innerHTML =
+                            '<div style="color:#e3b341;font-weight:800;font-size:11.5px;">🔍 Наиболее подходящие варианты (нажмите на нужный для полной замены инфо и обложки):</div>' +
+                            window.renderWaveCandidatesPickerHTMLV264(filename, window._lastWaveMetaCandidatesV264, (j && j.duration_sec) || 0, (j && j.clue_query) || '');
+                    };
+                }
+            }
+        } catch (err) {
+            if (btn) btn.innerHTML = '🪄 Исправить МЕТА';
+            if (stBox) {
+                stBox.style.borderColor = '#f85149';
+                stBox.innerHTML = '<div style="color:#ff7b72;">❌ Ошибка связи при распознавании: ' + (err.message || err) + '</div>';
+            }
+        }
+    };
+
+    // 5. ПАКЕТНОЕ ИСПРАВЛЕНИЕ МЕТА ВСЕХ ТРЕКОВ В ВЫБРАННЫХ ПАПКАХ
+    window._batchWaveScanAbortV264 = false;
+
+    window.openBatchWaveMetaScannerModalV264 = async function() {
+        var existing = document.getElementById('jennyBatchWaveMetaModalV264');
+        if (existing) existing.remove();
+
+        await window.fetchData();
+        var allTracks = ((window.lastData && window.lastData.all_tracks) || []).filter(function(fn) {
+            return !(window.isVideoFileNameV130 && window.isVideoFileNameV130(fn));
+        });
+
+        var m = document.createElement('div');
+        m.id = 'jennyBatchWaveMetaModalV264';
+        m.className = 'jenny-modal-backdrop-v71';
+        m.onclick = function(e) { if (e.target === m && !window._batchWaveScanRunningV264) m.remove(); };
+
+        m.innerHTML =
+            '<div class="jenny-modal-card-v71" onclick="event.stopPropagation()" style="max-width:440px;">' +
+                '<div class="jenny-modal-hdr-v71">' +
+                    '<span style="color:#e3b341;font-weight:900;">🪄 Массовое распознавание МЕТА по волне</span>' +
+                    '<button type="button" onclick="window._batchWaveScanAbortV264=true;document.getElementById(\'jennyBatchWaveMetaModalV264\')?.remove();" style="background:transparent;border:none;color:#8b949e;font-size:16px;">✖</button>' +
+                '</div>' +
+                '<div class="jenny-modal-body-v71" style="gap:9px;">' +
+                    '<div id="batchWaveTopSummaryV264" style="background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:9px 11px;font-size:12px;color:#e6edf3;">' +
+                        'Найдено аудиотреков в выбранных папках: <b style="color:#3fb950;">' + allTracks.length + '</b>' +
+                    '</div>' +
+                    '<div style="width:100%;height:7px;background:#21262d;border-radius:4px;overflow:hidden;">' +
+                        '<div id="batchWaveProgBarV264" style="width:0%;height:100%;background:linear-gradient(90deg,#e3b341,#3fb950);transition:width 0.2s ease;"></div>' +
+                    '</div>' +
+                    '<div id="batchWaveLogListV264" style="max-height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>' +
+                '</div>' +
+                '<div class="jenny-modal-ftr-v71" style="gap:6px;">' +
+                    '<button type="button" onclick="window._batchWaveScanAbortV264=true;document.getElementById(\'jennyBatchWaveMetaModalV264\')?.remove();window.openFolderManagerModalV62();" style="flex:1;padding:9px;font-size:11.5px;">📁 Сменить папки</button>' +
+                    '<button type="button" id="btnStartStopBatchWaveV264" style="flex:1.4;padding:9px;background:#238636;color:#fff;border:none;font-weight:900;font-size:12px;">🚀 Начать распознавание</button>' +
+                '</div>' +
+            '</div>';
+        document.body.appendChild(m);
+
+        var actBtn = document.getElementById('btnStartStopBatchWaveV264');
+        var runBatch = async function() {
+            if (window._batchWaveScanRunningV264) {
+                window._batchWaveScanAbortV264 = true;
+                return;
+            }
+            if (allTracks.length === 0) {
+                if (typeof window.showToast === 'function') window.showToast('📁 В выбранных папках пока нет треков!');
+                return;
+            }
+            window._batchWaveScanRunningV264 = true;
+            window._batchWaveScanAbortV264 = false;
+            if (actBtn) {
+                actBtn.style.background = '#da3633';
+                actBtn.innerText = '⏹ Остановить';
+            }
+            var sumEl = document.getElementById('batchWaveTopSummaryV264');
+            var barEl = document.getElementById('batchWaveProgBarV264');
+            var logEl = document.getElementById('batchWaveLogListV264');
+            var fixedCnt = 0;
+            var warpedCnt = 0;
+
+            for (var i = 0; i < allTracks.length; i++) {
+                if (window._batchWaveScanAbortV264 || !document.getElementById('jennyBatchWaveMetaModalV264')) break;
+                var fn = allTracks[i];
+                var pct = Math.round(((i + 1) * 100) / allTracks.length);
+                if (barEl) barEl.style.width = pct + '%';
+                if (sumEl) {
+                    sumEl.innerHTML = '⏳ Сканирование <b>' + (i + 1) + ' / ' + allTracks.length + '</b> (' + pct + '%) • Исправлено: <b style="color:#3fb950;">' + fixedCnt + '</b> • Требуют выбора: <b style="color:#e3b341;">' + warpedCnt + '</b><br><span style="color:#79c0ff;font-size:11px;">♪ ' + fn + '</span>';
+                }
+                try {
+                    var r = await fetch('/api/recognize_track_wave_v264', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ filename: fn })
+                    });
+                    var j = await r.json();
+                    if (j && j.exact_match && j.match) {
+                        var ar = await fetch('/api/apply_recognized_meta_v264', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ filename: fn, meta: j.match, rename_file: true })
+                        });
+                        var aj = await ar.json();
+                        fixedCnt++;
+                        if (logEl) {
+                            var row = document.createElement('div');
+                            row.style.cssText = 'padding:6px 8px;background:#0d1117;border:1px solid rgba(63,185,80,0.45);border-radius:7px;font-size:11px;';
+                            row.innerHTML = '<div style="color:#3fb950;font-weight:800;">✅ ' + (j.match.artist || '') + ' — ' + (j.match.title || '') + '</div><div style="color:#8b949e;font-size:10px;">Было: ' + fn + ' ➔ ' + ((aj && aj.new_filename) || fn) + '</div>';
+                            logEl.insertBefore(row, logEl.firstChild);
+                        }
+                    } else {
+                        warpedCnt++;
+                        if (logEl) {
+                            var safeFn = String(fn).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                            var wRow = document.createElement('div');
+                            wRow.style.cssText = 'padding:7px 8px;background:#0d1117;border:1px solid rgba(227,179,65,0.55);border-radius:7px;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:6px;';
+                            wRow.innerHTML =
+                                '<div style="min-width:0;flex:1;">' +
+                                    '<div style="color:#f2cc60;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">⚠️ Волна искажена: ' + fn + '</div>' +
+                                    '<div style="color:#8b949e;font-size:10px;">Невозможно определить точно автоматически</div>' +
+                                '</div>' +
+                                '<button type="button" onclick="window._batchWaveScanAbortV264=true;document.getElementById(\'jennyBatchWaveMetaModalV264\')?.remove();window.openTrackMetadataEditorV71(\'' + safeFn + '\');setTimeout(function(){window.runSingleTrackWaveformMetaFixV264(\'' + safeFn + '\');},250);" style="padding:5px 8px;border-radius:6px;border:1px solid #e3b341;background:rgba(227,179,65,0.18);color:#f2cc60;font-size:10.5px;font-weight:800;flex-shrink:0;cursor:pointer;">🔍 Подобрать</button>';
+                            logEl.insertBefore(wRow, logEl.firstChild);
+                        }
+                    }
+                } catch (e) {}
+            }
+
+            window._batchWaveScanRunningV264 = false;
+            if (actBtn) {
+                actBtn.style.background = '#238636';
+                actBtn.innerText = '🔄 Сканировать ещё раз';
+            }
+            if (sumEl) {
+                sumEl.innerHTML = '🏁 Готово! Автоматически распознано и вшито: <b style="color:#3fb950;">' + fixedCnt + '</b> • Искажённых (для ручного выбора): <b style="color:#e3b341;">' + warpedCnt + '</b>';
+            }
+            await window.fetchData();
+        };
+
+        if (actBtn) actBtn.onclick = runBatch;
+        // Автостарт сканирования сразу после выбора папок
+        if (allTracks.length > 0) {
+            setTimeout(runBatch, 250);
+        }
+    };
+})();
+/* ================= END JENNY_V264_AUTOSTATE_AND_WAVEFORM_META ================= */
+

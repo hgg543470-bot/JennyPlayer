@@ -5484,6 +5484,21 @@ window.stopAllExternalStreamsV97 = function() {
             ? 'rgba(255,85,85,0.75)'
             : (phase === 'transcode' ? 'rgba(163,113,247,0.65)' : (phase === 'done' ? 'rgba(63,185,80,0.55)' : 'rgba(255,120,85,0.45)'));
 
+        var vidEsc = String(t.vid || '').replace(/[^A-Za-z0-9_-]/g, '');
+        var kindEsc = String(t.kind || 'xflac').replace(/[^a-z0-9_]/gi, '');
+        var titleEsc = String(t.title || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        var isInterrupted = Boolean(!t.active && (phase === 'crashed' || phase === 'error' || (phase !== 'done' && pct < 100)));
+        var actionsRowHtml = '';
+        if (isInterrupted && vidEsc) {
+            var resumeLabel = (dlPct > 0 && dlPct < 100) ? ('▶ Докачать с ' + dlPct + '%') : '▶ Продолжить закачку';
+            actionsRowHtml =
+                '<div style="display:flex;gap:6px;margin-top:3px;align-items:center;">' +
+                    '<button type="button" onclick="window.resumeYtTaskCardV264(\'' + vidEsc + '\',\'' + kindEsc + '\',720,\'' + titleEsc + '\',false,event)" style="flex:1.5;padding:5px 8px;border-radius:6px;border:1px solid #3fb950;background:linear-gradient(135deg,#238636,#2ea043);color:#fff;font-size:11px;font-weight:800;cursor:pointer;">' + resumeLabel + '</button>' +
+                    '<button type="button" onclick="window.resumeYtTaskCardV264(\'' + vidEsc + '\',\'' + kindEsc + '\',720,\'' + titleEsc + '\',true,event)" style="flex:1;padding:5px 7px;border-radius:6px;border:1px solid #58a6ff;background:rgba(31,111,235,0.2);color:#79c0ff;font-size:10.5px;font-weight:700;cursor:pointer;">🔄 Заново</button>' +
+                    '<button type="button" onclick="window.dismissYtTaskCardV264(\'' + vidEsc + '\',true,event)" style="padding:5px 8px;border-radius:6px;border:1px solid rgba(248,81,73,0.5);background:rgba(248,81,73,0.14);color:#ff7b72;font-size:10.5px;font-weight:800;cursor:pointer;" title="Удалить задачу и сбросить уведомление">✕</button>' +
+                '</div>';
+        }
+
         return '<div style="padding:7px 9px;border-radius:8px;background:rgba(13,17,23,0.92);border:1px solid ' + borderCol + ';margin-bottom:6px;display:flex;flex-direction:column;gap:4px;">' +
             // СТРОКА 1: Название + Этап (Закачка 0..100% / Перекодирование 0..100%) + Полоса прогресса
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;font-weight:800;color:#fff;">' +
@@ -5501,8 +5516,162 @@ window.stopAllExternalStreamsV97 = function() {
             '<div style="font-size:10px;color:#f0883e;font-family:monospace;background:rgba(240,136,62,0.08);border:1px solid rgba(240,136,62,0.28);border-radius:5px;padding:3px 6px;white-space:pre-wrap;word-break:break-word;line-height:1.35;">' +
                 encInfoStr +
             '</div>' +
+            actionsRowHtml +
         '</div>';
     };
+
+    window.resumeYtTaskCardV264 = async function(vid, kind, height, title, restart, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (!vid) return;
+        if (typeof window.showToast === 'function') {
+            window.showToast(restart ? '🔄 Перезапуск закачки YouTube с нуля...' : '▶ Возобновление закачки YouTube с сохранённого места...', ev);
+        }
+        window.startYtDownloadProgressPollV256('', '💾 В .xFLAC', title || vid);
+        try {
+            await fetch('/api/youtube/resume_task', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ vid: vid, kind: kind || 'xflac', height: height || 720, title: title || '', restart: Boolean(restart) })
+            });
+            setTimeout(function() {
+                window.fetchAndRenderYtProgressStateV259();
+                if (typeof window.fetchData === 'function') window.fetchData();
+            }, 600);
+        } catch (e) {}
+    };
+
+    window.dismissYtTaskCardV264 = async function(vid, cleanParts, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        try {
+            var r = await fetch('/api/youtube/dismiss_task', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ vid: vid || '', clean_parts: Boolean(cleanParts) })
+            });
+            var j = await r.json();
+            if (j && Array.isArray(j.tasks)) {
+                window._ytLastTasksListV259 = j.tasks;
+                if (j.tasks.length === 0) {
+                    window._ytMinimizedHasSessionV259 = false;
+                    window._ytDlActiveV256 = false;
+                }
+                window.renderYtDownloadsListUIV259({}, j.tasks);
+            } else {
+                window.fetchAndRenderYtProgressStateV259();
+            }
+        } catch (e) {}
+    };
+
+    // -------------------------------------------------------------------------
+    // УНИФИЦИРОВАННОЕ АВТОВОЗОБНОВЛЕНИЕ ЗАКАЧЕК ДЛЯ ВСЕХ МОДУЛЕЙ (ПОЛНАЯ ВЫГРУЗКА СЛУШАТЕЛЕЙ ПРИ ОТКЛЮЧЕНИИ!)
+    // -------------------------------------------------------------------------
+    window._autoResumeListenersRegistryV264 = window._autoResumeListenersRegistryV264 || [];
+    window._autoResumeDebounceTimerV264 = null;
+
+    window.isAutoResumeDownloadsEnabledV264 = function() {
+        if (window.appConfig && typeof window.appConfig.autoResumeDownloads === 'boolean') {
+            return window.appConfig.autoResumeDownloads;
+        }
+        try {
+            var raw = localStorage.getItem('jenny_auto_resume_dl_v264');
+            if (raw === '0' || raw === 'false') return false;
+        } catch (e) {}
+        return true; // По умолчанию включена!
+    };
+
+    window.unloadAllAutoResumeListenersV264 = function() {
+        if (window._autoResumeDebounceTimerV264) {
+            clearTimeout(window._autoResumeDebounceTimerV264);
+            window._autoResumeDebounceTimerV264 = null;
+        }
+        if (Array.isArray(window._autoResumeListenersRegistryV264)) {
+            while (window._autoResumeListenersRegistryV264.length > 0) {
+                var item = window._autoResumeListenersRegistryV264.pop();
+                if (item && item.target && item.fn) {
+                    try { item.target.removeEventListener(item.type, item.fn, item.opts || false); } catch (e) {}
+                }
+            }
+        }
+        window._onNetOnlineAutoResumeHandlerV264 = null;
+        window._autoResumeListenersAttachedV264 = false;
+    };
+
+    window.syncAutoResumeDownloadsListenersV264 = function() {
+        var enabled = window.isAutoResumeDownloadsEnabledV264();
+        var chk = document.getElementById('cfg_autoResumeDownloads');
+        if (chk && chk.checked !== enabled) {
+            chk.checked = enabled;
+        }
+        // Сначала гарантированно выгружаем все старые слушатели, чтобы не было дублей и утечек памяти
+        window.unloadAllAutoResumeListenersV264();
+
+        if (!enabled) {
+            return;
+        }
+
+        var handler = function() {
+            if (!window.isAutoResumeDownloadsEnabledV264()) {
+                window.unloadAllAutoResumeListenersV264();
+                return;
+            }
+            if (window._autoResumeDebounceTimerV264) clearTimeout(window._autoResumeDebounceTimerV264);
+            window._autoResumeDebounceTimerV264 = setTimeout(async function() {
+                window._autoResumeDebounceTimerV264 = null;
+                if (!window.isAutoResumeDownloadsEnabledV264()) return;
+
+                // 1) YouTube: докачка прерванных задач
+                var tasks = window._ytLastTasksListV259 || [];
+                var brokenYt = tasks.find(function(x) { return x && !x.active && (x.phase === 'error' || x.phase === 'crashed') && x.vid; });
+                if (brokenYt && brokenYt.vid) {
+                    window.resumeYtTaskCardV264(brokenYt.vid, brokenYt.kind || 'xflac', 720, brokenYt.title || '', false, null);
+                }
+
+                // 2) Бэкенд: возобновление торрентов P2P, YouTube и очередей модулей (SoundCloud / OST / Archive)
+                try {
+                    await fetch('/api/downloads/auto_resume_all', { method: 'POST' });
+                } catch (e) {}
+
+                // 3) P2P Торрент-воркер в UI, если есть активные незавершённые раздачи
+                if (window._torMapV112 && typeof window.ensureMultiTorrentWorkerV112 === 'function') {
+                    var hasPendingTor = Object.values(window._torMapV112).some(function(j) { return j && j.dlActive && !j.completedAll; });
+                    if (hasPendingTor) window.ensureMultiTorrentWorkerV112();
+                }
+            }, 600);
+        };
+
+        window._onNetOnlineAutoResumeHandlerV264 = handler;
+        window.addEventListener('online', handler, false);
+        window._autoResumeListenersRegistryV264.push({ target: window, type: 'online', fn: handler, opts: false });
+        window._autoResumeListenersAttachedV264 = true;
+    };
+
+    window.onToggleAutoResumeDownloadsV264 = function(checked, ev) {
+        var en = Boolean(checked);
+        window.appConfig = window.appConfig || {};
+        window.appConfig.autoResumeDownloads = en;
+        try {
+            localStorage.setItem('jenny_auto_resume_dl_v264', en ? '1' : '0');
+            localStorage.setItem('ytm_config', JSON.stringify(window.appConfig));
+        } catch (e) {}
+        window.syncAutoResumeDownloadsListenersV264();
+        fetch('/api/downloads/auto_resume_config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: en })
+        }).catch(function() {});
+        if (typeof window.showToast === 'function' && ev) {
+            window.showToast(
+                en
+                    ? '🔄 Автовозобновление закачек включено (слушатели сети активны для всех модулей)'
+                    : '⏹ Автовозобновление закачек выключено (все фоновые слушатели полностью выгружены из памяти)',
+                ev
+            );
+        }
+    };
+
+    setTimeout(function() {
+        window.syncAutoResumeDownloadsListenersV264();
+    }, 300);
 
     window.renderYtDownloadsListUIV259 = function(prog, tasksList) {
         var btn = window.ensureYtSearchSlotButtonV259();

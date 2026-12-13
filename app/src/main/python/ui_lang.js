@@ -117,6 +117,7 @@ window.applyStaticDOMTranslations = function() {
         });
     };
     setChk('cfg_studioMode', 'Студийный движок (RAM)', 'Studio Engine (RAM)');
+    setChk('cfg_autoResumeDownloads', '🔄 Автоматическое возобновление закачек (все модули)', '🔄 Auto-Resume Downloads (All Modules)');
     setChk('cfg_leftHandedMode', '🖐️ Режим "Левша" (Зеркальная дуга)', '🖐️ Left-Handed Mode (Mirror Arc)');
     setChk('cfg_pitchLock', '🎵 Сохранять темп (Pitch Lock)', '🎵 Preserve Pitch (Pitch Lock)');
     setChk('cfg_xNormalSpeed', '🚀 Кастомная скорость (Base)', '🚀 Custom Base Speed');

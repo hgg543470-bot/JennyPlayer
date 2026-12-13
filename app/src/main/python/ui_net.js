@@ -114,7 +114,10 @@
             relPath.indexOf('/api/khinsider/') === 0 ||
             relPath.indexOf('/api/soundcloud/') === 0 ||
             relPath.indexOf('/api/radio/') === 0 ||
-            relPath.indexOf('/api/export') === 0
+            relPath.indexOf('/api/export') === 0 ||
+            relPath.indexOf('/api/recognize_track_wave_v264') === 0 ||
+            relPath.indexOf('/api/search_meta_candidates_v264') === 0 ||
+            relPath.indexOf('/api/apply_recognized_meta_v264') === 0
         ) {
             return window._jennyClusterPortsV238[8083] ? 8083 : 8080;
         }

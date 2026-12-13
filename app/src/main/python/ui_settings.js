@@ -687,8 +687,8 @@ window.addNewFormatSlotV85 = function(ev) {
                     </button>
                 </div>
 
-                <!-- Синхронизированная галочка скрытия всех справочных материалов -->
-                <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;">
+                <!-- Синхронизированная галочка скрытия всех справочных материалов + Исправление МЕТА всех треков + Полный Сброс -->
+                <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
                     <label style="display:flex;align-items:center;gap:9px;font-size:13px;font-weight:800;color:#e6edf3;cursor:pointer;user-select:none;">
                         <input type="checkbox" id="onb_hideHelpChkV165" ${hideHelp ? 'checked' : ''} onchange="window.onToggleOnboardingHideHelpV165(this, event)" style="width:18px;height:18px;accent-color:#7341be;cursor:pointer;flex-shrink:0;">
                         <span>🙈 Скрыть все справочные материалы</span>
@@ -697,6 +697,15 @@ window.addNewFormatSlotV85 = function(ev) {
                         ${hideHelp
                             ? '🙈 Активно: все значки <b>❓</b> скрыты, а единственная кнопка полного справочника перенесена в <b>самый конец настроек</b>.'
                             : '📖 Не активно: значки подсказок <b>❓</b> включены, а кнопка полного справочника стоит <b>в самом начале настроек</b>.'}
+                    </div>
+
+                    <div style="border-top:1px solid #262c36;padding-top:8px;display:flex;flex-direction:column;gap:7px;">
+                        <button type="button" onclick="if(window.startOnboardingWaveMetaFixFlowV264) window.startOnboardingWaveMetaFixFlowV264(event)" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid #e3b341;background:linear-gradient(135deg,rgba(227,179,65,0.22),rgba(88,166,255,0.12));color:#f2cc60;font-weight:900;font-size:12.5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;box-shadow:0 2px 10px rgba(227,179,65,0.2);">
+                            🪄 Исправить МЕТА всех треков (выбрать папки и распознать по волне)
+                        </button>
+                        <button type="button" id="btnOnbFactoryResetV264" onclick="if(window.triggerOnboardingFactoryResetV264) window.triggerOnboardingFactoryResetV264(this, event)" style="width:100%;padding:9px 12px;border-radius:8px;border:1px solid rgba(248,81,73,0.5);background:rgba(248,81,73,0.12);color:#ff7b72;font-weight:800;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">
+                            🔄 Сбросить сохранённое состояние и настройки до заводских
+                        </button>
                     </div>
                 </div>
             `;

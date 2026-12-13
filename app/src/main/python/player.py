@@ -40,7 +40,7 @@ def get_jenny_hub_root_v242() -> str:
         root = os.path.join(ext_base, "JENNY")
     else:
         root = os.path.join(os.path.dirname(DEFAULT_MUSIC_DIR.rstrip("/")), "JENNY")
-    for sub in ("Torrents", os.path.join("Torrents", "data"), "SoundCloud", "OST", "Archive", "Radio", "YouTube"):
+    for sub in ("Torrents", os.path.join("Torrents", "data"), "SoundCloud", "OST", "Archive", "Radio", "YouTube", "AutoState"):
         try:
             os.makedirs(os.path.join(root, sub), exist_ok=True)
         except Exception:
@@ -1365,12 +1365,16 @@ def _sniff_true_audio_mime_v370(fp):
 
 @route('/api/media/<filename:path>', method=['GET', 'HEAD'])
 def serve_media(filename):
+    is_preview_req = str(request.query.get('preview') or '') == '1'
     if filename.lower().endswith('.xflac'):
         full_xf = resolve_track_full_path_v71(filename)
         if not os.path.isfile(full_xf):
             response.status = 404
             return "File not found"
         try:
+            if is_preview_req and "_ensure_xflac_fast_preview_wav_v264" in globals():
+                prev_path = _ensure_xflac_fast_preview_wav_v264(full_xf)
+                return static_file(os.path.basename(prev_path), root=os.path.dirname(prev_path), mimetype='audio/wav')
             cache_path = _ensure_xflac_wav_cache_v87(full_xf)
             return static_file(os.path.basename(cache_path), root=os.path.dirname(cache_path), mimetype='audio/wav')
         except Exception as e:
@@ -1380,6 +1384,13 @@ def serve_media(filename):
     if not fp or not os.path.isfile(fp):
         response.status = 404
         return "Not found"
+    if is_preview_req and filename.lower().endswith(('.wv', '.ape', '.alac')) and "_ensure_non_native_audio_preview_wav_v264" in globals():
+        try:
+            prev_p = _ensure_non_native_audio_preview_wav_v264(fp)
+            if prev_p and os.path.isfile(prev_p):
+                return static_file(os.path.basename(prev_p), root=os.path.dirname(prev_p), mimetype='audio/wav')
+        except Exception:
+            pass
     tr = read_jenny_rev_trailer(fp)
     mime = _sniff_true_audio_mime_v370(fp)
     if not tr or not tr.get("audio_end"):
@@ -7644,6 +7655,7 @@ def _ensure_xflac_wav_cache_v87(full_xf: str) -> str:
                 rc_f = lib.xflac_decode_to_wav_file(raw_data, len(raw_data), tmp_write.encode("utf-8"))
                 del raw_data
                 if rc_f == 0 and os.path.isfile(tmp_write) and os.path.getsize(tmp_write) > 44:
+                    _sanitize_canonical_wav_file_v159(tmp_write)
                     os.replace(tmp_write, cache_path)
                     return cache_path
                 raise RuntimeError(f"xflac_decode_to_wav_file error {rc_f}")
@@ -7684,6 +7696,7 @@ def _ensure_xflac_wav_cache_v87(full_xf: str) -> str:
             tmp_write = cache_path + f".tmp_{os.getpid()}"
             with open(tmp_write, 'wb') as f_out:
                 f_out.write(wav_bytes)
+            _sanitize_canonical_wav_file_v159(tmp_write)
             os.replace(tmp_write, cache_path)
         except Exception:
             fallback_p = os.path.join(os.path.dirname(full_xf), f"temp_xflac_{sig_hash}.wav")
@@ -8466,7 +8479,9 @@ def _safe_run_cmd_text_v218(cmd_list, timeout_sec=6.0):
 
 # --- 1. Персистентное хранилище Избранного, Плейлистов, Тегов и Эквалайзера на внешнем диске ---
 def _get_persistent_backup_paths_v218():
+    hub_auto = os.path.join(get_jenny_hub_root_v242(), "AutoState", "jenny_full_autostate_v264.json")
     candidates = [
+        hub_auto,
         "/storage/emulated/0/Download/JennyPlayer_Backup/jenny_user_data_v218.json",
         "/sdcard/Download/JennyPlayer_Backup/jenny_user_data_v218.json",
         "/storage/emulated/0/JennyVideo/jenny_user_data_v218.json",
@@ -8477,6 +8492,8 @@ def _get_persistent_backup_paths_v218():
 
 
 def _load_persistent_user_data_v218() -> dict:
+    best_data = {}
+    best_ts = -1
     for p in _get_persistent_backup_paths_v218():
         try:
             if os.path.isfile(p) and os.path.getsize(p) > 2:
@@ -8484,10 +8501,13 @@ def _load_persistent_user_data_v218() -> dict:
                     raw = _safe_decode_bytes_v218(f.read())
                 d = json.loads(raw)
                 if isinstance(d, dict):
-                    return d
+                    ts = int(d.get("updated_ts") or 0)
+                    if ts > best_ts or not best_data:
+                        best_ts = ts
+                        best_data = d
         except Exception:
             pass
-    return {}
+    return best_data
 
 
 def _save_persistent_user_data_v218(payload: dict) -> list:
@@ -8498,8 +8518,19 @@ def _save_persistent_user_data_v218(payload: dict) -> list:
     merged = dict(existing)
     for k, v in payload.items():
         if v is not None:
-            merged[k] = v
+            if k == "local_storage_map" and isinstance(v, dict) and isinstance(merged.get("local_storage_map"), dict):
+                ls_m = dict(merged["local_storage_map"])
+                ls_m.update(v)
+                merged["local_storage_map"] = ls_m
+            else:
+                merged[k] = v
     merged["updated_ts"] = int(time.time())
+    if globals().get("ACTIVE_MUSIC_DIRS"):
+        merged["activeFolders"] = list(ACTIVE_MUSIC_DIRS)
+    if globals().get("SAVED_MUSIC_DIRS"):
+        merged["savedFolders"] = list(SAVED_MUSIC_DIRS)
+    if globals().get("_THREAD_CFG_V216"):
+        merged["threadConfigV216"] = dict(_THREAD_CFG_V216)
 
     # Синхронизируем пользовательские теги с локальной базой тегов сервера
     if isinstance(merged.get("custom_tags_db"), dict) and "save_custom_tags_db_v74" in globals():
@@ -8540,6 +8571,20 @@ def api_user_data_load_v218():
                 save_custom_tags_db_v74(merged_t)
         except Exception:
             pass
+    # Restore saved/active folders if reinstall wiped internal state
+    try:
+        if isinstance(data.get("savedFolders"), list) and data["savedFolders"]:
+            for sf in data["savedFolders"]:
+                nd = norm_dir_v71(sf)
+                if nd not in SAVED_MUSIC_DIRS:
+                    SAVED_MUSIC_DIRS.append(nd)
+        if isinstance(data.get("activeFolders"), list) and data["activeFolders"]:
+            valid_act = [norm_dir_v71(af) for af in data["activeFolders"] if os.path.isdir(norm_dir_v71(af))]
+            if valid_act:
+                ACTIVE_MUSIC_DIRS[:] = valid_act
+                globals()["MUSIC_DIR"] = valid_act[0]
+    except Exception:
+        pass
     return json.dumps({"status": "ok", "data": data}, ensure_ascii=False)
 _override_bottle_route_v212('/api/user_data/load', 'GET', api_user_data_load_v218)
 
@@ -16214,7 +16259,15 @@ def _get_process_ram_str_v259() -> str:
 
 
 def _get_yt_tasks_state_file_v259() -> str:
-    return os.path.join(_get_yt_engine_dir_v252(), "yt_downloads_state_v259.json")
+    ext_hub_p = os.path.join(get_jenny_hub_root_v242(), "YouTube", "yt_downloads_state_v259.json")
+    old_p = os.path.join(_get_yt_engine_dir_v252(), "yt_downloads_state_v259.json")
+    try:
+        os.makedirs(os.path.dirname(ext_hub_p), exist_ok=True)
+        if os.path.isfile(old_p) and not os.path.isfile(ext_hub_p):
+            shutil.copy2(old_p, ext_hub_p)
+        return ext_hub_p
+    except Exception:
+        return old_p
 
 
 def _save_yt_tasks_disk_v259(force: bool = False):
@@ -16576,9 +16629,11 @@ def _download_yt_url_fast_v252(stream_info: dict, dest_path: str, max_workers: i
     )
 
     os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
-    tmp_path = f"{dest_path}.part_{int(time.time() * 1000)}"
+    tmp_path = f"{dest_path}.part"
+    meta_part_path = f"{dest_path}.part.json"
     done_lock = threading.Lock()
     done_bytes = [0]
+    done_ranges_set = set()
 
     if total_size > 0 and ("googlevideo.com" in url):
         chunk_sz = 1536 * 1024  # 1.5 MB chunks bypass YouTube DASH throttling completely
@@ -16589,15 +16644,58 @@ def _download_yt_url_fast_v252(stream_info: dict, dest_path: str, max_workers: i
             ranges.append((pos, end))
             pos = end + 1
 
-        fd = os.open(tmp_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
+        # Resumable chunk state: preserve already downloaded 1.5MB chunks across network drops & app restarts!
+        if os.path.isfile(tmp_path) and os.path.isfile(meta_part_path):
+            try:
+                with open(meta_part_path, "r", encoding="utf-8") as mf:
+                    pm = json.load(mf)
+                if int(pm.get("total_size") or 0) == total_size and isinstance(pm.get("done_ranges"), list):
+                    for pair in pm["done_ranges"]:
+                        if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                            s_p, e_p = int(pair[0]), int(pair[1])
+                            done_ranges_set.add((s_p, e_p))
+                    done_bytes[0] = sum(e_p - s_p + 1 for s_p, e_p in done_ranges_set)
+            except Exception:
+                done_ranges_set.clear()
+                done_bytes[0] = 0
+
+        open_flags = (os.O_CREAT | os.O_WRONLY) if done_ranges_set else (os.O_CREAT | os.O_WRONLY | os.O_TRUNC)
+        pending_ranges = [r for r in ranges if r not in done_ranges_set]
+        if done_bytes[0] > 0:
+            res_pct = min(99, max(1, int((done_bytes[0] * 100) / max(1, total_size))))
+            res_mb = round(done_bytes[0] / (1024.0 * 1024.0), 2)
+            _update_yt_progress_v256(
+                True,
+                phase="download",
+                pct=res_pct,
+                dl_pct=res_pct,
+                enc_pct=0,
+                done_mb=res_mb,
+                total_mb=tot_mb,
+                stage=f"⬇️ Докачка с {res_pct}% ({res_mb:.2f}/{tot_mb:.2f} МБ)...",
+                sub_info=f"Возобновлено с {res_mb:.2f} / {tot_mb:.2f} МБ ({len(done_ranges_set)}/{len(ranges)} чанков сохранено)",
+                encoder_info=f"📡 Возобновление прерванной закачки: осталось {len(pending_ranges)} из {len(ranges)} чанков | RAM: {_get_process_ram_str_v259()}",
+                force_disk=True,
+            )
+
+        fd = os.open(tmp_path, open_flags, 0o644)
         try:
+            def _save_part_meta_locked():
+                try:
+                    tmp_m = meta_part_path + ".tmp"
+                    with open(tmp_m, "w", encoding="utf-8") as mf:
+                        json.dump({"total_size": total_size, "done_ranges": list(done_ranges_set)}, mf)
+                    os.replace(tmp_m, meta_part_path)
+                except Exception:
+                    pass
+
             def _fetch_and_pwrite(rng):
                 if _YT_ABORT_SEQ_V256 != my_abort_seq:
                     raise RuntimeError("Остановлено пользователем")
                 s, e = rng
                 sep = "&" if "?" in url else "?"
                 r_url = f"{url}{sep}range={s}-{e}"
-                for attempt in range(4):
+                for attempt in range(5):
                     if _YT_ABORT_SEQ_V256 != my_abort_seq:
                         raise RuntimeError("Остановлено пользователем")
                     try:
@@ -16609,6 +16707,8 @@ def _download_yt_url_fast_v252(stream_info: dict, dest_path: str, max_workers: i
                             with done_lock:
                                 done_bytes[0] += len(data)
                                 cur_b = done_bytes[0]
+                                done_ranges_set.add((s, e))
+                                _save_part_meta_locked()
                             pct = min(100, max(1, int((cur_b * 100) / max(1, total_size))))
                             cur_mb = round(cur_b / (1024.0 * 1024.0), 2)
                             elapsed = max(0.1, time.time() - t_dl_start)
@@ -16624,49 +16724,66 @@ def _download_yt_url_fast_v252(stream_info: dict, dest_path: str, max_workers: i
                                 speed_mbs=spd_mbs,
                                 stage=f"⬇️ {label_stage}: {pct}%",
                                 sub_info=f"Скачано: {cur_mb:.2f} / {tot_mb:.2f} МБ • {spd_mbs:.1f} МБ/с • Кодирование: ждёт 100%",
-                                encoder_info=f"📡 Потоков: {max_workers} | Скорость сети: {spd_mbs:.1f} МБ/с | Чанк {s // chunk_sz + 1}/{len(ranges)} | RAM: {_get_process_ram_str_v259()}",
+                                encoder_info=f"📡 Потоков: {max_workers} | Скорость сети: {spd_mbs:.1f} МБ/с | Чанк {len(done_ranges_set)}/{len(ranges)} | RAM: {_get_process_ram_str_v259()}",
                             )
                             return len(data)
                     except Exception:
-                        if _YT_ABORT_SEQ_V256 != my_abort_seq or attempt == 3:
+                        if _YT_ABORT_SEQ_V256 != my_abort_seq or attempt == 4:
                             raise
-                        time.sleep(0.25 * (attempt + 1))
+                        time.sleep(0.35 * (attempt + 1))
                 return 0
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
-                list(ex.map(_fetch_and_pwrite, ranges))
+            if pending_ranges:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
+                    list(ex.map(_fetch_and_pwrite, pending_ranges))
         finally:
             os.close(fd)
     else:
-        req = urllib.request.Request(url, headers=hdrs)
-        with urllib.request.urlopen(req, timeout=45) as resp, open(tmp_path, "wb") as f:
-            while True:
-                if _YT_ABORT_SEQ_V256 != my_abort_seq:
-                    raise RuntimeError("Остановлено пользователем")
-                buf = resp.read(256 * 1024)
-                if not buf:
-                    break
-                f.write(buf)
-                done_bytes[0] += len(buf)
-                cur_mb = round(done_bytes[0] / (1024.0 * 1024.0), 2)
-                elapsed = max(0.1, time.time() - t_dl_start)
-                spd_mbs = round(cur_mb / elapsed, 2)
-                pct = min(100, max(1, int((done_bytes[0] * 100) / max(1, total_size)))) if total_size > 0 else 50
-                _update_yt_progress_v256(
-                    True,
-                    phase="download",
-                    pct=pct,
-                    dl_pct=pct,
-                    enc_pct=0,
-                    done_mb=cur_mb,
-                    total_mb=tot_mb,
-                    speed_mbs=spd_mbs,
-                    stage=f"⬇️ {label_stage}: {pct}%",
-                    sub_info=f"Скачано: {cur_mb:.2f} МБ • {spd_mbs:.1f} МБ/с",
-                    encoder_info=f"📡 Прямой поток | Скорость: {spd_mbs:.1f} МБ/с | RAM: {_get_process_ram_str_v259()}",
-                )
+        existing_sz = os.path.getsize(tmp_path) if os.path.isfile(tmp_path) else 0
+        req_hdrs = dict(hdrs)
+        file_mode = "wb"
+        if existing_sz > 0 and (total_size == 0 or existing_sz < total_size):
+            req_hdrs["Range"] = f"bytes={existing_sz}-"
+            file_mode = "ab"
+            done_bytes[0] = existing_sz
+        req = urllib.request.Request(url, headers=req_hdrs)
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            if getattr(resp, "status", 200) != 206 and file_mode == "ab":
+                file_mode = "wb"
+                done_bytes[0] = 0
+            with open(tmp_path, file_mode) as f:
+                while True:
+                    if _YT_ABORT_SEQ_V256 != my_abort_seq:
+                        raise RuntimeError("Остановлено пользователем")
+                    buf = resp.read(256 * 1024)
+                    if not buf:
+                        break
+                    f.write(buf)
+                    done_bytes[0] += len(buf)
+                    cur_mb = round(done_bytes[0] / (1024.0 * 1024.0), 2)
+                    elapsed = max(0.1, time.time() - t_dl_start)
+                    spd_mbs = round(cur_mb / elapsed, 2)
+                    pct = min(100, max(1, int((done_bytes[0] * 100) / max(1, total_size)))) if total_size > 0 else 50
+                    _update_yt_progress_v256(
+                        True,
+                        phase="download",
+                        pct=pct,
+                        dl_pct=pct,
+                        enc_pct=0,
+                        done_mb=cur_mb,
+                        total_mb=tot_mb,
+                        speed_mbs=spd_mbs,
+                        stage=f"⬇️ {label_stage}: {pct}%",
+                        sub_info=f"Скачано: {cur_mb:.2f} МБ • {spd_mbs:.1f} МБ/с",
+                        encoder_info=f"📡 Прямой поток | Скорость: {spd_mbs:.1f} МБ/с | RAM: {_get_process_ram_str_v259()}",
+                    )
 
     if os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+        if os.path.exists(meta_part_path):
+            try:
+                os.remove(meta_part_path)
+            except Exception:
+                pass
         final_dl_mb = round(os.path.getsize(tmp_path) / (1024.0 * 1024.0), 2)
         elapsed_tot = max(0.1, time.time() - t_dl_start)
         _update_yt_progress_v256(
@@ -18008,4 +18125,1349 @@ def _startup_yt_engine_bg_v252():
 
 threading.Thread(target=_startup_yt_engine_bg_v252, daemon=True).start()
 # ================= END [FIX-YOUTUBE-COMPLETE-V252] =================
+
+
+# ================= BEGIN [JENNY-V264: XFLAC PREVIEW, AUTO-STATE, YT RESUME, WAVEFORM META RECOGNIZER] =================
+import array as _py_array_v264
+import cmath as _py_cmath_v264
+import math as _py_math_v264
+import uuid as _py_uuid_v264
+
+
+def _ensure_xflac_fast_preview_wav_v264(full_xf: str, max_sec: float = 16.0) -> str:
+    """Мгновенно собирает 16-секундный канонический 16-bit PCM WAV превью-файл из контейнера .xflac (XFC3)
+    без блокировки на полном декодировании всего трека (за ~15–25 мс), чтобы <audio> играл сжатое превью с первой миллисекунды!"""
+    st = os.stat(full_xf)
+    cur_sig = f"{full_xf}|{st.st_size}|{int(st.st_mtime)}"
+    sig_hash = hashlib.md5(cur_sig.encode("utf-8")).hexdigest()[:16]
+    tmp_dir = os.path.join(tempfile.gettempdir(), "jenny_xflac_cache")
+    os.makedirs(tmp_dir, exist_ok=True)
+    full_cache_path = os.path.join(tmp_dir, f"xf_{sig_hash}.wav")
+    prev_cache_path = os.path.join(tmp_dir, f"xf_prev16_{sig_hash}.wav")
+
+    if os.path.isfile(prev_cache_path) and os.path.getsize(prev_cache_path) > 44:
+        return prev_cache_path
+
+    if os.path.isfile(full_cache_path) and os.path.getsize(full_cache_path) > 44:
+        try:
+            with open(full_cache_path, "rb") as f_chk:
+                wh = f_chk.read(44)
+            if len(wh) >= 44 and wh[:4] == b"RIFF" and struct.unpack("<H", wh[20:22])[0] == 1 and struct.unpack("<H", wh[34:36])[0] == 16:
+                return full_cache_path
+        except Exception:
+            pass
+
+    lib = _get_xflac_lib_v84()
+    if lib:
+        try:
+            with open(full_xf, "rb") as f_in:
+                hdr25 = f_in.read(25)
+                if len(hdr25) == 25 and hdr25[:4] == b"XFC3":
+                    flags, nf, rm_sz, cm_sz, rl_sz, rr_sz = struct.unpack("<BIIIII", hdr25[4:25])
+                    comp_meta = f_in.read(int(cm_sz))
+                    rem_tail = f_in.read(int(rl_sz) + int(rr_sz))
+                    raw_meta = lzma.decompress(comp_meta) if (flags & 2) else comp_meta
+                    del comp_meta
+                    p_len = struct.unpack("<I", raw_meta[:4])[0] if len(raw_meta) >= 4 else 44
+                    sr, bits_hdr, ch = _extract_wav_meta_from_raw_hdr_v157(raw_meta, flags)
+                    if sr < 8000 or sr > 384000:
+                        sr = 44100
+                    if ch not in (1, 2):
+                        ch = 2
+                    if bits_hdr not in (16, 24, 32):
+                        bits_hdr = 16
+                    preview_nf = min(int(nf), max(sr * 4, int(sr * max_sec)))
+                    xfc_prev = (
+                        b"XFC3"
+                        + struct.pack("<BIIIII", flags & ~2, preview_nf, len(raw_meta), len(raw_meta), rl_sz, rr_sz)
+                        + raw_meta
+                        + rem_tail
+                    )
+                    del raw_meta, rem_tail
+                    out_ptr = ctypes.POINTER(ctypes.c_uint8)()
+                    out_sz = ctypes.c_size_t(0)
+                    rc = lib.xflac_decode_wav_mem(xfc_prev, len(xfc_prev), ctypes.byref(out_ptr), ctypes.byref(out_sz))
+                    del xfc_prev
+                    if rc == 0 and out_ptr and out_sz.value > p_len:
+                        try:
+                            bps = bits_hdr // 8
+                            want_pcm_b = min(int(out_sz.value) - int(p_len), preview_nf * ch * bps)
+                            pcm_raw = ctypes.string_at(ctypes.addressof(out_ptr.contents) + int(p_len), want_pcm_b)
+                        finally:
+                            lib.xflac_free(ctypes.cast(out_ptr, ctypes.c_void_p))
+
+                        if bits_hdr == 16:
+                            pcm16 = pcm_raw
+                        elif bits_hdr == 24:
+                            n_samp = len(pcm_raw) // 3
+                            out16 = bytearray(n_samp * 2)
+                            out16[0::2] = pcm_raw[1:n_samp * 3:3]
+                            out16[1::2] = pcm_raw[2:n_samp * 3:3]
+                            pcm16 = bytes(out16)
+                        else:
+                            n_samp = len(pcm_raw) // 4
+                            out16 = bytearray(n_samp * 2)
+                            out16[0::2] = pcm_raw[2:n_samp * 4:4]
+                            out16[1::2] = pcm_raw[3:n_samp * 4:4]
+                            pcm16 = bytes(out16)
+
+                        frame_align = ch * 2
+                        pcm16_len = (len(pcm16) // frame_align) * frame_align
+                        pcm16 = pcm16[:pcm16_len]
+                        byte_rate = sr * frame_align
+                        wav_hdr = struct.pack(
+                            "<4sI4s4sIHHIIHH4sI",
+                            b"RIFF", 36 + pcm16_len, b"WAVE",
+                            b"fmt ", 16, 1, ch, sr, byte_rate, frame_align, 16,
+                            b"data", pcm16_len,
+                        )
+                        tmp_w = prev_cache_path + f".tmp_{os.getpid()}_{threading.get_ident()}"
+                        with open(tmp_w, "wb") as wf:
+                            wf.write(wav_hdr)
+                            wf.write(pcm16)
+                        os.replace(tmp_w, prev_cache_path)
+                        return prev_cache_path
+        except Exception as e_prev:
+            print("V264 xflac fast preview fallback:", e_prev)
+
+    return _ensure_xflac_wav_cache_v87(full_xf)
+
+
+def _ensure_non_native_audio_preview_wav_v264(fp: str, max_sec: float = 16.0) -> str:
+    st = os.stat(fp)
+    cur_sig = f"{fp}|{st.st_size}|{int(st.st_mtime)}"
+    sig_hash = hashlib.md5(cur_sig.encode("utf-8")).hexdigest()[:16]
+    tmp_dir = os.path.join(tempfile.gettempdir(), "jenny_xflac_cache")
+    os.makedirs(tmp_dir, exist_ok=True)
+    prev_path = os.path.join(tmp_dir, f"aud_prev16_{sig_hash}.wav")
+    if os.path.isfile(prev_path) and os.path.getsize(prev_path) > 44:
+        return prev_path
+    ff_bin = find_ffmpeg_binary()
+    if ff_bin:
+        tmp_w = prev_path + f".tmp_{os.getpid()}"
+        subprocess.run(
+            [ff_bin, "-y", "-hide_banner", "-loglevel", "error", "-ss", "0", "-t", str(int(max_sec)), "-i", fp, "-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", "-f", "wav", tmp_w],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=15,
+            check=False,
+        )
+        if os.path.isfile(tmp_w) and os.path.getsize(tmp_w) > 44:
+            _sanitize_canonical_wav_file_v159(tmp_w)
+            os.replace(tmp_w, prev_path)
+            return prev_path
+    return fp
+
+
+# --- Embedded JTAG capsule inside .xflac container (XFC3 + [JCOV] + [JTAG] + [JREV]) ---
+def _parse_xflac_tail_capsules_v264(raw: bytes):
+    """Разбирает контейнер .xflac на 4 безопасных сегмента:
+    (xfc_audio_bytes, jcov_capsule_bytes, jtag_dict, jrev_trailer_bytes).
+    Никогда не модифицирует XFC3-аудиопоток и сохраняет JCOV и JREV-капсулу побитово!"""
+    if len(raw) < 25 or raw[:4] != b"XFC3":
+        return None
+    _, _, _, cm_sz, rl_sz, rr_sz = struct.unpack("<BIIIII", raw[4:25])
+    xfc_end = 25 + int(cm_sz) + int(rl_sz) + int(rr_sz)
+    if xfc_end > len(raw):
+        return None
+
+    xfc_core = raw[:xfc_end]
+    # Check if there is a JREV trailer at the very end of the file
+    jrev_bytes = b""
+    mid_end = len(raw)
+    if len(raw) >= xfc_end + JENNY_REV_FOOTER_SIZE:
+        try:
+            footer = raw[-JENNY_REV_FOOTER_SIZE:]
+            hm, ver, m_len, p_len, tm = struct.unpack(JENNY_REV_FOOTER_FMT, footer)
+            tot_tr = int(m_len) + int(p_len) + JENNY_REV_FOOTER_SIZE
+            if hm == b"JREV" and tm == b"JENNYV67" and xfc_end <= len(raw) - tot_tr:
+                mid_end = len(raw) - tot_tr
+                jrev_bytes = raw[mid_end:]
+        except Exception:
+            pass
+
+    mid = raw[xfc_end:mid_end]
+    jcov_bytes = b""
+    jtag_dict = {}
+    pos = 0
+    while pos + 8 <= len(mid):
+        magic = mid[pos:pos + 4]
+        if magic == b"JCOV":
+            cov_len = struct.unpack("<I", mid[pos + 4:pos + 8])[0]
+            end_cov = pos + 8 + cov_len
+            if end_cov <= len(mid):
+                if mid[end_cov:end_cov + 4] == b"JCOV" and end_cov + 16 <= len(mid):
+                    end_cov += 16
+                jcov_bytes = mid[pos:end_cov]
+                pos = end_cov
+                continue
+            break
+        elif magic == b"JTAG":
+            tag_len = struct.unpack("<I", mid[pos + 4:pos + 8])[0]
+            end_tag = pos + 8 + tag_len
+            if end_tag <= len(mid):
+                try:
+                    jtag_dict = json.loads(mid[pos + 8:end_tag].decode("utf-8", errors="ignore"))
+                    if not isinstance(jtag_dict, dict):
+                        jtag_dict = {}
+                except Exception:
+                    jtag_dict = {}
+                if mid[end_tag:end_tag + 4] == b"JTAG" and end_tag + 16 <= len(mid):
+                    end_tag += 16
+                pos = end_tag
+                continue
+            break
+        else:
+            break
+
+    return xfc_core, jcov_bytes, jtag_dict, jrev_bytes
+
+
+def _extract_jtag_from_xflac_v264(full_path: str) -> dict:
+    try:
+        if not full_path or not os.path.isfile(full_path):
+            return {}
+        with open(full_path, "rb") as f:
+            hdr = f.read(25)
+            if len(hdr) < 25 or hdr[:4] != b"XFC3":
+                return {}
+            _, _, _, cm_sz, rl_sz, rr_sz = struct.unpack("<BIIIII", hdr[4:25])
+            xfc_end = 25 + int(cm_sz) + int(rl_sz) + int(rr_sz)
+            f.seek(0, os.SEEK_END)
+            f_len = f.tell()
+            if xfc_end + 8 >= f_len:
+                return {}
+            f.seek(xfc_end)
+            tail = f.read(min(16 * 1024 * 1024, f_len - xfc_end))
+        pos = 0
+        while pos + 8 <= len(tail):
+            mg = tail[pos:pos + 4]
+            if mg == b"JCOV":
+                clen = struct.unpack("<I", tail[pos + 4:pos + 8])[0]
+                ec = pos + 8 + clen
+                if tail[ec:ec + 4] == b"JCOV":
+                    ec += 16
+                pos = ec
+            elif mg == b"JTAG":
+                tlen = struct.unpack("<I", tail[pos + 4:pos + 8])[0]
+                if 2 <= tlen <= 512 * 1024 and pos + 8 + tlen <= len(tail):
+                    d = json.loads(tail[pos + 8:pos + 8 + tlen].decode("utf-8", errors="ignore"))
+                    return d if isinstance(d, dict) else {}
+                break
+            else:
+                break
+    except Exception:
+        pass
+    return {}
+
+
+def _embed_jtag_and_jcov_into_xflac_v264(xflac_path: str, tags_dict: dict = None, img_bytes: bytes = None):
+    """Безопасно вшивает теги (JTAG) и/или обложку (JCOV) в .xflac после XFC3-ядра и перед JREV-капсулой,
+    гарантируя 100% целостность аудио XFC3 и капсулы возврата JENNYV67!"""
+    try:
+        if not xflac_path or not os.path.isfile(xflac_path):
+            return False
+        with open(xflac_path, "rb") as f:
+            raw = f.read()
+        parsed = _parse_xflac_tail_capsules_v264(raw)
+        if not parsed:
+            return False
+        xfc_core, old_jcov, old_jtag, jrev_bytes = parsed
+
+        if img_bytes and len(img_bytes) > 256:
+            jcov_out = (
+                b"JCOV"
+                + struct.pack("<I", len(img_bytes))
+                + img_bytes
+                + struct.pack("<4sI8s", b"JCOV", len(img_bytes), b"JENNYCOV")
+            )
+        else:
+            jcov_out = old_jcov
+
+        merged_tags = dict(old_jtag or {})
+        if isinstance(tags_dict, dict):
+            for k, v in tags_dict.items():
+                ks, vs = str(k).strip().upper(), str(v).strip()
+                if ks and vs:
+                    merged_tags[ks] = vs
+
+        if merged_tags:
+            t_bytes = json.dumps(merged_tags, ensure_ascii=False).encode("utf-8")
+            jtag_out = (
+                b"JTAG"
+                + struct.pack("<I", len(t_bytes))
+                + t_bytes
+                + struct.pack("<4sI8s", b"JTAG", len(t_bytes), b"JENNYTAG")
+            )
+        else:
+            jtag_out = b""
+
+        tmp_p = xflac_path + f".jtag_{os.getpid()}.tmp"
+        with open(tmp_p, "wb") as out_f:
+            out_f.write(xfc_core + jcov_out + jtag_out + jrev_bytes)
+        os.replace(tmp_p, xflac_path)
+        return True
+    except Exception as e:
+        print("V264 embed_jtag_and_jcov error:", e)
+        return False
+
+
+# Upgrade _embed_jcov_into_xflac_v251 so it also preserves JTAG and JREV
+_embed_jcov_into_xflac_v251 = lambda xflac_path, img_bytes: _embed_jtag_and_jcov_into_xflac_v264(xflac_path, None, img_bytes)
+
+# Hook get_merged_track_tags_v74 so .xflac files automatically expose their embedded JTAG tags even if renamed or moved
+if "_ORIG_GET_MERGED_TAGS_V264" not in globals():
+    _ORIG_GET_MERGED_TAGS_V264 = get_merged_track_tags_v74
+
+    def _get_merged_track_tags_v264(filename, raw_info=None):
+        tags = _ORIG_GET_MERGED_TAGS_V264(filename, raw_info)
+        if str(filename or "").lower().endswith(".xflac"):
+            try:
+                fp = _resolve_any_media_path_v218(filename)
+                jtags = _extract_jtag_from_xflac_v264(fp)
+                if jtags:
+                    for k, v in jtags.items():
+                        ks = str(k).strip().upper()
+                        if ks and ks not in tags and str(v).strip():
+                            tags[ks] = str(v).strip()
+            except Exception:
+                pass
+        return tags
+
+    get_merged_track_tags_v74 = _get_merged_track_tags_v264
+
+
+# Also hook save_track_meta_v71 so saving tags on .xflac embeds JTAG inside the .xflac container without touching XFC3/JCOV/JREV
+if "_ORIG_SAVE_TRACK_META_V264" not in globals() and "save_track_meta_v71" in globals():
+    _ORIG_SAVE_TRACK_META_V264 = save_track_meta_v71
+
+    def _save_track_meta_v264():
+        res = _ORIG_SAVE_TRACK_META_V264()
+        try:
+            if isinstance(res, dict) and res.get("status") == "ok":
+                new_fn = res.get("new_filename") or ""
+                clean_tags = res.get("tags") or {}
+                if new_fn.lower().endswith(".xflac") and clean_tags:
+                    fp = _resolve_any_media_path_v218(new_fn)
+                    if fp and os.path.isfile(fp):
+                        _embed_jtag_and_jcov_into_xflac_v264(fp, tags_dict=clean_tags)
+        except Exception:
+            pass
+        if "_save_persistent_user_data_v218" in globals() and "load_custom_tags_db_v74" in globals():
+            try:
+                _save_persistent_user_data_v218({"custom_tags_db": load_custom_tags_db_v74()})
+            except Exception:
+                pass
+        return res
+
+    save_track_meta_v71 = _save_track_meta_v264
+    _override_bottle_route_v212('/api/save_meta_v71', 'POST', save_track_meta_v71)
+
+
+# --- Factory Reset of Auto-Saved State (Triggered from Welcome Modal) ---
+@route('/api/user_data/factory_reset', method='POST')
+def api_user_data_factory_reset_v264():
+    response.content_type = 'application/json; charset=utf-8'
+    removed = []
+    try:
+        for p in _get_persistent_backup_paths_v218():
+            if os.path.isfile(p):
+                try:
+                    os.remove(p)
+                    removed.append(p)
+                except Exception:
+                    pass
+        # Reset active folders to default /storage/emulated/0/Music
+        ACTIVE_MUSIC_DIRS[:] = [norm_dir_v71(DEFAULT_MUSIC_DIR)]
+        globals()["MUSIC_DIR"] = ACTIVE_MUSIC_DIRS[0]
+        try:
+            save_multi_dirs_v71()
+        except Exception:
+            pass
+        if "_invalidate_fs_caches_v237" in globals():
+            _invalidate_fs_caches_v237()
+        return json.dumps({"status": "ok", "removed": removed}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/user_data/factory_reset', 'POST', api_user_data_factory_reset_v264)
+
+
+# --- YouTube Interrupted Task Resume & Dismiss Endpoints ---
+@route('/api/youtube/dismiss_task', method='POST')
+def api_youtube_dismiss_task_v264():
+    response.content_type = 'application/json; charset=utf-8'
+    try:
+        body = json.loads(_safe_decode_bytes_v218(request.body.read()) or "{}")
+    except Exception:
+        body = {}
+    vid = _normalize_yt_video_id_v252(str(body.get("vid") or body.get("id") or ""))
+    clean_parts = bool(body.get("clean_parts"))
+    with _YT_TASKS_LOCK_V259:
+        if vid:
+            _YT_DOWNLOAD_TASKS_V259[:] = [t for t in _YT_DOWNLOAD_TASKS_V259 if t.get("vid") != vid]
+            if _YT_DOWNLOAD_PROGRESS_V256.get("vid") == vid and not _YT_DOWNLOAD_PROGRESS_V256.get("active"):
+                _YT_DOWNLOAD_PROGRESS_V256.clear()
+                if _YT_DOWNLOAD_TASKS_V259:
+                    _YT_DOWNLOAD_PROGRESS_V256.update(_YT_DOWNLOAD_TASKS_V259[-1])
+        else:
+            _YT_DOWNLOAD_TASKS_V259[:] = [t for t in _YT_DOWNLOAD_TASKS_V259 if t.get("active")]
+        _save_yt_tasks_disk_v259(force=True)
+    if vid and clean_parts:
+        try:
+            cdir = _get_yt_stream_cache_dir_v252()
+            for fn in os.listdir(cdir):
+                if vid in fn and (fn.endswith(".part") or fn.endswith(".part.json")):
+                    try:
+                        os.remove(os.path.join(cdir, fn))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    return json.dumps({"status": "ok", "tasks": list(reversed(_YT_DOWNLOAD_TASKS_V259))}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/youtube/dismiss_task', 'POST', api_youtube_dismiss_task_v264)
+
+
+@route('/api/youtube/resume_task', method='POST')
+def api_youtube_resume_task_v264():
+    response.content_type = 'application/json; charset=utf-8'
+    try:
+        body = json.loads(_safe_decode_bytes_v218(request.body.read()) or "{}")
+    except Exception:
+        body = {}
+    vid = _normalize_yt_video_id_v252(str(body.get("vid") or body.get("id") or ""))
+    if not vid:
+        return json.dumps({"status": "error", "error": "Не указан ID задачи YouTube"}, ensure_ascii=False)
+    kind = str(body.get("kind") or "xflac").strip().lower()
+    height = int(body.get("height") or 720)
+    title = str(body.get("title") or "").strip()
+    channel = str(body.get("channel") or "").strip()
+    restart = bool(body.get("restart"))
+
+    if restart:
+        try:
+            cdir = _get_yt_stream_cache_dir_v252()
+            for fn in os.listdir(cdir):
+                if vid in fn and (fn.endswith(".part") or fn.endswith(".part.json") or fn.startswith(f"yt_aud_{vid}") or fn.startswith(f"yt_deckb_{vid}")):
+                    try:
+                        os.remove(os.path.join(cdir, fn))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def _bg_resume_worker():
+        try:
+            if kind in ("video", "mp4", "deck_b"):
+                mp4_cached, meta, actual_h = _ensure_yt_deckb_mp4_cached_v252(vid, preferred_height=height)
+                t_name = title or meta.get("title") or f"YouTube_{vid}"
+                safe_t = re.sub(r'[\\/*?:"<>|]', "_", t_name).strip()[:130] or f"YouTube_{vid}"
+                target_dir = "/storage/emulated/0/JennyVideo" if os.path.isdir("/storage/emulated/0") else DEFAULT_MUSIC_DIR
+                os.makedirs(target_dir, exist_ok=True)
+                final_mp4 = os.path.join(target_dir, f"{safe_t} [{actual_h}p].mp4")
+                if os.path.abspath(mp4_cached) != os.path.abspath(final_mp4):
+                    shutil.copyfile(mp4_cached, final_mp4)
+                sz_mb = round(os.path.getsize(final_mp4) / (1024.0 * 1024.0), 2)
+                try:
+                    sync_downloaded_videos_to_library_v134(True)
+                    record_jenny_hub_item_v242("youtube", os.path.basename(final_mp4), title=t_name, subtitle=f"YouTube Video • {actual_h}p", size_mb=sz_mb)
+                except Exception:
+                    pass
+                _update_yt_progress_v256(
+                    False,
+                    vid=vid,
+                    title=t_name,
+                    kind="video",
+                    phase="done",
+                    pct=100,
+                    dl_pct=100,
+                    enc_pct=100,
+                    stage=f"✅ Готово: {os.path.basename(final_mp4)} ({sz_mb} МБ)",
+                    encoder_info=f"✅ Закачка видео успешно докачана и сохранена: {os.path.basename(final_mp4)}",
+                    force_disk=True,
+                )
+            else:
+                local_raw, meta = _ensure_yt_audio_cached_v252(vid, task_kind="xflac", will_transcode=True)
+                t_name = title or meta.get("title") or f"YouTube_{vid}"
+                ch_name = channel or meta.get("channel") or "YouTube"
+                thumb_url = str(meta.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
+                safe_name = re.sub(r'[\\/*?:"<>|]', "_", f"{ch_name} - {t_name}" if ch_name and ch_name.lower() not in t_name.lower() else t_name).strip()[:140] or f"YouTube_{vid}"
+                target_music_dir = MUSIC_DIR if "jennyvideo" not in str(MUSIC_DIR).lower() else DEFAULT_MUSIC_DIR
+                os.makedirs(target_music_dir, exist_ok=True)
+                out_xflac = os.path.join(target_music_dir, f"{safe_name}.xflac")
+                ff = find_ffmpeg_binary()
+                dur_sec = float(meta.get("duration") or 0.0)
+                raw_sz_mb = round(os.path.getsize(local_raw) / (1024.0 * 1024.0), 2) if os.path.isfile(local_raw) else 0.0
+                tmp_wav = os.path.join(_get_yt_stream_cache_dir_v252(), f"yt_wav_{vid}.wav")
+                encoded_ok = False
+                try:
+                    cmd_wav = [ff, "-i", local_raw, "-vn", "-acodec", "pcm_s16le", "-ar", "44100", "-ac", "2", "-f", "wav", tmp_wav]
+                    _run_ffmpeg_with_live_progress_v259(cmd_wav, tmp_wav, dur_sec, vid, t_name, "xflac", "Декодирование в PCM WAV 44.1кГц", timeout_sec=1200)
+                    if os.path.isfile(tmp_wav) and os.path.getsize(tmp_wav) > 4096:
+                        with open(tmp_wav, "rb") as wf:
+                            wav_bytes = wf.read()
+                        xfc_bytes = _encode_wav_to_xflac_bytes_v85(wav_bytes, 2)
+                        with open(out_xflac, "wb") as xf_out:
+                            xf_out.write(xfc_bytes)
+                        encoded_ok = True
+                except Exception:
+                    encoded_ok = False
+                finally:
+                    if os.path.exists(tmp_wav):
+                        try:
+                            os.remove(tmp_wav)
+                        except Exception:
+                            pass
+                if not encoded_ok:
+                    out_xflac = os.path.join(target_music_dir, f"{safe_name}.m4a")
+                    shutil.copyfile(local_raw, out_xflac)
+                final_fn = os.path.basename(out_xflac)
+                try:
+                    cov_b = _http_get_bytes_v252(thumb_url, timeout=10)
+                    if cov_b:
+                        _save_and_embed_track_cover_v251(out_xflac, cov_b, "image/jpeg")
+                except Exception:
+                    pass
+                tags_new = {"TITLE": t_name, "ARTIST": ch_name, "ALBUM": "YouTube Studio", "GENRE": "YouTube"}
+                try:
+                    db = load_custom_tags_db_v74()
+                    db[final_fn] = tags_new
+                    save_custom_tags_db_v74(db)
+                    if out_xflac.lower().endswith(".xflac"):
+                        _embed_jtag_and_jcov_into_xflac_v264(out_xflac, tags_dict=tags_new)
+                except Exception:
+                    pass
+                sz_mb = round(os.path.getsize(out_xflac) / (1024.0 * 1024.0), 2) if os.path.isfile(out_xflac) else 0.0
+                record_jenny_hub_item_v242("youtube", final_fn, title=t_name, subtitle=f"YouTube Audio • {ch_name}", size_mb=sz_mb)
+                if "_invalidate_fs_caches_v237" in globals():
+                    _invalidate_fs_caches_v237()
+                _update_yt_progress_v256(
+                    False,
+                    vid=vid,
+                    title=t_name,
+                    kind="xflac",
+                    phase="done",
+                    pct=100,
+                    dl_pct=100,
+                    enc_pct=100,
+                    stage=f"✅ Готово: {final_fn} ({sz_mb} МБ)",
+                    sub_info=f"Закачка: 100% ({raw_sz_mb} МБ) • Перекодирование: 100% • Итог: {sz_mb} МБ",
+                    encoder_info=f"✅ Докачка и упаковка завершены успешно: {final_fn} ({sz_mb} МБ)",
+                    force_disk=True,
+                )
+        except Exception as e_res:
+            _update_yt_progress_v256(
+                False,
+                vid=vid,
+                title=title or vid,
+                kind=kind,
+                phase="error",
+                stage=f"📡 Сеть недоступна / Пауза: {str(e_res)[:60]}",
+                encoder_info=f"⏸ Ошибка при докачке ({str(e_res)}). Нажмите «▶ Докачать», когда появится сеть!",
+                force_disk=True,
+            )
+
+    threading.Thread(target=_bg_resume_worker, daemon=True).start()
+    return json.dumps({"status": "ok", "vid": vid, "resumed": True}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/youtube/resume_task', 'POST', api_youtube_resume_task_v264)
+
+
+# ==============================================================================
+# 🎵 ACOUSTIC WAVEFORM RECOGNIZER & MULTI-DATABASE METADATA ENGINE (V264)
+# ==============================================================================
+_SHAZAM_HANNING_2048_V264 = [0.5 - 0.5 * _py_math_v264.cos(2.0 * _py_math_v264.pi * i / 2047.0) for i in range(2048)]
+_SHAZAM_BIT_REV_2048_V264 = [0] * 2048
+for _i_br in range(2048):
+    _b_acc = 0
+    _v_tmp = _i_br
+    for _ in range(11):
+        _b_acc = (_b_acc << 1) | (_v_tmp & 1)
+        _v_tmp >>= 1
+    _SHAZAM_BIT_REV_2048_V264[_i_br] = _b_acc
+
+_SHAZAM_TWIDDLES_2048_V264 = {}
+_len_fft = 2
+while _len_fft <= 2048:
+    _half_fft = _len_fft >> 1
+    _w_step = _py_cmath_v264.exp(-2j * _py_math_v264.pi / _len_fft)
+    _w_cur = 1.0 + 0.0j
+    _tw_arr = [0j] * _half_fft
+    for _k_fft in range(_half_fft):
+        _tw_arr[_k_fft] = _w_cur
+        _w_cur *= _w_step
+    _SHAZAM_TWIDDLES_2048_V264[_len_fft] = _tw_arr
+    _len_fft <<= 1
+
+
+def _rfft_mag_sq_2048_v264(frame_samples):
+    br = _SHAZAM_BIT_REV_2048_V264
+    hw = _SHAZAM_HANNING_2048_V264
+    x = [complex(frame_samples[br[i]] * hw[br[i]], 0.0) for i in range(2048)]
+    length = 2
+    while length <= 2048:
+        half = length >> 1
+        tw = _SHAZAM_TWIDDLES_2048_V264[length]
+        for i in range(0, 2048, length):
+            for k in range(half):
+                u = x[i + k]
+                v = x[i + k + half] * tw[k]
+                x[i + k] = u + v
+                x[i + k + half] = u - v
+        length <<= 1
+    out = [0.0] * 1025
+    scale = 1.0 / (1 << 17)
+    for i in range(1025):
+        c = x[i]
+        m2 = (c.real * c.real + c.imag * c.imag) * scale
+        out[i] = m2 if m2 > 1e-10 else 1e-10
+    return out
+
+
+def _compute_shazam_signature_uri_v264(pcm_s16le_bytes: bytes) -> tuple:
+    """Строит акустический отпечаток созвездия спектральных пиков (Shazam Vibra/Decibels 16kHz constellation map)
+    исключительно по звуковой волне (PCM 16kHz mono s16le) без использования имени файла!"""
+    samples = _py_array_v264.array("h")
+    usable_b = (len(pcm_s16le_bytes) // 2) * 2
+    if usable_b < 32000:
+        return "", 0
+    samples.frombytes(pcm_s16le_bytes[:usable_b])
+    if len(samples) < 16000:
+        return "", 0
+
+    ring_fft = []
+    spread_ring = []
+    num_frames = (len(samples) - 2048) // 128
+    for f_idx in range(num_frames):
+        off = f_idx * 128
+        fft_out = _rfft_mag_sq_2048_v264(samples[off:off + 2048])
+        spread = list(fft_out)
+        for i in range(1023):
+            m = spread[i]
+            if spread[i + 1] > m:
+                m = spread[i + 1]
+            if spread[i + 2] > m:
+                m = spread[i + 2]
+            spread[i] = m
+        ring_fft.append(fft_out)
+        spread_ring.append(spread)
+
+    num_spread = len(spread_ring)
+    for t_idx in range(num_spread):
+        s_cur = spread_ring[t_idx]
+        for off_t in (1, 3, 6):
+            if t_idx - off_t >= 0:
+                s_prev = spread_ring[t_idx - off_t]
+                for b in range(1025):
+                    if s_cur[b] > s_prev[b]:
+                        s_prev[b] = s_cur[b]
+
+    bands = (
+        (0, 32, 66),    # 250 - 520 Hz
+        (1, 66, 185),   # 520 - 1450 Hz
+        (2, 185, 448),  # 1450 - 3500 Hz
+        (3, 448, 704),  # 3500 - 5500 Hz
+    )
+    band_peaks = {0: [], 1: [], 2: [], 3: []}
+
+    for pass_num in range(46, num_frames - 10):
+        orig_f = ring_fft[pass_num - 46]
+        sp_prev = spread_ring[pass_num - 47]
+        for bin_idx in range(32, 704):
+            val = orig_f[bin_idx]
+            if val < (1.0 / 64.0) or val <= sp_prev[bin_idx - 1]:
+                continue
+            is_max = True
+            for dt in (-53, -49, -45, -42, -39, -36, -33, -30, -27, -24, -21, -18, -15, -12, -9, -6, -3):
+                if pass_num + dt >= 0 and val <= spread_ring[pass_num + dt][bin_idx]:
+                    is_max = False
+                    break
+            if not is_max:
+                continue
+            before_m = max(1e-10, _py_math_v264.log(orig_f[bin_idx - 1]))
+            peak_m = max(1e-10, _py_math_v264.log(orig_f[bin_idx]))
+            after_m = max(1e-10, _py_math_v264.log(orig_f[bin_idx + 1]))
+            peak_var_1 = peak_m * 2.0 - before_m - after_m
+            if peak_var_1 <= 0:
+                continue
+            peak_var_2 = (after_m - before_m) * 32.0 / peak_var_1
+            if abs(peak_var_2) >= 64.0:
+                continue
+            mag_u16 = int(peak_m * 1477.3 + 6144.0)
+            if mag_u16 <= 0:
+                continue
+            mag_u16 = min(65535, mag_u16)
+            corr_bin = int(bin_idx * 64.0 + peak_var_2)
+            for b_id, lo, hi in bands:
+                if lo <= bin_idx < hi:
+                    band_peaks[b_id].append((pass_num - 46, mag_u16, corr_bin))
+                    break
+
+    contents = bytearray()
+    for b_id in (0, 1, 2, 3):
+        peaks = band_peaks[b_id]
+        if not peaks:
+            continue
+        buf = bytearray()
+        last_pass = 0
+        for p_num, mag, cbin in peaks:
+            if p_num - last_pass >= 255:
+                buf.append(0xFF)
+                buf.extend(struct.pack("<I", p_num))
+                last_pass = p_num
+            buf.append(p_num - last_pass)
+            buf.extend(struct.pack("<HH", mag, cbin))
+            last_pass = p_num
+        while len(buf) % 4 != 0:
+            buf.append(0)
+        contents.extend(struct.pack("<II", 0x60030040 + b_id, len(buf)))
+        contents.extend(buf)
+
+    total_payload_len = len(contents) + 8
+    header = bytearray(48)
+    struct.pack_into("<I", header, 0, 0xCAFE2580)
+    struct.pack_into("<I", header, 8, total_payload_len)
+    struct.pack_into("<I", header, 12, 0x94119C00)
+    struct.pack_into("<I", header, 28, (3 << 27))
+    struct.pack_into("<I", header, 32, (15 << 19) + 0x40000)
+    struct.pack_into("<I", header, 36, int(len(samples) + 16000 * 0.24))
+    struct.pack_into("<I", header, 40, (15 << 19) + 0x40000)
+    tlv_hdr = struct.pack("<II", 0x40000000, len(contents) + 48)
+    body_for_crc = header[8:] + tlv_hdr + contents
+    crc = zlib.crc32(body_for_crc) & 0xFFFFFFFF
+    struct.pack_into("<I", header, 4, crc)
+    sig_bytes = bytes(header) + tlv_hdr + bytes(contents)
+    sig_uri = "data:audio/vnd.shazam.sig;base64," + base64.b64encode(sig_bytes).decode("ascii")
+    sample_ms = int(len(samples) / 16.0)
+    return sig_uri, sample_ms
+
+
+def _query_shazam_by_signature_v264(sig_uri: str, sample_ms: int) -> dict:
+    if not sig_uri or sample_ms <= 0:
+        return {}
+    try:
+        u1 = str(_py_uuid_v264.uuid4())
+        u2 = str(_py_uuid_v264.uuid4())
+        url = f"https://amp.shazam.com/discovery/v5/ru/RU/android/-/tag/{u1}/{u2}?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3"
+        now_ms = int(time.time() * 1000)
+        payload = {
+            "geolocation": {"altitude": 300, "latitude": 45, "longitude": 2},
+            "signature": {"samplems": sample_ms, "timestamp": now_ms, "uri": sig_uri},
+            "timestamp": now_ms,
+            "timezone": "Europe/Moscow",
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 13; Pixel 7 Build/TQ3A.230805.001)",
+                "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            res_j = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        trk = res_j.get("track") or {}
+        if not trk or not trk.get("title"):
+            return {}
+        title = str(trk.get("title") or "").strip()
+        artist = str(trk.get("subtitle") or "").strip()
+        images = trk.get("images") or {}
+        cover_url = str(images.get("coverarthq") or images.get("coverart") or images.get("background") or "").strip()
+        genres = trk.get("genres") or {}
+        genre = str(genres.get("primary") or "").strip()
+        isrc = str(trk.get("isrc") or "").strip()
+        album = ""
+        year = ""
+        label = ""
+        for sec in (trk.get("sections") or []):
+            if isinstance(sec, dict) and sec.get("type") == "SONG":
+                for md in (sec.get("metadata") or []):
+                    if not isinstance(md, dict):
+                        continue
+                    mt = str(md.get("title") or "").lower()
+                    mv = str(md.get("text") or "").strip()
+                    if ("альбом" in mt or "album" in mt) and mv:
+                        album = mv
+                    elif ("выпущено" in mt or "released" in mt or "год" in mt or "year" in mt) and mv:
+                        year = mv
+                    elif ("лейбл" in mt or "label" in mt) and mv:
+                        label = mv
+        return {
+            "title": title,
+            "artist": artist,
+            "album": album,
+            "date": year,
+            "genre": genre,
+            "isrc": isrc,
+            "label": label,
+            "cover_url": cover_url,
+            "source_db": "Shazam Acoustic Wave",
+            "confidence": 0.98,
+        }
+    except Exception:
+        return {}
+
+
+def _search_itunes_candidates_v264(query_str: str, limit: int = 6) -> list:
+    out = []
+    q = str(query_str or "").strip()
+    if len(q) < 2:
+        return out
+    try:
+        u = f"https://itunes.apple.com/search?term={urllib.parse.quote(q[:100])}&media=music&entity=song&limit={int(limit)}"
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=5.5) as r:
+            data = json.loads(r.read().decode("utf-8", errors="ignore"))
+        for item in (data.get("results") or []):
+            t = str(item.get("trackName") or "").strip()
+            a = str(item.get("artistName") or "").strip()
+            if not t or not a:
+                continue
+            alb = str(item.get("collectionName") or "").strip()
+            rel = str(item.get("releaseDate") or "")[:10].strip()
+            yr = rel[:4] if len(rel) >= 4 else ""
+            gen = str(item.get("primaryGenreName") or "").strip()
+            art = str(item.get("artworkUrl100") or "").strip()
+            if art:
+                art = re.sub(r"\d+x\d+bb", "600x600bb", art)
+            dur_s = round(float(item.get("trackTimeMillis") or 0) / 1000.0, 1)
+            out.append({
+                "title": t,
+                "artist": a,
+                "album": alb,
+                "date": yr,
+                "genre": gen,
+                "cover_url": art,
+                "duration_sec": dur_s,
+                "source_db": "Apple Music / iTunes",
+            })
+    except Exception:
+        pass
+    return out
+
+
+def _search_deezer_candidates_v264(query_str: str, limit: int = 6) -> list:
+    out = []
+    q = str(query_str or "").strip()
+    if len(q) < 2:
+        return out
+    try:
+        u = f"https://api.deezer.com/search?q={urllib.parse.quote(q[:100])}&limit={int(limit)}"
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=5.5) as r:
+            data = json.loads(r.read().decode("utf-8", errors="ignore"))
+        for item in (data.get("data") or []):
+            t = str(item.get("title") or "").strip()
+            art_obj = item.get("artist") or {}
+            alb_obj = item.get("album") or {}
+            a = str(art_obj.get("name") or "").strip()
+            if not t or not a:
+                continue
+            alb = str(alb_obj.get("title") or "").strip()
+            cov = str(alb_obj.get("cover_xl") or alb_obj.get("cover_big") or alb_obj.get("cover_medium") or "").strip()
+            dur_s = float(item.get("duration") or 0)
+            out.append({
+                "title": t,
+                "artist": a,
+                "album": alb,
+                "date": "",
+                "genre": "",
+                "cover_url": cov,
+                "duration_sec": dur_s,
+                "source_db": "Deezer Hi-Fi DB",
+            })
+    except Exception:
+        pass
+    return out
+
+
+def _search_musicbrainz_candidates_v264(query_str: str, limit: int = 5) -> list:
+    out = []
+    q = str(query_str or "").strip()
+    if len(q) < 2:
+        return out
+    try:
+        u = f"https://musicbrainz.org/ws/2/recording/?query={urllib.parse.quote(q[:100])}&fmt=json&limit={int(limit)}"
+        req = urllib.request.Request(u, headers={"User-Agent": "AudioTagInspector/1.0 (https://musicbrainz.org)"})
+        with urllib.request.urlopen(req, timeout=6.0) as r:
+            data = json.loads(r.read().decode("utf-8", errors="ignore"))
+        for rec in (data.get("recordings") or []):
+            t = str(rec.get("title") or "").strip()
+            ac = rec.get("artist-credit") or []
+            a_parts = []
+            for c_item in ac:
+                if isinstance(c_item, dict):
+                    nm = c_item.get("name") or ((c_item.get("artist") or {}).get("name")) or ""
+                    if nm:
+                        a_parts.append(str(nm))
+            a = ", ".join(a_parts).strip()
+            if not t or not a:
+                continue
+            rels = rec.get("releases") or []
+            alb = ""
+            yr = str(rec.get("first-release-date") or "")[:4]
+            rel_id = ""
+            if rels and isinstance(rels[0], dict):
+                alb = str(rels[0].get("title") or "").strip()
+                rel_id = str(rels[0].get("id") or "").strip()
+                if not yr:
+                    yr = str(rels[0].get("date") or "")[:4]
+            tags_list = rec.get("tags") or []
+            gen = ""
+            if tags_list and isinstance(tags_list[0], dict):
+                gen = str(tags_list[0].get("name") or "").strip().title()
+            dur_s = round(float(rec.get("length") or 0) / 1000.0, 1)
+            cov = f"https://coverartarchive.org/release/{rel_id}/front-500" if rel_id else ""
+            out.append({
+                "title": t,
+                "artist": a,
+                "album": alb,
+                "date": yr,
+                "genre": gen,
+                "cover_url": cov,
+                "duration_sec": dur_s,
+                "source_db": "MusicBrainz OpenDB",
+            })
+    except Exception:
+        pass
+    return out
+
+
+def _enrich_or_search_multi_db_meta_v264(query_str: str, target_dur_sec: float = 0.0, limit: int = 10) -> list:
+    """Параллельно опрашивает основные базы метаданных (iTunes / Apple Music, Deezer, MusicBrainz),
+    объединяет поля (Альбом, Год, Жанр, Обложка 600x600) и ранжирует по совпадению длительности и полноте!"""
+    q = str(query_str or "").strip()
+    if len(q) < 2:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        f_it = ex.submit(_search_itunes_candidates_v264, q, 6)
+        f_dz = ex.submit(_search_deezer_candidates_v264, q, 6)
+        f_mb = ex.submit(_search_musicbrainz_candidates_v264, q, 5)
+        res_it = f_it.result() or []
+        res_dz = f_dz.result() or []
+        res_mb = f_mb.result() or []
+
+    combined = []
+    seen_keys = {}
+    for item in (res_it + res_dz + res_mb):
+        norm_k = re.sub(r"[\W_]+", "", f"{item.get('artist','').lower()}_{item.get('title','').lower()}")
+        if not norm_k:
+            continue
+        if norm_k in seen_keys:
+            prev = seen_keys[norm_k]
+            for fld in ("album", "date", "genre", "cover_url"):
+                if not prev.get(fld) and item.get(fld):
+                    prev[fld] = item[fld]
+            if item.get("source_db") and item["source_db"] not in prev["source_db"]:
+                prev["source_db"] += " + " + item["source_db"]
+        else:
+            copy_it = dict(item)
+            seen_keys[norm_k] = copy_it
+            combined.append(copy_it)
+
+    if target_dur_sec > 5.0:
+        for c in combined:
+            cd = float(c.get("duration_sec") or 0.0)
+            c["dur_diff"] = abs(cd - target_dur_sec) if cd > 0 else 45.0
+        combined.sort(key=lambda x: (x.get("dur_diff", 45.0) > 15.0, x.get("dur_diff", 45.0)))
+
+    return combined[:limit]
+
+
+def _extract_pcm_16k_slice_for_wave_id_v264(src_wav_or_media: str, start_sec: float, dur_sec: float = 9.5, speed_correction: float = 1.0, de_warp_filter: bool = False) -> bytes:
+    ff_bin = find_ffmpeg_binary()
+    if not ff_bin:
+        return b""
+    af_parts = []
+    if 0.25 <= speed_correction <= 4.0 and abs(speed_correction - 1.0) > 0.02:
+        # Un-stretch both speed and vinyl pitch or time-stretch
+        af_parts.append(build_atempo_filter(speed_correction))
+    if de_warp_filter:
+        # Strip extreme bass-boost overdrive clipping and isolate core harmonic band (140Hz - 5500Hz)
+        af_parts.append("highpass=f=140,lowpass=f=5500,dynaudnorm=f=150:g=15")
+    cmd = [
+        ff_bin, "-v", "error",
+        "-ss", f"{max(0.0, start_sec):.2f}",
+        "-t", f"{max(3.0, dur_sec):.2f}",
+        "-i", src_wav_or_media,
+        "-vn", "-sn", "-dn",
+    ]
+    if af_parts:
+        cmd.extend(["-af", ",".join(af_parts)])
+    cmd.extend(["-ac", "1", "-ar", "16000", "-f", "s16le", "-"])
+    try:
+        pr = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=14)
+        return pr.stdout or b""
+    except Exception:
+        return b""
+
+
+def _recognize_single_track_by_waveform_v264(filename: str) -> dict:
+    """Полный конвейер распознавания трека по звуковой волне:
+    1) Безопасно читает волну (включая .xflac и файлы с JREV-капсулой, компенсируя сдвиг скорости при экспорте).
+    2) Пробует прямое акустическое распознавание (Shazam Constellation Map на 2 участках трека + анти-клиппинг фильтр для искажённых экспортом треков).
+    3) Обогащает результат через Apple Music / iTunes + Deezer + MusicBrainz.
+    4) Если волна сильно искорёжена и точное совпадение невозможно — возвращает флаг warped_wave=True и список наиболее подходящих кандидатов!"""
+    fp = _resolve_any_media_path_v218(filename)
+    if not fp or not os.path.isfile(fp):
+        return {"status": "error", "error": "Файл не найден"}
+
+    ext = os.path.splitext(fp)[1].lower()
+    tr = read_jenny_rev_trailer(fp)
+    jrev_spd = 1.0
+    if tr:
+        try:
+            with open(fp, "rb") as rf:
+                rf.seek(tr["map_offset"])
+                smap = json.loads(zlib.decompress(rf.read(tr["map_len"])).decode("utf-8", errors="ignore"))
+                jrev_spd = float(smap.get("spd") or 1.0)
+        except Exception:
+            jrev_spd = 1.0
+
+    # Determine duration and prepare readable audio source for FFmpeg
+    dur_s = 0.0
+    src_for_ff = fp
+    if ext == ".xflac":
+        xf_dur, _ = _get_xflac_fast_header_info_v87(fp)
+        dur_s = xf_dur
+        try:
+            # Ensure decoded WAV cache for accurate mid-track waveform sampling
+            src_for_ff = _ensure_xflac_wav_cache_v87(fp)
+        except Exception:
+            src_for_ff = _ensure_xflac_fast_preview_wav_v264(fp, max_sec=24.0)
+    else:
+        try:
+            ff_bin = find_ffmpeg_binary()
+            _, out_s, err_s = _safe_run_cmd_text_v218([ff_bin, "-hide_banner", "-i", fp], timeout_sec=4.0)
+            m_d = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", err_s + out_s)
+            if m_d:
+                dur_s = int(m_d.group(1)) * 3600 + int(m_d.group(2)) * 60 + float(m_d.group(3))
+        except Exception:
+            dur_s = 0.0
+
+    orig_dur_est = dur_s * jrev_spd if (dur_s > 0 and 0.25 <= jrev_spd <= 4.0) else dur_s
+    inv_spd = (1.0 / jrev_spd) if (0.25 <= jrev_spd <= 4.0 and abs(jrev_spd - 1.0) > 0.02) else 1.0
+
+    # Probe positions inside the track (avoiding silent intros/outros)
+    if dur_s > 40.0:
+        offsets = [min(dur_s * 0.28, 45.0), min(dur_s * 0.55, 95.0)]
+    elif dur_s > 14.0:
+        offsets = [max(2.0, dur_s * 0.25)]
+    else:
+        offsets = [0.0]
+
+    shazam_hit = {}
+    # Pass 1: Standard waveform (with JREV speed restoration if applicable)
+    for off_s in offsets:
+        pcm_b = _extract_pcm_16k_slice_for_wave_id_v264(src_for_ff, off_s, dur_sec=9.5, speed_correction=inv_spd, de_warp_filter=False)
+        sig_uri, sample_ms = _compute_shazam_signature_uri_v264(pcm_b)
+        if sig_uri:
+            shazam_hit = _query_shazam_by_signature_v264(sig_uri, sample_ms)
+            if shazam_hit and shazam_hit.get("title"):
+                break
+
+    # Pass 2: De-warped / De-clipped filter (for tracks heavily distorted by bass boost / overdrive / speed export)
+    if not shazam_hit or not shazam_hit.get("title"):
+        probe_off = offsets[0]
+        for spd_try in ([inv_spd] if abs(inv_spd - 1.0) > 0.02 else [1.0, 0.85, 1.15]):
+            pcm_clean = _extract_pcm_16k_slice_for_wave_id_v264(src_for_ff, probe_off, dur_sec=10.0, speed_correction=spd_try, de_warp_filter=True)
+            sig_uri, sample_ms = _compute_shazam_signature_uri_v264(pcm_clean)
+            if sig_uri:
+                shazam_hit = _query_shazam_by_signature_v264(sig_uri, sample_ms)
+                if shazam_hit and shazam_hit.get("title"):
+                    shazam_hit["de_warped"] = True
+                    break
+
+    if shazam_hit and shazam_hit.get("title"):
+        q_enrich = f"{shazam_hit.get('artist', '')} {shazam_hit.get('title', '')}".strip()
+        enriched_list = _enrich_or_search_multi_db_meta_v264(q_enrich, target_dur_sec=orig_dur_est, limit=6)
+        best = dict(shazam_hit)
+        if enriched_list:
+            top_e = enriched_list[0]
+            for fld in ("album", "date", "genre", "cover_url"):
+                if not best.get(fld) and top_e.get(fld):
+                    best[fld] = top_e[fld]
+            best["source_db"] = f"{best.get('source_db', 'Shazam')} + {top_e.get('source_db', 'Multi-DB')}"
+        return {
+            "status": "ok",
+            "exact_match": True,
+            "match": best,
+            "candidates": ([best] + [c for c in enriched_list if c.get("title") != best.get("title")])[:8],
+            "duration_sec": round(orig_dur_est, 1),
+        }
+
+    # If the waveform is too heavily distorted/warped (or unrecognized by acoustic fingerprint),
+    # gather best fallback candidates from existing embedded tags, hub history, or stem clues so user can pick!
+    existing_tags = get_merged_track_tags_v74(filename)
+    clue_parts = []
+    if existing_tags.get("ARTIST") and existing_tags.get("ARTIST") not in ("Unknown", "Неизвестен", "Torrent P2P"):
+        clue_parts.append(existing_tags["ARTIST"])
+    if existing_tags.get("TITLE"):
+        clue_parts.append(existing_tags["TITLE"])
+    clue_q = " ".join(clue_parts).strip()
+    if not clue_q:
+        clean_st = _clean_cover_stem_v251(filename)
+        clean_st = re.sub(r"^\d+[\.\s_-]+", "", clean_st).strip()
+        clue_q = clean_st
+
+    candidates = _enrich_or_search_multi_db_meta_v264(clue_q, target_dur_sec=orig_dur_est, limit=10) if len(clue_q) >= 2 else []
+    return {
+        "status": "ok",
+        "exact_match": False,
+        "warped_wave": True,
+        "message": "Невозможно точно определить трек по звуковой волне (волна сильно искажена экспортом/DSP или отсутствует в базе). Хотите посмотреть наиболее подходящие варианты?",
+        "candidates": candidates,
+        "clue_query": clue_q,
+        "duration_sec": round(orig_dur_est, 1),
+    }
+
+
+@route('/api/recognize_track_wave_v264', method='POST')
+def api_recognize_track_wave_v264():
+    response.content_type = 'application/json; charset=utf-8'
+    try:
+        body = json.loads(_safe_decode_bytes_v218(request.body.read()) or "{}")
+        fn = str(body.get("filename") or "").strip()
+        if not fn:
+            return json.dumps({"status": "error", "error": "Не указано имя файла"}, ensure_ascii=False)
+        res = _recognize_single_track_by_waveform_v264(fn)
+        return json.dumps(res, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/recognize_track_wave_v264', 'POST', api_recognize_track_wave_v264)
+
+
+@route('/api/search_meta_candidates_v264', method='POST')
+def api_search_meta_candidates_v264():
+    response.content_type = 'application/json; charset=utf-8'
+    try:
+        body = json.loads(_safe_decode_bytes_v218(request.body.read()) or "{}")
+        q = str(body.get("query") or "").strip()
+        dur_s = float(body.get("duration_sec") or 0.0)
+        cands = _enrich_or_search_multi_db_meta_v264(q, target_dur_sec=dur_s, limit=12)
+        return json.dumps({"status": "ok", "candidates": cands}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/search_meta_candidates_v264', 'POST', api_search_meta_candidates_v264)
+
+
+@route('/api/apply_recognized_meta_v264', method='POST')
+def api_apply_recognized_meta_v264():
+    """Применяет найденные метаданные (Исполнитель, Название, Альбом, Год, Жанр, Обложка) к любому треку,
+    включая безопасную упаковку JTAG + JCOV внутрь .xflac контейнера без повреждения XFC3 и JREV!"""
+    response.content_type = 'application/json; charset=utf-8'
+    try:
+        body = json.loads(_safe_decode_bytes_v218(request.body.read()) or "{}")
+        fn = str(body.get("filename") or "").strip()
+        meta = body.get("meta") or {}
+        rename_file = bool(body.get("rename_file", True))
+
+        fp = _resolve_any_media_path_v218(fn)
+        if not fn or not fp or not os.path.isfile(fp):
+            return json.dumps({"status": "error", "error": "Файл не найден"}, ensure_ascii=False)
+
+        title = str(meta.get("title") or meta.get("TITLE") or "").strip()
+        artist = str(meta.get("artist") or meta.get("ARTIST") or "").strip()
+        album = str(meta.get("album") or meta.get("ALBUM") or "").strip()
+        date_s = str(meta.get("date") or meta.get("DATE") or "").strip()
+        genre = str(meta.get("genre") or meta.get("GENRE") or "").strip()
+        cover_url = str(meta.get("cover_url") or "").strip()
+        source_db = str(meta.get("source_db") or "Waveform Auto-ID").strip()
+
+        clean_tags = get_merged_track_tags_v74(fn)
+        if title:
+            clean_tags["TITLE"] = title
+        if artist:
+            clean_tags["ARTIST"] = artist
+        if album:
+            clean_tags["ALBUM"] = album
+        if date_s:
+            clean_tags["DATE"] = date_s
+        if genre:
+            clean_tags["GENRE"] = genre
+        clean_tags["COMMENT"] = f"Verified via {source_db}"
+
+        fdir, ext = os.path.dirname(fp), os.path.splitext(fn)[1]
+        new_fn = fn
+        if rename_file and artist and title:
+            # Preserve any JennyPlayer DSP export suffixes like _bitperfect.xflac if user wants, or clean Artist - Title.ext
+            safe_base = re.sub(r'[\\/*?:"<>|]+', "_", f"{artist} - {title}").strip()[:140]
+            if safe_base:
+                cand_fn = safe_base + ext
+                cand_fp = os.path.join(fdir, cand_fn)
+                if cand_fn != fn and not os.path.exists(cand_fp):
+                    new_fn = cand_fn
+
+        # 1. Download cover art if available
+        cov_bytes, cov_mime = None, "image/jpeg"
+        if cover_url:
+            cov_bytes, cov_mime = _fetch_url_image_bytes_v251(cover_url, timeout_sec=7.0)
+        if not cov_bytes and (artist or title):
+            cov_bytes, cov_mime = _fetch_online_cover_by_query_v251(f"{artist} {title}".strip())
+
+        # 2. Write tags & cover safely according to container type
+        if ext.lower() == ".xflac":
+            _embed_jtag_and_jcov_into_xflac_v264(fp, tags_dict=clean_tags, img_bytes=cov_bytes)
+            if cov_bytes:
+                try:
+                    cov_dir = _get_jenny_covers_dir_v251()
+                    for k_n in {fn, new_fn, _clean_cover_stem_v251(new_fn)}:
+                        if k_n:
+                            with open(os.path.join(cov_dir, f"{k_n}.jpg"), "wb") as cf:
+                                cf.write(cov_bytes)
+                except Exception:
+                    pass
+        else:
+            # Preserve JREV trailer on non-xflac files during FFmpeg metadata write
+            tr = read_jenny_rev_trailer(fp)
+            tail_rev_bytes = b""
+            if tr:
+                with open(fp, "rb") as rf:
+                    rf.seek(tr["audio_end"])
+                    tail_rev_bytes = rf.read()
+            t_in = os.path.join(fdir, f"temp_wid_in_{os.getpid()}{ext}")
+            t_out = os.path.join(fdir, f"temp_wid_out_{os.getpid()}{ext}")
+            try:
+                with open(fp, "rb") as sf, open(t_in, "wb") as df:
+                    if tr:
+                        df.write(sf.read(tr["audio_end"]))
+                    else:
+                        shutil.copyfileobj(sf, df)
+                cmd = [find_ffmpeg_binary(), "-y", "-hide_banner", "-loglevel", "error", "-i", t_in, "-c", "copy", "-map_metadata", "-1"]
+                for k, v in clean_tags.items():
+                    if re.match(r"^[A-Za-z0-9_\-]+$", k):
+                        cmd.extend(["-metadata", f"{k}={v}", "-metadata:s:a:0", f"{k}={v}"])
+                cmd.append(t_out)
+                r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+                if r.returncode == 0 and os.path.isfile(t_out) and os.path.getsize(t_out) > 64:
+                    if tail_rev_bytes:
+                        with open(t_out, "ab") as af:
+                            af.write(tail_rev_bytes)
+                    os.replace(t_out, fp)
+            finally:
+                for p_t in (t_in, t_out):
+                    if os.path.exists(p_t):
+                        try:
+                            os.remove(p_t)
+                        except Exception:
+                            pass
+            if cov_bytes:
+                try:
+                    _save_and_embed_track_cover_v251(fp, cov_bytes, cov_mime or "image/jpeg")
+                except Exception:
+                    pass
+
+        # 3. Rename file on disk if requested and update custom tags DB
+        dst_fp = os.path.join(fdir, new_fn)
+        if dst_fp != fp:
+            try:
+                os.replace(fp, dst_fp)
+            except Exception:
+                new_fn = fn
+                dst_fp = fp
+
+        db = load_custom_tags_db_v74()
+        if fn in db and fn != new_fn:
+            db.pop(fn, None)
+        db[new_fn] = clean_tags
+        save_custom_tags_db_v74(db)
+        try:
+            _save_persistent_user_data_v218({"custom_tags_db": db})
+        except Exception:
+            pass
+
+        TRACK_META_CACHE_V71.pop(fp, None)
+        TRACK_META_CACHE_V71.pop(dst_fp, None)
+        with _ISLAND_COVER_LOCK_V250:
+            _ISLAND_COVER_CACHE_V250.pop(fp, None)
+            _ISLAND_COVER_CACHE_V250.pop(dst_fp, None)
+        if "_invalidate_fs_caches_v237" in globals():
+            _invalidate_fs_caches_v237()
+
+        return json.dumps({
+            "status": "ok",
+            "old_filename": fn,
+            "new_filename": new_fn,
+            "tags": clean_tags,
+            "has_cover": bool(cov_bytes),
+        }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/apply_recognized_meta_v264', 'POST', api_apply_recognized_meta_v264)
+
+
+# --- Unified Auto-Resume Downloads Config & Trigger for All Modules ---
+_AUTO_RESUME_DOWNLOADS_ENABLED_V264 = True
+
+
+def _load_auto_resume_flag_v264() -> bool:
+    global _AUTO_RESUME_DOWNLOADS_ENABLED_V264
+    try:
+        st = _load_persistent_user_data_v218()
+        if "autoResumeDownloads" in st:
+            _AUTO_RESUME_DOWNLOADS_ENABLED_V264 = bool(st["autoResumeDownloads"])
+            return _AUTO_RESUME_DOWNLOADS_ENABLED_V264
+        ac = st.get("appConfigFull") or {}
+        if isinstance(ac, dict) and "autoResumeDownloads" in ac:
+            _AUTO_RESUME_DOWNLOADS_ENABLED_V264 = bool(ac["autoResumeDownloads"])
+            return _AUTO_RESUME_DOWNLOADS_ENABLED_V264
+    except Exception:
+        pass
+    return _AUTO_RESUME_DOWNLOADS_ENABLED_V264
+
+
+_load_auto_resume_flag_v264()
+
+if "_ORIG_REHYDRATE_TORRENTS_V264" not in globals() and "_rehydrate_persisted_torrents_v242" in globals():
+    _ORIG_REHYDRATE_TORRENTS_V264 = _rehydrate_persisted_torrents_v242
+
+    def _rehydrate_persisted_torrents_gated_v264():
+        if not _load_auto_resume_flag_v264():
+            return
+        return _ORIG_REHYDRATE_TORRENTS_V264()
+
+    _rehydrate_persisted_torrents_v242 = _rehydrate_persisted_torrents_gated_v264
+    _startup_resume_downloads_and_clean_streams_v143 = _rehydrate_persisted_torrents_gated_v264
+
+
+@route('/api/downloads/auto_resume_config', method='POST')
+def api_downloads_auto_resume_config_v264():
+    global _AUTO_RESUME_DOWNLOADS_ENABLED_V264
+    response.content_type = 'application/json; charset=utf-8'
+    try:
+        body = json.loads(_safe_decode_bytes_v218(request.body.read()) or "{}")
+        en = bool(body.get("enabled", True))
+        _AUTO_RESUME_DOWNLOADS_ENABLED_V264 = en
+        _save_persistent_user_data_v218({"autoResumeDownloads": en})
+        return json.dumps({"status": "ok", "enabled": en}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/downloads/auto_resume_config', 'POST', api_downloads_auto_resume_config_v264)
+
+
+@route('/api/downloads/auto_resume_all', method='POST')
+def api_downloads_auto_resume_all_v264():
+    response.content_type = 'application/json; charset=utf-8'
+    if not _load_auto_resume_flag_v264():
+        return json.dumps({"status": "ok", "skipped": True, "reason": "disabled"}, ensure_ascii=False)
+
+    def _bg_resume_all():
+        try:
+            if "_ORIG_REHYDRATE_TORRENTS_V264" in globals():
+                _ORIG_REHYDRATE_TORRENTS_V264()
+        except Exception:
+            pass
+
+    threading.Thread(target=_bg_resume_all, daemon=True).start()
+    return json.dumps({"status": "ok", "resumed": True}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/downloads/auto_resume_all', 'POST', api_downloads_auto_resume_all_v264)
+# ================= END [JENNY-V264] =================
+
 

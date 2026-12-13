@@ -243,9 +243,15 @@
                 <button onclick="if(window.saveConfigToDisk) window.saveConfigToDisk()" style="flex:1; background:#3fb950; color:#000; font-weight:bold; border:none; padding:12px; border-radius: 8px;">💾 СОХРАНИТЬ ВСЁ</button>
             </div>
             
-            <div class="setting-row" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #3fb950;">
+            <div class="setting-row" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:10px; border-left:3px solid #3fb950;">
                 <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">
                     <input type="checkbox" id="cfg_studioMode" onchange="if(window.updateSettings) window.updateSettings()"> Студийный движок (RAM)
+                </label>
+            </div>
+
+            <div class="setting-row" id="row_autoResumeDownloadsV264" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #58a6ff;">
+                <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">
+                    <input type="checkbox" id="cfg_autoResumeDownloads" checked onchange="if(window.onToggleAutoResumeDownloadsV264) window.onToggleAutoResumeDownloadsV264(this.checked, event)"> 🔄 Автоматическое возобновление закачек (все модули)
                 </label>
             </div>
 
