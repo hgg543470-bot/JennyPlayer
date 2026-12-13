@@ -1462,24 +1462,33 @@
             return;
         }
 
-        // [FIX-YOUTUBE-COMPLETE-V252] Скачивание текущего трека/клипа YouTube в .xFLAC или .MP4 по нажатию кнопки Скачать на красной плашке
-        if (c === 'yt_download') {
-            if (curMode !== 'youtube') return;
+        // [FIX-YOUTUBE-COMPLETE-V252] Скачивание текущего трека/клипа YouTube в .xFLAC или .MP4 по нажатию кнопки Скачать на плашке
+        if (c === 'yt_download' || ((c === 'export_xflac' || c === 'export') && (window._isYoutubeDeckBActiveV262 || window._isYoutubeDeckAActiveV253))) {
             var ytIdx = (typeof window._lastYtTrackIdxV252 === 'number' && window._lastYtTrackIdxV252 >= 0) ? window._lastYtTrackIdxV252 : 0;
-            var dlAsVideoMp4 = Boolean(
-                window._lastYtActiveDeckV263 === 'deckB' ||
-                (window._isYoutubeDeckBActiveV262 && !window._isYoutubeDeckAActiveV253) ||
+            var stVidNow = window._vidStateV130 || {};
+            var isVidOpenAndNotAudioOnly = Boolean(
+                stVidNow.active &&
+                stVidNow.videoStreamModeV217 !== 'a_only' &&
+                (window._isYoutubeDeckBActiveV262 || String(stVidNow.currentUrl || '').indexOf('/api/youtube/') !== -1 || String(stVidNow.currentTitle || '').indexOf('[YT') === 0)
+            );
+            var isVidOpenAudioOnly = Boolean(
+                stVidNow.active &&
+                stVidNow.videoStreamModeV217 === 'a_only'
+            );
+            var dlAsVideoMp4 = isVidOpenAudioOnly ? false : Boolean(
+                isVidOpenAndNotAudioOnly ||
+                (window._lastYtActiveDeckV263 === 'deckB' && stVidNow.active) ||
                 (!window._isYoutubeDeckAActiveV253 && window._ytStudioStateV252 && window._ytStudioStateV252.mode === 'video')
             );
-            window._islandExportStatusV247 = dlAsVideoMp4 ? 'Скачивание в .MP4...' : 'Сохранение в .xFLAC...';
+            window._islandExportStatusV247 = dlAsVideoMp4 ? 'Скачивание видео .MP4...' : 'Сохранение звука...';
             window.syncPermanentForegroundNotificationV212(true);
             try {
                 if (dlAsVideoMp4 && typeof window.downloadYtItemMp4V252 === 'function') {
                     await window.downloadYtItemMp4V252(ytIdx, null);
-                    window._islandExportStatusV247 = 'MP4 сохранено!';
+                    window._islandExportStatusV247 = 'Видео MP4 сохранено!';
                 } else if (typeof window.saveYtItemAsXflacV252 === 'function') {
                     await window.saveYtItemAsXflacV252(ytIdx, null);
-                    window._islandExportStatusV247 = 'Сохранено в плеер!';
+                    window._islandExportStatusV247 = 'Звук сохранён в плеер!';
                 }
             } catch (e) {
                 window._islandExportStatusV247 = 'Ошибка сохранения';

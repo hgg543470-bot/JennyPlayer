@@ -57,6 +57,25 @@
             }
             if (firHot > 0.05) hotDb += firHot;
         }
+        if (cfg.eqEnabled) {
+            var vdEq = window.videoDeckV131;
+            var eqSrc = (window._deckBEqV218 && typeof window._deckBEqV218 === 'object') ? window._deckBEqV218 : (cfg.eq || {});
+            var getBandDb = function(f) {
+                if (vdEq && vdEq.eqNodes && vdEq.eqNodes['band' + f] && vdEq.eqNodes['band' + f].gain) {
+                    return parseFloat(vdEq.eqNodes['band' + f].gain.value) || 0;
+                }
+                return parseFloat(eqSrc['b' + f]) || 0;
+            };
+            var b60 = Math.max(0, getBandDb(60));
+            var b230 = Math.max(0, getBandDb(230));
+            var b910 = Math.max(0, getBandDb(910));
+            var b3600 = Math.max(0, getBandDb(3600));
+            var b14000 = Math.max(0, getBandDb(14000));
+            var bassHot = Math.max(b60 * 0.78 + b230 * 0.35, b230 * 0.72 + b60 * 0.35);
+            var midHighHot = Math.max(b910, b3600, b14000) * 0.45 + (b910 + b3600 + b14000) * 0.12;
+            var eqHot = Math.min(20, bassHot + midHighHot * 0.55);
+            if (eqHot > 0.05) hotDb += eqHot;
+        }
         if (cfg.opt_midPhase) {
             var mpDb = Math.min(15, parseFloat(cfg.val_midPhase) || 0);
             if (mpDb > 0) hotDb += mpDb * 0.45;
@@ -99,6 +118,9 @@
         var padDb = -Math.max(0.5, hotDb);
         if (window.videoDeckV131) {
             window.videoDeckV131.lastComputedCeilingDb = Math.round(padDb * 10) / 10;
+            if (window.videoDeckV131._liveAutoPadNode && window.videoDeckV131._liveAutoPadNode.gain) {
+                try { window.videoDeckV131._liveAutoPadNode.gain.value = window.dbToLinearDeckB(padDb); } catch (e) {}
+            }
         }
         return padDb;
     };
@@ -111,6 +133,9 @@
 
         if (refBuf._lockedRmsDbV72 !== undefined) {
             var diffLocked = Math.max(-30, Math.min(24, tDb - refBuf._lockedRmsDbV72));
+            if (refBuf._lockedPeakDbV72 !== undefined) {
+                diffLocked = Math.min(diffLocked, -0.35 - refBuf._lockedPeakDbV72);
+            }
             return Math.pow(10, diffLocked / 20);
         }
         if (typeof refBuf.getChannelData !== 'function') return 1.0;
@@ -120,10 +145,14 @@
         var len = ch0.length;
         var step = Math.max(1, Math.floor(len / 80000));
         var sumSq = 0;
+        var maxPeak = 0;
         var count = 0;
         for (var i = 0; i < len; i += step) {
             var s0 = ch0[i], s1 = ch1[i];
             if (s0 === 0 && s1 === 0) continue;
+            var a0 = Math.abs(s0), a1 = Math.abs(s1);
+            if (a0 > maxPeak) maxPeak = a0;
+            if (a1 > maxPeak) maxPeak = a1;
             var s = 0.5 * (s0 + s1);
             sumSq += s * s;
             count++;
@@ -132,8 +161,11 @@
         var rms = Math.sqrt(sumSq / count);
         if (rms < 0.0001) return 1.0;
         var currentDb = 20 * Math.log10(rms);
+        var peakDb = maxPeak > 0.0001 ? (20 * Math.log10(maxPeak)) : currentDb;
         refBuf._lockedRmsDbV72 = currentDb;
+        refBuf._lockedPeakDbV72 = peakDb;
         var diffDb = Math.max(-30, Math.min(24, tDb - currentDb));
+        diffDb = Math.min(diffDb, -0.35 - peakDb);
         return Math.pow(10, diffDb / 20);
     };
 
@@ -184,7 +216,7 @@
             var buf = sourceBuf || (vd && vd.studioBuffer) || null;
             var fullGain = buf
                 ? window.computeBufferAutoGainDeckB(buf, cfg.val_autoRms)
-                : window.dbToLinearDeckB((parseFloat(cfg.val_autoRms) || -10) + 10);
+                : 1.0;
             var preGain = reg(ctx.createGain());
             preGain.gain.value = Math.pow(fullGain, 0.65);
             cur.connect(preGain);
@@ -246,7 +278,7 @@
             var buf = sourceBuf || (vd && vd.studioBuffer) || null;
             var fullGain = buf
                 ? window.computeBufferAutoGainDeckB(buf, cfg.val_autoRms)
-                : window.dbToLinearDeckB((parseFloat(cfg.val_autoRms) || -10) + 10);
+                : 1.0;
             var postRms = reg(ctx.createGain());
             postRms.gain.value = Math.pow(fullGain, 0.35);
             cur.connect(postRms);
@@ -402,13 +434,18 @@
         cur.connect(dcBlocker);
         cur = dcBlocker;
 
-        if (cfg.opt_masterCeil) {
+        if (cfg.opt_masterCeil || padDb < -0.6) {
             var autoPad = reg(ctx.createGain());
             autoPad.gain.value = window.dbToLinearDeckB(padDb);
+            if (window.videoDeckV131 && ctx === window.videoDeckV131.ctx) {
+                window.videoDeckV131._liveAutoPadNode = autoPad;
+            }
             var softClipper = window.createSoftClipWaveShaperDeckB(ctx, bucket);
             cur.connect(autoPad);
             autoPad.connect(softClipper);
             cur = softClipper;
+        } else if (window.videoDeckV131 && ctx === window.videoDeckV131.ctx) {
+            window.videoDeckV131._liveAutoPadNode = null;
         }
 
         return cur;

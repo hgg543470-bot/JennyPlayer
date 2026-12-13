@@ -67,7 +67,7 @@ const vd = window.videoDeckV131;
 const vid = document.getElementById('jennyVideoElV130');
 if (!vd.ctx) {
 const AC = window.AudioContext || window.webkitAudioContext;
-vd.ctx = new AC({ latencyHint: 'interactive' });
+vd.ctx = new AC({ latencyHint: 'playback' });
 vd.inputMixer = vd.ctx.createGain();
 vd.htmlGain = vd.ctx.createGain(); vd.htmlGain.gain.value = 1.0; vd.htmlGain.connect(vd.inputMixer);
 vd.preAmpNode = vd.ctx.createGain(); vd.preAmpNode.gain.value = 0.6;

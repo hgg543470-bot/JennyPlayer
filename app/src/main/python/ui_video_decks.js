@@ -3933,7 +3933,8 @@
                 vd.directBypassGain.gain.value = st.dspBypass ? gainVal : 0.0;
             }
             if (vd.htmlGain && vd.htmlGain.gain && st.videoStreamModeV217 !== 'v_only') {
-                vd.htmlGain.gain.value = st.dspBypass ? 0.0 : (pct === 0 ? 0.0 : 1.0);
+                var ramPlayingNow = Boolean(vd.isStudioPlaying && vd.sourceNode);
+                vd.htmlGain.gain.value = (st.dspBypass || ramPlayingNow || pct === 0) ? 0.0 : 1.0;
             }
         }
     };

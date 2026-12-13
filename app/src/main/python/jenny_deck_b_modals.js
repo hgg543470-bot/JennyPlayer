@@ -405,6 +405,9 @@
         if (window.videoDeckV131 && window.videoDeckV131.eqNodes && window.videoDeckV131.eqNodes['band' + freq]) {
             window.videoDeckV131.eqNodes['band' + freq].gain.value = val;
         }
+        if (typeof window.calculateAutoMasterPadDbDeckB === 'function') {
+            window.calculateAutoMasterPadDbDeckB(cfg);
+        }
         try { localStorage.setItem('jenny_eq_deckB_v218', JSON.stringify(window._deckBEqV218)); } catch (e) {}
         if (typeof window.saveVideoConfigV131 === 'function') window.saveVideoConfigV131();
         if (typeof window.syncPersistentUserDataV218 === 'function') window.syncPersistentUserDataV218(false);

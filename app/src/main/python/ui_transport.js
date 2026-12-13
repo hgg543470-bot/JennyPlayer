@@ -1527,7 +1527,11 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             player.loop = false;
             if (deferHtmlSrcForXflacRam) {
                 window._internalPauseGuardV239 = true;
-                try { player.pause(); } catch (e) {}
+                try {
+                    player.pause();
+                    player.removeAttribute('src');
+                    player.load();
+                } catch (e) {}
                 setTimeout(function() { window._internalPauseGuardV239 = false; }, 120);
             } else {
                 player.src = mediaUrl;
@@ -1556,17 +1560,35 @@ return _origHandleTrackPlayV130.apply(this, arguments);
         var abortCtrl = new AbortController();
         window._audioRamAbortCtrlV216 = abortCtrl;
 
-        window.stopXflacPreviewNodeV264 = function() {
+        window.stopXflacPreviewNodeV264 = function(smoothCrossfade) {
             if (window._xflacPreviewUiTimerV264) {
                 clearInterval(window._xflacPreviewUiTimerV264);
                 window._xflacPreviewUiTimerV264 = null;
             }
             if (window._xflacPreviewNodeV264) {
                 var pn = window._xflacPreviewNodeV264;
+                var pg = window._xflacPreviewGainV264;
                 window._xflacPreviewNodeV264 = null;
-                try { pn.onended = null; pn.stop(0); pn.disconnect(); } catch (e) {}
+                window._xflacPreviewGainV264 = null;
                 if (window._activeBufferSourcesV71 && typeof window._activeBufferSourcesV71.delete === 'function') {
                     window._activeBufferSourcesV71.delete(pn);
+                }
+                try { pn.onended = null; } catch (e) {}
+                if (smoothCrossfade && pg && pg.gain && window.audioCtx) {
+                    try {
+                        var nowC = window.audioCtx.currentTime;
+                        pg.gain.cancelScheduledValues(nowC);
+                        pg.gain.setValueAtTime(pg.gain.value, nowC);
+                        pg.gain.linearRampToValueAtTime(0.0001, nowC + 0.018);
+                        pn.stop(nowC + 0.020);
+                        setTimeout(function() {
+                            try { pn.disconnect(); pg.disconnect(); } catch (e) {}
+                        }, 35);
+                    } catch (e) {
+                        try { pn.stop(0); pn.disconnect(); } catch (e2) {}
+                    }
+                } else {
+                    try { pn.stop(0); pn.disconnect(); if (pg) pg.disconnect(); } catch (e) {}
                 }
             }
             window._xflacPreviewStartCtxTimeV264 = 0;
@@ -1614,6 +1636,12 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                         var bytesPerSample = bits >> 3;
                         var bytesPerFrame = numCh * bytesPerSample;
                         var totalFrames = Math.floor(totalPcmBytes / bytesPerFrame);
+                        // Для огромных треков (> 15 минут, например 2-часовых подкастов .xflac) не читаем 1.2 ГБ одним циклом,
+                        // а сразу передаём управление кусковому загрузчику decodeHugeTrackToRamV71 (по 30 сек в фоне без ожидания)!
+                        if (totalFrames > sRate * 900) {
+                            try { reader.cancel(); } catch (eCancel) {}
+                            throw new Error('HUGE_XFLAC_CHUNKED:' + (totalFrames / sRate));
+                        }
                         if (totalFrames > 0) {
                             var stride = 1;
                             var outFrames = totalFrames;
@@ -1762,16 +1790,25 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                     if (!pResp.ok || mySeq !== window._audioTrackLoadSeqV216 || window.studioBuffer || window._userPausedV75_2) return;
                     var prevBuf = await decodeWholeXflacWavResponseV262(pResp, window.audioCtx);
                     if (!prevBuf || mySeq !== window._audioTrackLoadSeqV216 || window.studioBuffer || window._userPausedV75_2) return;
-                    window.stopXflacPreviewNodeV264();
+                    window.stopXflacPreviewNodeV264(false);
+                    var gKeyPrev = (window.appConfig && window.appConfig.gearKeyV66) || 'jbuf-lock';
+                    var tensionPrev = (window.appConfig && window.appConfig.hoseTensionPct !== undefined) ? window.appConfig.hoseTensionPct : 100;
+                    var playPrevBuf = (gKeyPrev === 'jbuf-lock' && Math.abs(targetSpeed - 1.0) > 0.003 && typeof window.buildElasticHoseBufferV46 === 'function')
+                        ? window.buildElasticHoseBufferV46(prevBuf, targetSpeed, tensionPrev)
+                        : prevBuf;
                     var pNode = window.audioCtx.createBufferSource();
-                    pNode.buffer = prevBuf;
-                    pNode.playbackRate.value = Math.max(0.1, Math.min(16.0, targetSpeed));
-                    pNode.connect(window.inputMixer);
+                    var pGain = window.audioCtx.createGain();
+                    pGain.gain.value = 1.0;
+                    pNode.buffer = playPrevBuf || prevBuf;
+                    pNode.playbackRate.value = (playPrevBuf && playPrevBuf !== prevBuf) ? 1.0 : Math.max(0.1, Math.min(16.0, targetSpeed));
+                    pNode.connect(pGain);
+                    pGain.connect(window.inputMixer);
                     if (window._activeBufferSourcesV71 && typeof window._activeBufferSourcesV71.add === 'function') {
                         window._activeBufferSourcesV71.add(pNode);
                     }
                     var startCtx = window.audioCtx.currentTime;
                     window._xflacPreviewNodeV264 = pNode;
+                    window._xflacPreviewGainV264 = pGain;
                     window._xflacPreviewStartCtxTimeV264 = startCtx;
                     window._studioClockV74_1 = {
                         active: true,
@@ -1818,7 +1855,9 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 }
                 if (mySeq !== window._audioTrackLoadSeqV216 || window.currentPlayingTrack !== filename) return;
 
-                if (isXflac) {
+                if (isXflac && (initDur > 900 || metaCheck.size > 65 * 1024 * 1024)) {
+                    decodedBuffer = await window.decodeHugeTrackToRamV71(filename, titleEl, player, metaCheck);
+                } else if (isXflac) {
                     try {
                         var xResp = await fetch('/api/media/' + encodeURIComponent(filename), { signal: abortCtrl.signal });
                         if (xResp.ok) {
@@ -1885,9 +1924,9 @@ return _origHandleTrackPlayV130.apply(this, arguments);
 
             if (window.appConfig && window.appConfig.opt_autoRms && typeof window.computeBufferAutoGain === 'function') {
                 window.computeBufferAutoGain(decodedBuffer, window.appConfig.val_autoRms);
-            }
-            if (typeof window.buildAudioGraph === 'function') {
-                window.buildAudioGraph(true);
+                if (typeof window.buildAudioGraph === 'function') {
+                    window.buildAudioGraph(false);
+                }
             }
             if (typeof window.loadTrackReversibleDataV67 === 'function') {
                 window.loadTrackReversibleDataV67(filename, decodedBuffer);
@@ -1898,18 +1937,18 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 window.reversedStudioBuffer = await window.cloneAndReverseBuffer(decodedBuffer);
             }
             if (mySeq !== window._audioTrackLoadSeqV216 || window.currentPlayingTrack !== filename) {
-                window.stopXflacPreviewNodeV264();
+                window.stopXflacPreviewNodeV264(false);
                 return;
             }
 
-            // Вычисляем точную секунду эстафеты от превью к полному RAM-буферу (ПОСЛЕ сборки реверса — 0 мс пауз и прыжков!)
+            // Вычисляем точную секунду эстафеты от превью к полному RAM-буферу с мягким 18мс кроссфейдом (0% треска и рассинхрона!)
             var handoffSec = 0;
             if (window._xflacPreviewNodeV264 && window._xflacPreviewStartCtxTimeV264 && window.audioCtx) {
                 handoffSec = Math.max(0, (window.audioCtx.currentTime - window._xflacPreviewStartCtxTimeV264) * targetSpeed);
             } else if (player && isFinite(player.currentTime) && player.currentTime > 0) {
                 handoffSec = player.currentTime;
             }
-            window.stopXflacPreviewNodeV264();
+            window.stopXflacPreviewNodeV264(true);
 
             window.studioBuffer = decodedBuffer;
             if (handoffSec >= decodedBuffer.duration) handoffSec = 0;

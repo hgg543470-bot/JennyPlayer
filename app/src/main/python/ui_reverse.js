@@ -2062,7 +2062,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
             ? window.studioBuffer.duration
             : ((player && isFinite(player.duration) && player.duration > 0) ? player.duration : 999999);
 
-        if (window.isStudioPlaying && window.studioSourceNode && clk && clk.active && window.audioCtx && !window._userPausedV75_2) {
+        if (((window.isStudioPlaying && window.studioSourceNode) || window._xflacPreviewNodeV264) && clk && clk.active && window.audioCtx && !window._userPausedV75_2) {
             var spd = clk.speed || ((typeof window.getActiveTargetSpeedV59 === 'function') ? window.getActiveTargetSpeedV59() : 1.0);
             var elapsedCtx = Math.max(0, window.audioCtx.currentTime - clk.startCtxTime);
             var est = clk.startTrackSec + elapsedCtx * spd;
@@ -2195,7 +2195,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                 invalidateDeckAHoseCacheV370();
                 if (audioBuf._loadedCountV72 === 1 && window.appConfig && window.appConfig.opt_autoRms) {
                     window.computeBufferAutoGain(audioBuf, window.appConfig.val_autoRms);
-                    if (typeof window.buildAudioGraph === 'function') window.buildAudioGraph(true);
+                    if (typeof window.buildAudioGraph === 'function') window.buildAudioGraph(false);
                 }
                 return true;
             } catch (err) {
@@ -2212,6 +2212,13 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
         if (window.currentPlayingTrack !== filename) return null;
 
         if (pieceMap[firstPiece] === 2) {
+            if (typeof window.stopXflacPreviewNodeV264 === 'function' && window._xflacPreviewNodeV264) {
+                var hSec = (window._xflacPreviewStartCtxTimeV264 && window.audioCtx)
+                    ? Math.max(0, (window.audioCtx.currentTime - window._xflacPreviewStartCtxTimeV264) * ((window._studioClockV74_1 && window._studioClockV74_1.speed) || 1.0))
+                    : 0;
+                window.stopXflacPreviewNodeV264(true);
+                window._pendingSeekTargetV75 = { sec: hSec, ts: performance.now() };
+            }
             window.studioBuffer = audioBuf;
             if (titleEl && window.currentPlayingTrack === filename) {
                 titleEl.innerText = 'RAM 🚀 (' + audioBuf._loadedCountV72 + '/' + numPieces + '): ' + filename;

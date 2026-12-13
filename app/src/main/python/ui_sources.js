@@ -5838,28 +5838,30 @@ window.stopAllExternalStreamsV97 = function() {
         window.fetchAndRenderYtProgressStateV259();
     }, 900);
 
-    window.saveYtItemAsXflacV252 = async function(idx, btnEl) {
-        var st = window._ytStudioStateV252;
-        var item = (st.results || [])[idx] || window._lastYtTrackMetaV252;
-        if (!item || !item.id) {
-            if (typeof window.showToast === 'function') window.showToast('Сначала выберите трек YouTube');
-            return;
-        }
-        var bId = 'ytXflacBtnV252_' + idx;
+    window.executeYtAudioSaveWithFormatV264 = async function(item, audioFmt, xflacMode, btnEl, idx) {
+        if (!item || !item.id) return;
+        var bId = 'ytXflacBtnV252_' + (idx !== undefined ? idx : 0);
         if (btnEl) {
             btnEl.id = bId;
             btnEl.disabled = true;
             btnEl.innerText = '⏳ 1%...';
         }
-        window.startYtDownloadProgressPollV256(bId, '💾 В .xFLAC', item.title || item.id);
+        var fmtLabel = (audioFmt === 'flac') ? '.FLAC' : ((audioFmt === 'wav') ? '.WAV' : ((audioFmt === 'm4a') ? '.M4A' : '.xFLAC'));
+        window.startYtDownloadProgressPollV256(bId, '💾 В ' + fmtLabel, item.title || item.id);
         if (typeof window.showToast === 'function') {
-            window.showToast('⏳ Скачивание и упаковка в .xFLAC: ' + (item.title || item.id));
+            window.showToast('⏳ Скачивание полного трека в ' + fmtLabel + ': ' + (item.title || item.id));
         }
         try {
             var r = await fetch('/api/youtube/save_xflac', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: item.id, title: item.title, channel: item.channel })
+                body: JSON.stringify({
+                    id: item.id,
+                    title: item.title,
+                    channel: item.channel,
+                    audio_format: audioFmt || 'xflac',
+                    xflac_mode: (typeof xflacMode === 'number') ? xflacMode : 0
+                })
             });
             var j = await r.json();
             if (j.status === 'ok') {
@@ -5872,7 +5874,7 @@ window.stopAllExternalStreamsV97 = function() {
                     window.fetchData();
                 }
             } else {
-                if (typeof window.showToast === 'function') window.showToast('❌ Ошибка .xFLAC: ' + (j.error || 'неизвестно'));
+                if (typeof window.showToast === 'function') window.showToast('❌ Ошибка ' + fmtLabel + ': ' + (j.error || 'неизвестно'));
             }
         } catch (e) {
             if (typeof window.showToast === 'function') window.showToast('❌ Ошибка: ' + (e.message || e));
@@ -5885,9 +5887,88 @@ window.stopAllExternalStreamsV97 = function() {
         }
     };
 
+    window.executeYtVideoSaveWithHeightV264 = async function(item, prefH, btnEl, idx) {
+        if (!item || !item.id) return;
+        var hVal = parseInt(prefH, 10) || 2160;
+        var bId = 'ytMp4BtnV252_' + (idx !== undefined ? idx : 0);
+        if (btnEl) btnEl.id = bId;
+        window.startYtDownloadProgressPollV256(bId, '📹 MP4', item.title || item.id);
+        try {
+            if (typeof window.downloadYoutubeVideoV230 === 'function') {
+                await window.downloadYoutubeVideoV230(item.id, item.title, hVal, btnEl);
+            }
+        } finally {
+            window.stopYtDownloadProgressPollV256();
+        }
+    };
+
+    window.openYtSmartDownloadDialogV264 = function(item, initialKind, btnEl, idx) {
+        if (!item || !item.id) return;
+        var oldM = document.getElementById('jennySmartYtDlModalV264');
+        if (oldM) oldM.remove();
+
+        window._smartDlTargetItemV264 = item;
+        window._smartDlTargetBtnV264 = btnEl || null;
+        window._smartDlTargetIdxV264 = (idx !== undefined) ? idx : 0;
+
+        var m = document.createElement('div');
+        m.id = 'jennySmartYtDlModalV264';
+        m.className = 'jenny-modal-backdrop-v71';
+        m.style.zIndex = '2147483645';
+        m.onclick = function(e) { if (e.target === m) m.remove(); };
+
+        var safeTitle = String(item.title || item.id || 'YouTube').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        var isVidMode = (initialKind === 'video');
+
+        m.innerHTML =
+            '<div class="jenny-modal-card-v71" onclick="event.stopPropagation()" style="max-width:410px;border:1.5px solid ' + (isVidMode ? '#3fb950' : '#a371f7') + ';">' +
+                '<div class="jenny-modal-hdr-v71">' +
+                    '<span style="color:' + (isVidMode ? '#3fb950' : '#d2a8ff') + ';font-weight:900;">' +
+                        (isVidMode ? '🎬 Скачать полное ВИДЕО (.MP4)' : '🎵 Скачать полный ЗВУК (100% трека)') +
+                    '</span>' +
+                    '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove()" style="background:transparent;border:none;color:#8b949e;font-size:16px;">✖</button>' +
+                '</div>' +
+                '<div class="jenny-modal-body-v71" style="gap:8px;">' +
+                    '<div style="font-size:12px;color:#e6edf3;font-weight:800;background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:8px 10px;word-break:break-word;">' +
+                        safeTitle +
+                    '</div>' +
+                    '<div style="font-size:11.5px;color:#58a6ff;font-weight:800;">🎬 Скачать ВИДЕО со звуком (.MP4 в папку Видео):</div>' +
+                    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtVideoSaveWithHeightV264(window._smartDlTargetItemV264,2160,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="grid-column:span 2;padding:10px;border-radius:8px;border:1px solid #3fb950;background:linear-gradient(135deg,#238636,#2ea043);color:#fff;font-weight:900;font-size:12.5px;cursor:pointer;">🔥 2160p / 1080p (Авто-Макс Качество MP4)</button>' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtVideoSaveWithHeightV264(window._smartDlTargetItemV264,1080,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="padding:8px;border-radius:8px;border:1px solid #3fb950;background:rgba(46,160,67,0.18);color:#7ee787;font-weight:800;font-size:12px;cursor:pointer;">💎 1080p Full HD</button>' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtVideoSaveWithHeightV264(window._smartDlTargetItemV264,720,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="padding:8px;border-radius:8px;border:1px solid #58a6ff;background:rgba(56,139,253,0.18);color:#79c0ff;font-weight:800;font-size:12px;cursor:pointer;">⚡ 720p HD</button>' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtVideoSaveWithHeightV264(window._smartDlTargetItemV264,480,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="padding:8px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#c9d1d9;font-weight:700;font-size:11.5px;cursor:pointer;">📱 480p Стандарт</button>' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtVideoSaveWithHeightV264(window._smartDlTargetItemV264,360,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="padding:8px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#8b949e;font-weight:700;font-size:11.5px;cursor:pointer;">🪶 360p Лёгкий</button>' +
+                    '</div>' +
+                    '<div style="border-top:1px solid #262c36;margin-top:2px;padding-top:6px;font-size:11.5px;color:#d2a8ff;font-weight:800;">🎵 Скачать ТОЛЬКО ЗВУК (100% длительности в Плеер):</div>' +
+                    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtAudioSaveWithFormatV264(window._smartDlTargetItemV264,\'xflac\',0,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="padding:9px 7px;border-radius:8px;border:1px solid #a371f7;background:linear-gradient(135deg,#6e38c5,#8957e5);color:#fff;font-weight:900;font-size:11.5px;cursor:pointer;">🧬 .xFLAC (1:1 Lossless)</button>' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtAudioSaveWithFormatV264(window._smartDlTargetItemV264,\'xflac\',15,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="padding:9px 7px;border-radius:8px;border:1px solid #a371f7;background:rgba(163,113,247,0.22);color:#e2c5ff;font-weight:800;font-size:11.5px;cursor:pointer;">🔥 .xFLAC Ultra (Сжатый)</button>' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtAudioSaveWithFormatV264(window._smartDlTargetItemV264,\'flac\',0,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="padding:8px 7px;border-radius:8px;border:1px solid #58a6ff;background:rgba(56,139,253,0.18);color:#79c0ff;font-weight:800;font-size:11.5px;cursor:pointer;">💎 Чистый .FLAC</button>' +
+                        '<button type="button" onclick="document.getElementById(\'jennySmartYtDlModalV264\')?.remove();window.executeYtAudioSaveWithFormatV264(window._smartDlTargetItemV264,\'wav\',0,window._smartDlTargetBtnV264,window._smartDlTargetIdxV264);" style="padding:8px 7px;border-radius:8px;border:1px solid #e3b341;background:rgba(227,179,65,0.16);color:#f2cc60;font-weight:800;font-size:11.5px;cursor:pointer;">💿 Чистый .WAV (PCM)</button>' +
+                    '</div>' +
+                '</div>' +
+            '</div>';
+        document.body.appendChild(m);
+    };
+
+    window.saveYtItemAsXflacV252 = async function(idx, btnEl, directNoDialog) {
+        var st = window._ytStudioStateV252;
+        var item = (st.results || [])[idx] || window._lastYtTrackMetaV252;
+        if (!item || !item.id) {
+            if (typeof window.showToast === 'function') window.showToast('Сначала выберите трек YouTube');
+            return;
+        }
+        if (!directNoDialog && document.visibilityState === 'visible') {
+            window.openYtSmartDownloadDialogV264(item, 'audio', btnEl, idx);
+            return;
+        }
+        return window.executeYtAudioSaveWithFormatV264(item, 'xflac', 0, btnEl, idx);
+    };
+
     window.openYtItemInDeckBV252 = async function(idx, btnEl) {
         var st = window._ytStudioStateV252;
-        var item = (st.results || [])[idx];
+        var item = (st.results || [])[idx] || window._lastYtTrackMetaV252;
         if (!item || !item.id) return;
         var prefH = 2160; // Авто-Видео: лучшее доступное качество
         var bId = 'ytDeckBBtnV252_' + idx;
@@ -5902,21 +5983,15 @@ window.stopAllExternalStreamsV97 = function() {
         }
     };
 
-    window.downloadYtItemMp4V252 = async function(idx, btnEl) {
+    window.downloadYtItemMp4V252 = async function(idx, btnEl, directNoDialog) {
         var st = window._ytStudioStateV252;
-        var item = (st.results || [])[idx];
+        var item = (st.results || [])[idx] || window._lastYtTrackMetaV252;
         if (!item || !item.id) return;
-        var prefH = 2160; // Авто-Видео: лучшее доступное качество
-        var bId = 'ytMp4BtnV252_' + idx;
-        if (btnEl) btnEl.id = bId;
-        window.startYtDownloadProgressPollV256(bId, '📹 MP4', item.title || item.id);
-        try {
-            if (typeof window.downloadYoutubeVideoV230 === 'function') {
-                await window.downloadYoutubeVideoV230(item.id, item.title, prefH, btnEl);
-            }
-        } finally {
-            window.stopYtDownloadProgressPollV256();
+        if (!directNoDialog && document.visibilityState === 'visible') {
+            window.openYtSmartDownloadDialogV264(item, 'video', btnEl, idx);
+            return;
         }
+        return window.executeYtVideoSaveWithHeightV264(item, 2160, btnEl, idx);
     };
 
     window.openYoutubeStudioModalV230 = function(initialMode) {
