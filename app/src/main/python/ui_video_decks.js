@@ -7669,10 +7669,13 @@
             setTimeout(function() { window._internalSeekSyncGuardV370 = false; }, 60);
         }
 
-        // Если трек ещё докачивается по кускам, даём приоритет куску под новой точкой перемотки!
+        // Если трек ещё докачивается по кускам, мгновенно загружаем кусок под новой точкой перемотки!
         if (window.studioBuffer && window.studioBuffer._pieceMapV72 && !window.studioBuffer._allPiecesLoadedV72) {
-            if (typeof _origPrioritizePieceV370 === 'function') {
-                try { _origPrioritizePieceV370(); } catch (e) {}
+            if (typeof window.triggerUrgentDeckAPieceAtSecV264 === 'function') {
+                try { window.triggerUrgentDeckAPieceAtSecV264(cleanSec); } catch (e) {}
+            }
+            if (typeof window.prioritizeRamPieceAtCursorV72 === 'function') {
+                try { window.prioritizeRamPieceAtCursorV72(); } catch (e) {}
             }
         }
 

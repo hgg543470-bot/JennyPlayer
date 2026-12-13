@@ -6103,7 +6103,7 @@ window.stopAllExternalStreamsV97 = function() {
         '</svg>';
 
     window._spacesStudioStateV264 = {
-        activeMirror: 'https://spcs.me',
+        activeMirror: 'https://spaces.im',
         pingMs: 0,
         mirrors: [],
         customMirrors: [],
@@ -6300,19 +6300,20 @@ window.stopAllExternalStreamsV97 = function() {
 
     window.navigateSpacesFrameV264 = function(urlOrPath, pushHist) {
         var st = window._spacesStudioStateV264;
+        st.useProxy = true; // Все живые зеркала Spaces отдают X-Frame-Options: deny, поэтому внутри iframe всегда используем прокси на :8083!
         var raw = String(urlOrPath || '/').trim() || '/';
         if (!raw.startsWith('http://') && !raw.startsWith('https://') && !raw.startsWith('/')) {
-            // Если ввели домен зеркала (например world82.spcs.bio или spaces.im) — делаем его активным зеркалом и переходим!
-            if (/^(world\d*\.)?(spcs|spaces)\.[a-z]{2,6}/i.test(raw)) {
+            // Если ввели домен зеркала (например spaces.im, spaces-social.net или world82.spcs.bio) — делаем его активным зеркалом и переходим!
+            if (/^(world\d*\.)?(spcs|spaces[-.])[a-z0-9.-]+/i.test(raw)) {
                 raw = 'https://' + raw;
             } else {
-                raw = (st.activeMirror || 'https://world82.spcs.bio') + '/search/?q=' + encodeURIComponent(raw);
+                raw = (st.activeMirror || 'https://spaces.im') + '/search/?q=' + encodeURIComponent(raw);
             }
         }
         if (raw.startsWith('http://') || raw.startsWith('https://')) {
             try {
                 var uObj = new URL(raw);
-                if (/(spcs|spaces)\./i.test(uObj.hostname)) {
+                if (/(spcs|spaces[-.])/i.test(uObj.hostname)) {
                     var newOrigin = uObj.protocol + '//' + uObj.host;
                     if (newOrigin !== st.activeMirror) {
                         st.activeMirror = newOrigin;
@@ -6337,12 +6338,10 @@ window.stopAllExternalStreamsV97 = function() {
         if (inp) inp.value = raw;
         var ifr = document.getElementById('jennySpacesIframeV264');
         if (!ifr) return;
-        if (st.useProxy) {
-            ifr.src = '/api/spaces/proxy?u=' + encodeURIComponent(raw) + '&_t=' + Date.now();
-        } else {
-            var directU = raw.startsWith('http') ? raw : ((st.activeMirror || 'https://spcs.me') + (raw.startsWith('/') ? raw : ('/' + raw)));
-            ifr.src = directU;
-        }
+        var proxyRel = '/api/spaces/proxy?u=' + encodeURIComponent(raw) + '&_t=' + Date.now();
+        ifr.src = (typeof window.routeJennyApiUrlV238 === 'function')
+            ? window.routeJennyApiUrlV238(proxyRel)
+            : proxyRel;
     };
 
     window.spacesHistoryStepV264 = function(delta) {
@@ -6429,16 +6428,12 @@ window.stopAllExternalStreamsV97 = function() {
         if (!box) return;
         var st = window._spacesStudioStateV264;
         var defaults = [
-            'https://spcs.me',
             'https://spaces.im',
-            'https://spcs.bio',
-            'https://spcs.world',
-            'https://spaces.ru',
-            'https://world.spcs.bio',
-            'https://world.spaces.ru',
-            'https://spcs.life',
+            'https://spaces-social.net',
+            'https://world82.spcs.bio',
+            'https://spcs.me',
             'https://spcs.top',
-            'https://spaces.pe'
+            'https://spaces.ru'
         ];
         var knownMap = {};
         (st.mirrors || []).forEach(function(m) {
@@ -6597,7 +6592,7 @@ window.stopAllExternalStreamsV97 = function() {
                         '</div>' +
                     '</div>' +
                     '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">' +
-                        '<button type="button" id="spacesMirrorBadgeV264" onclick="var d=document.getElementById(\'spacesMirrorsDropBoxV264\');if(d){var openNow=d.style.display!==\'flex\';d.style.display=openNow?\'flex\':\'none\';if(openNow){window.renderSpacesMirrorDropdownListV264();window.loadSpacesBridgeConfigUIV264();}}" style="padding:5px 8px;border-radius:7px;border:1px solid #39c5cf;background:rgba(57,197,207,0.16);color:#39c5cf;font-size:10.5px;font-weight:800;cursor:pointer;">🟢 spcs.me ▾</button>' +
+                        '<button type="button" id="spacesMirrorBadgeV264" onclick="var d=document.getElementById(\'spacesMirrorsDropBoxV264\');if(d){var openNow=d.style.display!==\'flex\';d.style.display=openNow?\'flex\':\'none\';if(openNow){window.renderSpacesMirrorDropdownListV264();window.loadSpacesBridgeConfigUIV264();}}" style="padding:5px 8px;border-radius:7px;border:1px solid #39c5cf;background:rgba(57,197,207,0.16);color:#39c5cf;font-size:10.5px;font-weight:800;cursor:pointer;">🟢 spaces.im ▾</button>' +
                         '<button type="button" onclick="window.scanSpacesMirrorsV264(true)" title="Быстрый авто-поиск живого зеркала world.. / spcs" style="padding:5px 8px;border-radius:7px;border:1px solid #3fb950;background:rgba(63,185,80,0.18);color:#7ee787;font-size:10.5px;font-weight:800;cursor:pointer;">🔄 Зеркало</button>' +
                         '<button type="button" onclick="document.getElementById(\'jennySpacesStudioModalV264\').style.setProperty(\'display\',\'none\',\'important\')" style="padding:5px 9px;border-radius:7px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;font-size:12px;font-weight:800;cursor:pointer;">✕</button>' +
                     '</div>' +
@@ -6641,7 +6636,7 @@ window.stopAllExternalStreamsV97 = function() {
                         '<button type="button" onclick="window.navigateSpacesFrameV264(\'/music/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(63,185,80,0.45);background:rgba(63,185,80,0.12);color:#7ee787;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🎵 Музыка</button>' +
                         '<button type="button" onclick="window.navigateSpacesFrameV264(\'/video/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(255,123,114,0.45);background:rgba(255,123,114,0.12);color:#ffa198;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🎬 Видео</button>' +
                         '<button type="button" onclick="window.navigateSpacesFrameV264(\'/sz/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(163,113,247,0.45);background:rgba(163,113,247,0.12);color:#d2a8ff;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">📁 Файлы</button>' +
-                        '<button type="button" id="btnSpacesProxyModeV264" onclick="window._spacesStudioStateV264.useProxy=!window._spacesStudioStateV264.useProxy;this.innerText=window._spacesStudioStateV264.useProxy?\'🛡️ Прокси\':\'🌐 Прямой\';window.navigateSpacesFrameV264(window._spacesStudioStateV264.currentUrl,false);" style="padding:4px 7px;border-radius:6px;border:1px solid #39c5cf;background:rgba(57,197,207,0.14);color:#39c5cf;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🛡️ Прокси</button>' +
+                        '<button type="button" id="btnSpacesProxyModeV264" onclick="window.navigateSpacesFrameV264(window._spacesStudioStateV264.currentUrl||\'/\',false);" title="Обновить текущую страницу через прокси :8083" style="padding:4px 7px;border-radius:6px;border:1px solid #39c5cf;background:rgba(57,197,207,0.14);color:#39c5cf;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🛡️ Прокси :8083</button>' +
                     '</div>' +
                 '</div>' +
 

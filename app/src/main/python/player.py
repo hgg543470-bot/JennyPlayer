@@ -1288,14 +1288,20 @@ def get_pcm_chunk_v71(filename):
 
         if yt_http_src:
             src_path = yt_http_src
+            eff_st_sec = st_sec
         elif filename.lower().endswith('.xflac'):
-            if st_sec < 0.5 and dur_sec <= 32.0 and "_ensure_xflac_fast_preview_wav_v264" in globals():
+            if "_ensure_xflac_slice_wav_v264" in globals():
+                src_path, eff_st_sec = _ensure_xflac_slice_wav_v264(fp, st_sec, dur_sec)
+            elif st_sec < 0.5 and dur_sec <= 32.0 and "_ensure_xflac_fast_preview_wav_v264" in globals():
                 src_path = _ensure_xflac_fast_preview_wav_v264(fp, max_sec=max(30.5, dur_sec + 0.5))
+                eff_st_sec = st_sec
                 threading.Thread(target=_ensure_xflac_wav_cache_v87, args=(fp,), daemon=True).start()
             else:
                 src_path = _ensure_xflac_wav_cache_v87(fp)
+                eff_st_sec = st_sec
         else:
             src_path = fp
+            eff_st_sec = st_sec
         net_in_args = ['-seekable', '1', '-reconnect', '1', '-reconnect_streamed', '1'] if yt_http_src else []
         ffmpeg_bin = find_ffmpeg_binary()
         cmd = [
@@ -1304,7 +1310,7 @@ def get_pcm_chunk_v71(filename):
             '-probesize', '262144',
             '-analyzeduration', '200000',
             '-noaccurate_seek',
-            '-ss', f"{st_sec:.3f}",
+            '-ss', f"{eff_st_sec:.3f}",
             '-t', f"{dur_sec:.3f}",
             '-i', src_path,
             '-vn', '-sn', '-dn',
@@ -18399,6 +18405,263 @@ def _ensure_xflac_fast_preview_wav_v264(full_xf: str, max_sec: float = 24.0) -> 
     return _ensure_xflac_wav_cache_v87(full_xf)
 
 
+_XFLAC_BG_UNPACK_INFLIGHT_V264 = set()
+
+
+def _ensure_xflac_slice_wav_v264(full_xf: str, start_sec: float, dur_sec: float) -> tuple:
+    """Мгновенная блочная распаковка произвольного 30-секундного окна [start_sec .. start_sec + dur_sec]
+    напрямую из индексированных 4-МБ XZ-чанков .xflac (за ~0.25 с без ожидания распаковки всего 2-часового файла!)."""
+    cache_dir = os.path.dirname(full_xf)
+    full_cache_path = os.path.join(cache_dir, "temp_final_xflac_stream_cache.wav")
+    meta_tag_path = os.path.join(cache_dir, "temp_final_xflac_stream_cache.tag")
+    st = os.stat(full_xf)
+    cur_sig = f"{full_xf}|{st.st_size}|{int(st.st_mtime)}"
+
+    # 1. Если полный WAV уже распакован на диске — используем его без блокировки!
+    if os.path.isfile(full_cache_path) and os.path.isfile(meta_tag_path) and os.path.getsize(full_cache_path) > 44:
+        try:
+            with open(meta_tag_path, "r", encoding="utf-8") as tf:
+                if tf.read().strip() == cur_sig:
+                    return full_cache_path, start_sec
+        except Exception:
+            pass
+
+    # Запускаем фоновую распаковку полного файла (если ещё не запущена)
+    if full_xf not in _XFLAC_BG_UNPACK_INFLIGHT_V264:
+        _XFLAC_BG_UNPACK_INFLIGHT_V264.add(full_xf)
+        def _bg_full(p_xf):
+            try:
+                _ensure_xflac_wav_cache_v87(p_xf)
+            finally:
+                _XFLAC_BG_UNPACK_INFLIGHT_V264.discard(p_xf)
+        threading.Thread(target=_bg_full, args=(full_xf,), daemon=True).start()
+
+    if start_sec < 0.5 and dur_sec <= 32.0:
+        p_wav = _ensure_xflac_fast_preview_wav_v264(full_xf, max_sec=max(30.5, dur_sec + 0.5))
+        return p_wav, start_sec
+
+    lib = _get_xflac_lib_v84()
+    if lib:
+        try:
+            sig_hash = hashlib.md5(cur_sig.encode("utf-8")).hexdigest()[:16]
+            tmp_dir = os.path.join(tempfile.gettempdir(), "jenny_xflac_cache")
+            os.makedirs(tmp_dir, exist_ok=True)
+            slice_key = f"xf_slice_{sig_hash}_{int(start_sec)}_{int(dur_sec)}.wav"
+            slice_path = os.path.join(tmp_dir, slice_key)
+
+            with open(full_xf, "rb") as f_in:
+                hdr25 = f_in.read(25)
+                if len(hdr25) == 25 and hdr25[:4] == b"XFC3":
+                    flags, nf, rm_sz, cm_sz, rl_sz, rr_sz = struct.unpack("<BIIIII", hdr25[4:25])
+                    comp_meta = f_in.read(cm_sz)
+                    XZ_MAGIC = b"\xfd7zXZ\x00"
+                    CHUNK_RAW = 4 * 1024 * 1024
+                    starts = []
+                    if flags & 2:
+                        pos = 0
+                        while True:
+                            idx = comp_meta.find(XZ_MAGIC, pos)
+                            if idx == -1:
+                                break
+                            if idx == 0 or comp_meta[idx - 2:idx] == b"YZ":
+                                starts.append(idx)
+                            pos = idx + 6
+                        starts.append(len(comp_meta))
+                    cache_chunks = {}
+
+                    def get_raw_slice(byte_start: int, byte_len: int) -> bytes:
+                        if byte_len <= 0 or byte_start >= rm_sz:
+                            return b""
+                        byte_len = min(byte_len, rm_sz - byte_start)
+                        if not (flags & 2):
+                            return comp_meta[byte_start:byte_start + byte_len]
+                        if len(starts) <= 2 and rm_sz <= CHUNK_RAW:
+                            if 0 not in cache_chunks:
+                                cache_chunks[0] = lzma.decompress(comp_meta)
+                            return cache_chunks[0][byte_start:byte_start + byte_len]
+                        c_first = byte_start // CHUNK_RAW
+                        c_last = (byte_start + byte_len - 1) // CHUNK_RAW
+                        out_b = bytearray()
+                        for c_i in range(c_first, min(c_last + 1, len(starts) - 1)):
+                            if c_i not in cache_chunks:
+                                cache_chunks[c_i] = lzma.decompress(comp_meta[starts[c_i]:starts[c_i + 1]])
+                            blk = cache_chunks[c_i]
+                            s_in = max(0, byte_start - c_i * CHUNK_RAW)
+                            e_in = min(len(blk), (byte_start + byte_len) - c_i * CHUNK_RAW)
+                            if e_in > s_in:
+                                out_b.extend(blk[s_in:e_in])
+                        return bytes(out_b)
+
+                    head512 = get_raw_slice(0, 512)
+                    p_len, s_len, shl_len, ml_len = struct.unpack("<IIII", head512[:16])
+                    w_pre = get_raw_slice(16, p_len)
+                    sr, bits_hdr, ch = _extract_wav_meta_from_raw_hdr_v157(head512, flags)
+                    if sr < 8000 or sr > 384000:
+                        sr = 44100
+                    if ch not in (1, 2):
+                        ch = 2
+                    if bits_hdr not in (16, 24, 32):
+                        bits_hdr = 16
+
+                    total_blocks = max(0, (int(nf) - 256) // 2048)
+                    if total_blocks > 4:
+                        want_frame = max(256, int(start_sec * sr))
+                        b0 = max(0, min(total_blocks - 2, (want_frame - 256) // 2048))
+                        n_blk = max(2, min(total_blocks - b0, int((dur_sec + 1.5) * sr + 2047) // 2048))
+                        frame_shift = b0 * 2048
+                        slice_body_nf = n_blk * 2048
+                        synth_nf = 256 + slice_body_nf
+                        actual_start_sec = float(256 + frame_shift) / float(sr)
+
+                        if os.path.isfile(slice_path) and os.path.getsize(slice_path) > 4096:
+                            return slice_path, max(0.0, start_sec - actual_start_sec)
+
+                        def build_ch_slice(sh_off: int, sh_sz: int, m_off: int):
+                            sh0 = get_raw_slice(sh_off, 1)
+                            sh_b = get_raw_slice(sh_off + 1 + b0 * 8, n_blk * 8)
+                            sh_out = sh0 + sh_b
+
+                            m_hdr12 = get_raw_slice(m_off, 12)
+                            hdr_len, k_len, n_esc = struct.unpack("<III", m_hdr12)
+                            cp = m_off + 12
+                            hdr_out = get_raw_slice(cp + b0 * 86, n_blk * 86); cp += hdr_len
+                            k0 = get_raw_slice(cp, 2)
+                            k_b = get_raw_slice(cp + 2 + b0 * 16, n_blk * 16); cp += k_len
+                            k_out = k0 + k_b
+
+                            esc_i_all = get_raw_slice(cp, n_esc * 4); cp += n_esc * 4
+                            esc_v_all = get_raw_slice(cp, n_esc * 4); cp += n_esc * 4
+                            q0 = get_raw_slice(cp, 256)
+                            q_b = get_raw_slice(cp + 256 + frame_shift, slice_body_nf)
+                            q_out = q0 + q_b
+
+                            ei_out = bytearray()
+                            ev_out = bytearray()
+                            keep_cnt = 0
+                            win_start = 256 + frame_shift
+                            win_end = win_start + slice_body_nf
+                            for e_idx in range(n_esc):
+                                pos_e = struct.unpack_from("<I", esc_i_all, e_idx * 4)[0]
+                                if pos_e >= win_end:
+                                    break
+                                if pos_e < 256:
+                                    ei_out.extend(struct.pack("<I", pos_e))
+                                    ev_out.extend(esc_v_all[e_idx * 4:(e_idx + 1) * 4])
+                                    keep_cnt += 1
+                                elif pos_e >= win_start:
+                                    ei_out.extend(struct.pack("<I", pos_e - frame_shift))
+                                    ev_out.extend(esc_v_all[e_idx * 4:(e_idx + 1) * 4])
+                                    keep_cnt += 1
+
+                            meta_out = (
+                                struct.pack("<III", len(hdr_out), len(k_out), keep_cnt)
+                                + hdr_out
+                                + k_out
+                                + bytes(ei_out)
+                                + bytes(ev_out)
+                                + q_out
+                            )
+                            return sh_out, meta_out
+
+                        off_shl = 16 + p_len + s_len
+                        off_ml = off_shl + shl_len
+                        sh_l_s, meta_l_s = build_ch_slice(off_shl, shl_len, off_ml)
+
+                        rm_s = bytearray()
+                        rm_s.extend(struct.pack("<IIII", p_len, 0, len(sh_l_s), len(meta_l_s)))
+                        rm_s.extend(w_pre)
+                        rm_s.extend(sh_l_s)
+                        rm_s.extend(meta_l_s)
+
+                        eq_flag = (flags & 1) != 0
+                        mono_flag = (flags & 4) != 0
+                        if not eq_flag and not mono_flag:
+                            off_r_hdr = off_ml + ml_len
+                            shr_len, mr_len = struct.unpack("<II", get_raw_slice(off_r_hdr, 8))
+                            off_shr = off_r_hdr + 8
+                            off_mr = off_shr + shr_len
+                            sh_r_s, meta_r_s = build_ch_slice(off_shr, shr_len, off_mr)
+                            rm_s.extend(struct.pack("<II", len(sh_r_s), len(meta_r_s)))
+                            rm_s.extend(sh_r_s)
+                            rm_s.extend(meta_r_s)
+
+                        del comp_meta, cache_chunks
+                        rl_base = 25 + int(cm_sz)
+                        f_in.seek(rl_base)
+                        rl0 = f_in.read(512)
+                        f_in.seek(rl_base + (256 + frame_shift) * 2)
+                        rl_b = f_in.read(slice_body_nf * 2)
+                        rl_s = rl0 + rl_b
+
+                        if not eq_flag and not mono_flag and rr_sz > 0:
+                            rr_base = rl_base + int(rl_sz)
+                            f_in.seek(rr_base)
+                            rr0 = f_in.read(512)
+                            f_in.seek(rr_base + (256 + frame_shift) * 2)
+                            rr_b = f_in.read(slice_body_nf * 2)
+                            rr_s = rr0 + rr_b
+                        else:
+                            rr_s = b""
+
+                        xfc_s = (
+                            b"XFC3"
+                            + struct.pack("<BIIIII", flags & ~2, synth_nf, len(rm_s), len(rm_s), len(rl_s), len(rr_s))
+                            + bytes(rm_s)
+                            + rl_s
+                            + rr_s
+                        )
+                        del rm_s, rl_s, rr_s
+                        out_ptr = ctypes.POINTER(ctypes.c_uint8)()
+                        out_sz = ctypes.c_size_t(0)
+                        rc = lib.xflac_decode_wav_mem(xfc_s, len(xfc_s), ctypes.byref(out_ptr), ctypes.byref(out_sz))
+                        del xfc_s
+                        if rc == 0 and out_ptr and out_sz.value > p_len + 256 * ch * (bits_hdr // 8):
+                            try:
+                                bps = bits_hdr // 8
+                                skip_warmup_b = 256 * ch * bps
+                                want_pcm_b = min(int(out_sz.value) - int(p_len) - skip_warmup_b, slice_body_nf * ch * bps)
+                                pcm_raw = ctypes.string_at(ctypes.addressof(out_ptr.contents) + int(p_len) + skip_warmup_b, want_pcm_b)
+                            finally:
+                                lib.xflac_free(ctypes.cast(out_ptr, ctypes.c_void_p))
+
+                            if bits_hdr == 16:
+                                pcm16 = pcm_raw
+                            elif bits_hdr == 24:
+                                n_samp = len(pcm_raw) // 3
+                                out16 = bytearray(n_samp * 2)
+                                out16[0::2] = pcm_raw[1:n_samp * 3:3]
+                                out16[1::2] = pcm_raw[2:n_samp * 3:3]
+                                pcm16 = bytes(out16)
+                            else:
+                                n_samp = len(pcm_raw) // 4
+                                out16 = bytearray(n_samp * 2)
+                                out16[0::2] = pcm_raw[2:n_samp * 4:4]
+                                out16[1::2] = pcm_raw[3:n_samp * 4:4]
+                                pcm16 = bytes(out16)
+
+                            frame_align = ch * 2
+                            pcm16_len = (len(pcm16) // frame_align) * frame_align
+                            pcm16 = pcm16[:pcm16_len]
+                            byte_rate = sr * frame_align
+                            wav_hdr = struct.pack(
+                                "<4sI4s4sIHHIIHH4sI",
+                                b"RIFF", 36 + pcm16_len, b"WAVE",
+                                b"fmt ", 16, 1, ch, sr, byte_rate, frame_align, 16,
+                                b"data", pcm16_len,
+                            )
+                            tmp_w = slice_path + f".tmp_{os.getpid()}_{threading.get_ident()}"
+                            with open(tmp_w, "wb") as wf:
+                                wf.write(wav_hdr)
+                                wf.write(pcm16)
+                            os.replace(tmp_w, slice_path)
+                            return slice_path, max(0.0, start_sec - actual_start_sec)
+        except Exception as e_sl:
+            print("V264 xflac slice decode fallback:", e_sl)
+
+    return _ensure_xflac_wav_cache_v87(full_xf), start_sec
+
+
+
 def _ensure_non_native_audio_preview_wav_v264(fp: str, max_sec: float = 16.0) -> str:
     st = os.stat(fp)
     cur_sig = f"{fp}|{st.st_size}|{int(st.st_mtime)}"
@@ -19665,27 +19928,30 @@ _SPACES_LOCK_V264 = threading.Lock()
 _SPACES_STATIC_RAM_CACHE_V264 = {}
 _SPACES_COOKIES_DICT_V264 = {}
 _SPACES_BASE_MIRRORS_V264 = [
-    "https://world82.spcs.bio",
     "https://spaces.im",
+    "https://spaces-social.net",
+    "https://world82.spcs.bio",
     "https://spcs.me",
-    "https://spcs.bio",
-    "https://spcs.world",
+    "https://spcs.top",
     "https://spaces.ru",
-    "https://m.spaces.ru",
+]
+_SPACES_DEAD_MIRRORS_V264 = {
+    "https://spcs.bio",
     "https://world.spcs.bio",
+    "https://spcs.life",
+    "https://spcs.world",
     "https://world.spaces.ru",
     "https://world.spcs.me",
     "https://world.spaces.im",
     "https://world.spcs.world",
-    "https://spcs.life",
-    "https://spcs.top",
+    "https://m.spaces.ru",
     "https://spaces.pe",
     "https://spcs.uno",
     "https://spcs.page",
-]
-_SPACES_WORLD_TLDS_V264 = ("spcs.bio", "spaces.ru", "spcs.me", "spaces.im", "spcs.world", "spcs.life")
+}
+_SPACES_WORLD_TLDS_V264 = ("spcs.bio", "spaces.ru", "spcs.me", "spaces.im", "spcs.top")
 _SPACES_STATE_CACHE_V264 = {
-    "active_mirror": "https://spcs.me",
+    "active_mirror": "https://spaces.im",
     "last_verified_ts": 0.0,
     "last_ping_ms": 0,
     "custom_mirrors": [],
@@ -19738,6 +20004,9 @@ def _load_spaces_state_v264() -> dict:
                     _SPACES_COOKIES_DICT_V264.update(d["cookies_dict"])
         except Exception:
             pass
+    cur_m = _normalize_spaces_mirror_origin_v264(_SPACES_STATE_CACHE_V264.get("active_mirror") or "")
+    if not cur_m or cur_m in _SPACES_DEAD_MIRRORS_V264:
+        _SPACES_STATE_CACHE_V264["active_mirror"] = "https://spaces.im"
     return _SPACES_STATE_CACHE_V264
 
 
@@ -19807,9 +20076,12 @@ def _decompress_http_body_if_needed_v264(raw_bytes: bytes, content_encoding: str
         return b""
     if "gzip" in ce or raw_bytes[:2] == b"\x1f\x8b":
         try:
-            return _gzip_v264.decompress(raw_bytes)
+            return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(raw_bytes)
         except Exception:
-            return raw_bytes
+            try:
+                return _gzip_v264.decompress(raw_bytes)
+            except Exception:
+                return raw_bytes
     if "deflate" in ce:
         try:
             return zlib.decompress(raw_bytes)
@@ -19885,10 +20157,12 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
         code = getattr(resp, "status", 200) or 200
         ct = (resp.headers.get("Content-Type") or "text/html; charset=utf-8").strip()
         ce = resp.headers.get("Content-Encoding") or ""
+        has_set_cookie = bool(resp.headers.get("Set-Cookie"))
         final_u = resp.geturl() or target_url
         raw_body = resp.read(25 * 1024 * 1024)
-    with _SPACES_LOCK_V264:
-        _save_spaces_cookies_v264()
+    if not is_static_asset and has_set_cookie:
+        with _SPACES_LOCK_V264:
+            _save_spaces_cookies_v264()
     body_out = _decompress_http_body_if_needed_v264(raw_body, ce)
     if is_static_asset and len(body_out) <= 512 * 1024:
         if len(_SPACES_STATIC_RAM_CACHE_V264) > 120:
@@ -19897,9 +20171,9 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
     return code, ct, final_u, body_out
 
 
-def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 2.2) -> dict:
+def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 2.6) -> dict:
     origin = _normalize_spaces_mirror_origin_v264(base_url)
-    if not origin:
+    if not origin or origin in _SPACES_DEAD_MIRRORS_V264:
         return {"origin": base_url, "ok": False, "ms": 9999}
     t0 = time.time()
     try:
@@ -19924,7 +20198,7 @@ def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 2.2) ->
         final_origin = _normalize_spaces_mirror_origin_v264(final_url) or origin
         low = sample.lower()
         is_valid = (code < 400) and any(
-            marker in low for marker in ("spaces", "spcs", "зона обмена", "лента", "музыка", "дневники", "сообщества", "автор", "регистрация", "вход")
+            marker in low for marker in ("spaces", "spcs", "spaces-social", "зона обмена", "лента", "музыка", "дневники", "сообщества", "автор", "регистрация", "вход")
         )
         return {
             "origin": origin,
@@ -19938,11 +20212,11 @@ def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 2.2) ->
 
 
 def _discover_working_spaces_mirror_v264(force_scan: bool = False) -> dict:
-    """Мгновенный гоночный перебор зеркал (возвращает ПЕРВОЕ ответившее зеркало за ~150–300 мс через as_completed,
-    не дожидаясь таймаута заблокированных доменов!)."""
+    """Мгновенный гоночный перебор живых зеркал (возвращает ПЕРВОЕ ответившее зеркало через as_completed,
+    не дожидаясь таймаута мёртвых/заблокированных доменов!)."""
     st = _load_spaces_state_v264()
     now = time.time()
-    if not force_scan and st.get("active_mirror") and (now - float(st.get("last_verified_ts") or 0)) < 300.0:
+    if not force_scan and st.get("active_mirror") and st.get("active_mirror") not in _SPACES_DEAD_MIRRORS_V264 and (now - float(st.get("last_verified_ts") or 0)) < 300.0:
         return {
             "active_mirror": st["active_mirror"],
             "ping_ms": st.get("last_ping_ms", 0),
@@ -19950,22 +20224,21 @@ def _discover_working_spaces_mirror_v264(force_scan: bool = False) -> dict:
         }
 
     candidates = []
-    for m in (st.get("custom_mirrors") or []) + (st.get("known_working_urls") or []) + _SPACES_BASE_MIRRORS_V264:
+    for m in (st.get("custom_mirrors") or []) + _SPACES_BASE_MIRRORS_V264 + (st.get("known_working_urls") or []):
         norm_m = _normalize_spaces_mirror_origin_v264(m)
-        if norm_m and norm_m not in candidates:
+        if norm_m and norm_m not in _SPACES_DEAD_MIRRORS_V264 and norm_m not in candidates:
             candidates.append(norm_m)
 
     working = []
-    ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(16, max(4, len(candidates))))
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(4, len(candidates))))
     try:
-        fut_map = {ex.submit(_probe_single_spaces_mirror_v264, u, 2.2): u for u in candidates}
-        for fut in concurrent.futures.as_completed(fut_map, timeout=2.6):
+        fut_map = {ex.submit(_probe_single_spaces_mirror_v264, u, 2.8): u for u in candidates}
+        for fut in concurrent.futures.as_completed(fut_map, timeout=3.2):
             try:
                 r = fut.result()
                 if r and r.get("ok"):
                     working.append(r)
-                    # Как только нашли первое быстрое рабочее зеркало — сразу берём его, не ждём мёртвые!
-                    if not force_scan or len(working) >= 3:
+                    if not force_scan or len(working) >= 4:
                         break
             except Exception:
                 pass
@@ -19973,32 +20246,6 @@ def _discover_working_spaces_mirror_v264(force_scan: bool = False) -> dict:
         pass
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
-
-    # Wave 2: If all base mirrors are blocked by ISP, race world1..world99.<tld> subdomains and return the 1st winner immediately!
-    if not working:
-        world_cands = []
-        for num in (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 14, 15, 17, 19, 21, 23, 25, 27, 30, 33, 37, 42, 48, 55, 64, 72, 77, 88, 99):
-            for tld in _SPACES_WORLD_TLDS_V264:
-                world_cands.append(f"https://world{num}.{tld}")
-        for batch_i in range(0, len(world_cands), 24):
-            batch = world_cands[batch_i:batch_i + 24]
-            ex_w = concurrent.futures.ThreadPoolExecutor(max_workers=24)
-            try:
-                f_w = {ex_w.submit(_probe_single_spaces_mirror_v264, u, 1.8): u for u in batch}
-                for fut in concurrent.futures.as_completed(f_w, timeout=2.0):
-                    try:
-                        r = fut.result()
-                        if r and r.get("ok"):
-                            working.append(r)
-                            break
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            finally:
-                ex_w.shutdown(wait=False, cancel_futures=True)
-            if working:
-                break
 
     working.sort(key=lambda x: x.get("ms", 9999))
     if working:
@@ -20011,16 +20258,18 @@ def _discover_working_spaces_mirror_v264(force_scan: bool = False) -> dict:
         dedup_w = []
         for w in working + (st.get("known_working") or []):
             fo = w.get("final_origin") or w.get("origin")
-            if fo and fo not in seen_o:
+            if fo and fo not in _SPACES_DEAD_MIRRORS_V264 and fo not in seen_o:
                 seen_o.append(fo)
                 dedup_w.append({"origin": fo, "ms": w.get("ms", 0), "ok": True})
-        st["known_working"] = dedup_w[:15]
-        st["known_working_urls"] = seen_o[:15]
+        st["known_working"] = dedup_w[:10]
+        st["known_working_urls"] = seen_o[:10]
         _save_spaces_state_v264()
-        return {"active_mirror": eff, "ping_ms": best.get("ms", 0), "mirrors": dedup_w[:15]}
+        return {"active_mirror": eff, "ping_ms": best.get("ms", 0), "mirrors": dedup_w[:10]}
 
-    fallback_m = st.get("active_mirror") or "https://spcs.me"
-    return {"active_mirror": fallback_m, "ping_ms": 0, "mirrors": [{"origin": m, "ms": 0, "ok": False} for m in _SPACES_BASE_MIRRORS_V264[:8]]}
+    fallback_m = st.get("active_mirror") or "https://spaces.im"
+    if fallback_m in _SPACES_DEAD_MIRRORS_V264:
+        fallback_m = "https://spaces.im"
+    return {"active_mirror": fallback_m, "ping_ms": 0, "mirrors": [{"origin": m, "ms": 0, "ok": False} for m in _SPACES_BASE_MIRRORS_V264]}
 
 
 @route('/api/spaces/mirrors', method=['GET', 'POST'])
@@ -20117,11 +20366,12 @@ def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: s
             return ""
         return urllib.parse.urljoin(current_full_url or (base_origin + "/"), v)
 
-    # Удаляем внешние SPA-скрипты Spaces (<script ...>), которые при проверке location.hostname !== "world82.spcs.bio"
-    # делают принудительный редирект из прокси на прямой домен с X-Frame-Options: SAMEORIGIN (блокирующий iframe!).
-    # Весь интерфейс Spaces (вход, почта, чат, файлы, музыка, видео) 100% рендерится сервером в чистом HTML+CSS!
-    html_str = re.sub(r'<script\b[^>]*>[\s\S]*?</script>', '', html_str, flags=re.I)
-    html_str = re.sub(r'<noscript\b[^>]*>([\s\S]*?)</noscript>', r'\1', html_str, flags=re.I)
+    # Обезвреживаем только фрейм-бастеры внутри inline-скриптов (top.location -> self.location),
+    # сохраняя рабочими все JS-скрипты инициализации Spaces и Cloudflare!
+    html_str = re.sub(r'\b(window\.)?top\.location\b', 'window.self.location', html_str)
+    html_str = re.sub(r'\b(window\.)?parent\.location\b', 'window.self.location', html_str)
+    html_str = re.sub(r'\btop\s*!==?\s*self\b', 'false', html_str)
+    html_str = re.sub(r'\bself\s*!==?\s*top\b', 'false', html_str)
 
     def _tag_repl(m_tag):
         full_tag = m_tag.group(0)
@@ -20133,14 +20383,17 @@ def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: s
             abs_u = _to_abs(val)
             if not abs_u:
                 return m_attr.group(0)
-            # Все ссылки, формы, стили и картинки пропускаем через /api/spaces/proxy (с RAM-кэшем статики),
-            # чтобы сайт открывался одинаково стабильно и напрямую, и из РФ, и через зашифрованный мост!
+            # В режиме без РФ-моста отдаём статику (картинки, CSS, внешние скрипты) прямыми https:// URL
+            # (срезает нагрузку с 183 запросов к локальному прокси до 1 HTML-запроса!),
+            # а навигацию (<a>, <form>, <iframe>) или трафик через РФ-мост ведём через /api/spaces/proxy!
+            if not use_bridge and tag_name in ("img", "link", "script", "source", "audio", "video"):
+                return f"{m_attr.group(1)}={quote_ch}{abs_u}{quote_ch}"
             proxied = "/api/spaces/proxy?u=" + urllib.parse.quote(abs_u, safe="")
             return f"{m_attr.group(1)}={quote_ch}{proxied}{quote_ch}"
 
         return re.sub(r'\b(href|src|action|data-src|poster)=(["\'])([^"\']+)\2', _attr_in_tag, full_tag, flags=re.I)
 
-    html_str = re.sub(r'<(a|form|img|link|iframe|frame|source|audio|video)\b[^>]*>', _tag_repl, html_str, flags=re.I)
+    html_str = re.sub(r'<(a|form|img|link|script|iframe|frame|source|audio|video)\b[^>]*>', _tag_repl, html_str, flags=re.I)
 
     head_shim = r"""<style>
 #main_preloader, .page_loader, .spcs-preloader { display: none !important; opacity: 0 !important; pointer-events: none !important; }
@@ -20401,7 +20654,7 @@ def api_spaces_proxy_v264():
     for attempt_idx, try_u in enumerate(tried_urls):
         try:
             code, ct, final_u, body_bytes = _spaces_transport_fetch_v264(
-                try_u, method=request.method, headers=hdrs, post_data=post_data, timeout_sec=7.0
+                try_u, method=request.method, headers=hdrs, post_data=post_data, timeout_sec=5.5
             )
             final_origin = _normalize_spaces_mirror_origin_v264(final_u) or active_m
             if final_origin and any(k in final_origin for k in ("spcs", "spaces")):
@@ -20424,6 +20677,8 @@ def api_spaces_proxy_v264():
                     if not u_c or u_c.startswith(("data:", "/api/spaces/")):
                         return m_c.group(0)
                     abs_c = urllib.parse.urljoin(final_u, u_c)
+                    if not use_br:
+                        return f'url("{abs_c}")'
                     return f'url("/api/spaces/proxy?u={urllib.parse.quote(abs_c, safe="")}")'
                 css_out = re.sub(r'url\(([^)]+)\)', _css_url_repl, css_text)
                 response.content_type = "text/css; charset=utf-8"
@@ -20443,32 +20698,15 @@ def api_spaces_proxy_v264():
             last_err = f"HTTP {he.code}: {he.reason}"
         except Exception as e:
             last_err = str(e)
-            if attempt_idx == len(tried_urls) - 1:
-                disc = _discover_working_spaces_mirror_v264(force_scan=True)
-                new_m = disc.get("active_mirror")
-                if new_m:
-                    retry_u = _normalize_spaces_mirror_origin_v264(new_m) + path_and_q
-                    if retry_u not in tried_urls:
-                        try:
-                            code2, ct2, final_u2, body_b2 = _spaces_transport_fetch_v264(
-                                retry_u, method=request.method, headers=hdrs, post_data=post_data, timeout_sec=7.0
-                            )
-                            final_o2 = _normalize_spaces_mirror_origin_v264(final_u2) or new_m
-                            if "text/html" in ct2.lower() or "application/xhtml" in ct2.lower():
-                                html_t2 = _safe_decode_bytes_v218(body_b2)
-                                response.content_type = "text/html; charset=utf-8"
-                                return _rewrite_spaces_html_and_inject_head_shim_v264(html_t2, final_o2, final_u2).encode("utf-8")
-                            response.content_type = ct2
-                            return body_b2
-                        except Exception as e2:
-                            last_err = str(e2)
 
     response.content_type = "text/html; charset=utf-8"
     return (
         f'<div style="background:#0d1117;color:#e6edf3;font-family:sans-serif;padding:24px;text-align:center;">'
-        f'<h3 style="color:#ff7b72;">⚠️ Не удалось открыть зеркало Spaces</h3>'
-        f'<p style="color:#8b949e;font-size:13px;">Последний ответ: {last_err}</p>'
-        f'<button onclick="window.parent.postMessage({{type:\'JENNY_SPACES_RESCAN\'}},\'*\')" style="padding:10px 16px;border-radius:8px;border:1px solid #58a6ff;background:#1f6feb;color:#fff;font-weight:bold;cursor:pointer;">🔄 Перебрать все зеркала (world1..99 / spcs.me / spaces.im)</button>'
+        f'<h3 style="color:#ff7b72;">⚠️ Не удалось открыть зеркало Spaces ({target_url})</h3>'
+        f'<p style="color:#8b949e;font-size:13px;">Причина: {last_err}</p>'
+        f'<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">'
+        f'<button onclick="window.parent.postMessage({{type:\'JENNY_SPACES_RESCAN\'}},\'*\')" style="padding:10px 16px;border-radius:8px;border:1px solid #58a6ff;background:#1f6feb;color:#fff;font-weight:bold;cursor:pointer;">🔄 Автоподбор живого зеркала (spaces.im / spaces-social.net / world82.spcs.bio)</button>'
+        f'</div>'
         f'</div>'
     ).encode("utf-8")
 

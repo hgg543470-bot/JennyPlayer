@@ -1517,7 +1517,7 @@ if (!document.getElementById(pipStyleId)) {
         '  z-index: 2147482600 !important;',
         '}',
         /* 4. Единый размер всех окон модулей (строго между закреплённой шапкой #topHeaderCapsule и нижней декой #bottomPlayerDock) */
-        '#jennyKhinsiderModalV88, #jennyFlacRadioModalV91, #jennySoundCloudModalV93, #jennyTorrentModalV91, #jennyTorInspectorModalV128, #jennyYoutubeStudioModalV230, #jennyFolderManagerModal {',
+        '#jennyKhinsiderModalV88, #jennyFlacRadioModalV91, #jennySoundCloudModalV93, #jennyTorrentModalV91, #jennyTorInspectorModalV128, #jennyYoutubeStudioModalV230, #jennySpacesStudioModalV264, #jennyFolderManagerModal {',
         '  z-index: 2147483000 !important;',
         '  position: fixed !important;',
         '  top: var(--jenny-module-top, 50px) !important;',
@@ -1536,6 +1536,7 @@ if (!document.getElementById(pipStyleId)) {
         '#jennyTorrentModalV91 > .jenny-modal-card-v71,',
         '#jennyTorInspectorModalV128 > .jenny-modal-card-v71,',
         '#jennyYoutubeStudioModalV230 > div,',
+        '#jennySpacesStudioModalV264 > .jenny-modal-card-v71,',
         '#jennyFolderManagerModal > .jenny-modal-card-v71 {',
         '  width: 100% !important;',
         '  max-width: 560px !important;',

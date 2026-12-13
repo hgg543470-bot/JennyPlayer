@@ -170,6 +170,7 @@
             'jennyTorrentModalV91',
             'jennyTorInspectorModalV128',
             'jennyYoutubeStudioModalV230',
+            'jennySpacesStudioModalV264',
             'jennyFolderManagerModal'
         ].forEach(function(id) {
             var m = document.getElementById(id);

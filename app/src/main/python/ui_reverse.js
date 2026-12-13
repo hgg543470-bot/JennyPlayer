@@ -2229,6 +2229,21 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
         }
 
         // 2) V263: Скользящее окно подгрузки: берёт текущую позицию и сразу загружает 1 минуту вперёд (+60с) и 1 минуту назад (-60с)!
+        window.triggerUrgentDeckAPieceAtSecV264 = async function(targetSec) {
+            if (window.currentPlayingTrack !== filename || !audioBuf || audioBuf._allPiecesLoadedV72) return;
+            var uPiece = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, Number(targetSec) || 0) / PIECE_SEC)));
+            if (pieceMap[uPiece] === 0) {
+                var okUrgent = await fetchPiece(uPiece);
+                if (okUrgent && window.currentPlayingTrack === filename) {
+                    window.studioBuffer = audioBuf;
+                    if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
+                    if (!window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                        window.syncMasterPlaybackEngineV59(false);
+                    }
+                }
+            }
+        };
+
         var piecesPerMin = Math.max(2, Math.ceil(60.0 / PIECE_SEC));
         var workerLoop = async function() {
             while (audioBuf._loadedCountV72 < numPieces) {
@@ -2282,9 +2297,11 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                             ? ('RAM 🚀: ' + filename)
                             : ('RAM 🚀 (' + audioBuf._loadedCountV72 + '/' + numPieces + '): ' + filename);
                     }
-                    // Пересобираем буфер только если подгрузился кусок прямо под курсором (или следующий при скорости != 1.0x)
-                    var spdNow = (typeof window.getActiveTargetSpeedV59 === 'function') ? window.getActiveTargetSpeedV59() : 1.0;
-                    if ((pick === curP || pick === curP + stepDir) && Math.abs(spdNow - 1.0) > 0.003 && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                    // Пересобираем буфер если подгрузился кусок прямо под курсором (на любой скорости, включая 1.0x после сика!)
+                    var curSecAfter = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : curSecNow;
+                    var curPAfter = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, curSecAfter) / PIECE_SEC)));
+                    if ((pick === curP || pick === curPAfter || pick === curPAfter + stepDir) && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                        if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
                         window.syncMasterPlaybackEngineV59(false);
                     }
                     await new Promise(function(r) { setTimeout(r, 25); });
@@ -2560,11 +2577,35 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
         if (!desc || typeof desc.get !== 'function' || typeof desc.set !== 'function') return;
 
         player._v371CurrentTimeHooked = true;
+        var durDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'duration') : null;
+        if (durDesc && typeof durDesc.get === 'function') {
+            Object.defineProperty(player, 'duration', {
+                configurable: true,
+                enumerable: true,
+                get: function() {
+                    if (window.studioBuffer && window.studioBuffer.duration > 0) {
+                        return window.studioBuffer.duration;
+                    }
+                    var rawD = durDesc.get.call(this);
+                    if (isFinite(rawD) && rawD > 0) return rawD;
+                    var fn = window.currentPlayingTrack || '';
+                    var m = (window.lastData && window.lastData.track_meta && window.lastData.track_meta[fn]) || {};
+                    return Number(m.dur || 0) || rawD;
+                }
+            });
+        }
         Object.defineProperty(player, 'currentTime', {
             configurable: true,
             enumerable: true,
             get: function() {
-                return desc.get.call(this);
+                var rawT = desc.get.call(this);
+                if ((window.isStudioPlaying || window.studioBuffer) && window._studioClockV74_1 && window._studioClockV74_1.trackName === (window.currentPlayingTrack || '')) {
+                    var trueT = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : window._studioClockV74_1.lastKnownSec;
+                    if (isFinite(trueT) && trueT >= 0 && (!this.src || this.paused || Math.abs(rawT - trueT) > 0.35)) {
+                        return trueT;
+                    }
+                }
+                return rawT;
             },
             set: function(val) {
                 var numVal = Math.max(0, parseFloat(val) || 0);
