@@ -6371,13 +6371,26 @@ window.stopAllExternalStreamsV97 = function() {
                 st.customMirrors = Array.isArray(j.custom_mirrors) ? j.custom_mirrors : [];
                 if (badge) {
                     var hostShort = String(st.activeMirror).replace(/^https?:\/\//, '');
-                    badge.innerText = '🟢 ' + hostShort + (st.pingMs ? (' (' + st.pingMs + ' мс)') : '') + ' ▾';
+                    badge.innerText = (st.pingMs > 0 ? '🟢 ' : '⚠️ ') + hostShort + (st.pingMs > 0 ? (' (' + st.pingMs + ' мс)') : '') + ' ▾';
                 }
                 window.renderSpacesMirrorDropdownListV264();
                 if (forceScan) {
-                    window.navigateSpacesFrameV264(st.currentUrl || '/', false);
+                    var nextPath = '/';
+                    try {
+                        if (st.currentUrl && st.currentUrl.startsWith('http')) {
+                            var curU = new URL(st.currentUrl);
+                            nextPath = (curU.pathname || '/') + (curU.search || '');
+                        } else if (st.currentUrl && st.currentUrl.startsWith('/')) {
+                            nextPath = st.currentUrl;
+                        }
+                    } catch (e) {}
+                    window.navigateSpacesFrameV264(nextPath, false);
                     if (typeof window.showToast === 'function') {
-                        window.showToast('✅ Найдено живое зеркало Spaces: ' + st.activeMirror);
+                        window.showToast(
+                            st.pingMs > 0
+                                ? ('✅ Найдено живое зеркало Spaces: ' + st.activeMirror + ' (' + st.pingMs + ' мс)')
+                                : ('⚠️ Зеркала не ответили напрямую (попытка: ' + st.activeMirror + ')')
+                        );
                     }
                 }
             }

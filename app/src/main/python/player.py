@@ -20119,7 +20119,10 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
 
     with _SPACES_LOCK_V264:
         jar = _get_spaces_cookie_jar_v264()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar),
+            urllib.request.HTTPSHandler(context=_yt_ssl_ctx_v230()),
+        )
 
     if bridge_url and bridge_url.startswith(("http://", "https://")):
         # Маршрутизация через пользовательский РФ-мост (с опциональным шифрованием конверта JSPC1)
@@ -20171,35 +20174,29 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
     return code, ct, final_u, body_out
 
 
-def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 2.6) -> dict:
+_SPACES_PAGE_PREFETCH_CACHE_V264 = {}
+
+
+def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 3.2) -> dict:
     origin = _normalize_spaces_mirror_origin_v264(base_url)
     if not origin or origin in _SPACES_DEAD_MIRRORS_V264:
         return {"origin": base_url, "ok": False, "ms": 9999}
     t0 = time.time()
     try:
-        req = urllib.request.Request(
-            origin + "/",
-            headers={
-                "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8",
-                "Accept-Encoding": "gzip, deflate",
-                "Connection": "close",
-            },
+        code, ct, final_url, sample_b = _spaces_transport_fetch_v264(
+            origin + "/", method="GET", timeout_sec=timeout_sec
         )
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            code = getattr(resp, "status", 200) or 200
-            final_url = resp.geturl() or origin
-            ce = resp.headers.get("Content-Encoding") or ""
-            raw_chunk = resp.read(16384)
-        sample_b = _decompress_http_body_if_needed_v264(raw_chunk, ce)
-        sample = sample_b.decode("utf-8", errors="ignore")
+        sample = sample_b[:32768].decode("utf-8", errors="ignore")
         ms = int((time.time() - t0) * 1000)
         final_origin = _normalize_spaces_mirror_origin_v264(final_url) or origin
         low = sample.lower()
         is_valid = (code < 400) and any(
             marker in low for marker in ("spaces", "spcs", "spaces-social", "зона обмена", "лента", "музыка", "дневники", "сообщества", "автор", "регистрация", "вход")
         )
+        if is_valid and sample_b:
+            now_ts = time.time()
+            _SPACES_PAGE_PREFETCH_CACHE_V264[origin + "/"] = (now_ts, code, ct, final_url, sample_b)
+            _SPACES_PAGE_PREFETCH_CACHE_V264[final_origin + "/"] = (now_ts, code, ct, final_url, sample_b)
         return {
             "origin": origin,
             "final_origin": final_origin,
@@ -20208,7 +20205,7 @@ def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 2.6) ->
             "status": code,
         }
     except Exception as e:
-        return {"origin": origin, "final_origin": origin, "ok": False, "ms": 9999, "error": str(e)[:60]}
+        return {"origin": origin, "final_origin": origin, "ok": False, "ms": 9999, "error": str(e)[:80]}
 
 
 def _discover_working_spaces_mirror_v264(force_scan: bool = False) -> dict:
@@ -20649,13 +20646,21 @@ def api_spaces_proxy_v264():
     alt_on_active = _normalize_spaces_mirror_origin_v264(active_m) + path_and_q
     if alt_on_active not in tried_urls:
         tried_urls.append(alt_on_active)
+    for fb_m in _SPACES_BASE_MIRRORS_V264:
+        fb_u = _normalize_spaces_mirror_origin_v264(fb_m) + path_and_q
+        if fb_u not in tried_urls:
+            tried_urls.append(fb_u)
 
     last_err = ""
     for attempt_idx, try_u in enumerate(tried_urls):
         try:
-            code, ct, final_u, body_bytes = _spaces_transport_fetch_v264(
-                try_u, method=request.method, headers=hdrs, post_data=post_data, timeout_sec=5.5
-            )
+            pref = _SPACES_PAGE_PREFETCH_CACHE_V264.get(try_u) if request.method == "GET" else None
+            if pref and (time.time() - pref[0]) < 15.0:
+                _, code, ct, final_u, body_bytes = pref
+            else:
+                code, ct, final_u, body_bytes = _spaces_transport_fetch_v264(
+                    try_u, method=request.method, headers=hdrs, post_data=post_data, timeout_sec=(4.5 if attempt_idx < 2 else 3.0)
+                )
             final_origin = _normalize_spaces_mirror_origin_v264(final_u) or active_m
             if final_origin and any(k in final_origin for k in ("spcs", "spaces")):
                 st["active_mirror"] = final_origin
@@ -20699,11 +20704,13 @@ def api_spaces_proxy_v264():
         except Exception as e:
             last_err = str(e)
 
+    safe_err = str(last_err or "Неизвестная ошибка").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    safe_target = str(target_url or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     response.content_type = "text/html; charset=utf-8"
     return (
         f'<div style="background:#0d1117;color:#e6edf3;font-family:sans-serif;padding:24px;text-align:center;">'
-        f'<h3 style="color:#ff7b72;">⚠️ Не удалось открыть зеркало Spaces ({target_url})</h3>'
-        f'<p style="color:#8b949e;font-size:13px;">Причина: {last_err}</p>'
+        f'<h3 style="color:#ff7b72;">⚠️ Не удалось открыть зеркало Spaces ({safe_target})</h3>'
+        f'<p style="color:#8b949e;font-size:13px;word-break:break-word;">Причина: {safe_err}</p>'
         f'<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">'
         f'<button onclick="window.parent.postMessage({{type:\'JENNY_SPACES_RESCAN\'}},\'*\')" style="padding:10px 16px;border-radius:8px;border:1px solid #58a6ff;background:#1f6feb;color:#fff;font-weight:bold;cursor:pointer;">🔄 Автоподбор живого зеркала (spaces.im / spaces-social.net / world82.spcs.bio)</button>'
         f'</div>'
