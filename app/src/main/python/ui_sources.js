@@ -6651,6 +6651,8 @@ window.stopAllExternalStreamsV97 = function() {
                         '<button type="button" onclick="window.navigateSpacesFrameV264(\'/video/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(255,123,114,0.45);background:rgba(255,123,114,0.12);color:#ffa198;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🎬 Видео</button>' +
                         '<button type="button" onclick="window.navigateSpacesFrameV264(\'/sz/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(163,113,247,0.45);background:rgba(163,113,247,0.12);color:#d2a8ff;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">📁 Файлы</button>' +
                         '<button type="button" id="btnSpacesProxyModeV264" onclick="window.navigateSpacesFrameV264(window._spacesStudioStateV264.currentUrl||\'/\',false);" title="Обновить текущую страницу через прокси :8083" style="padding:4px 7px;border-radius:6px;border:1px solid #39c5cf;background:rgba(57,197,207,0.14);color:#39c5cf;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🛡️ Прокси :8083</button>' +
+                        // [FIX-SPACES-SCRIPTS-TOGGLE] галочка: оставлять ли скрипты сайта на страницах Spaces
+                        '<label title="Скрипты сайта Spaces: включены или вырезаются" style="display:inline-flex;align-items:center;gap:3px;padding:4px 7px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#e6edf3;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;"><input type="checkbox" id="chkSpacesScriptsV420" checked onchange="if(window.setSpacesScriptsModeV420) window.setSpacesScriptsModeV420(this.checked)" style="margin:0;">JS</label>' +
                     '</div>' +
                 '</div>' +
 
@@ -6684,4 +6686,41 @@ window.stopAllExternalStreamsV97 = function() {
 })();
 /* ================= END [JENNY-V264-SPACES-PLUGIN] ================= */
 
+/* ================= BEGIN [FIX-SPACES-SCRIPTS-TOGGLE] =================
+ * Галочка «JS» в панели модуля Spaces. Раньше скрипты сайта вырезались всегда (из-за «бесконечной загрузки»,
+ * причиной которой на деле была страница-заглушка; её теперь проходит сервер). Галочка включает и выключает
+ * вырезание скриптов и перезагружает текущую страницу модуля. Состояние хранит сервер (/api/spaces/scripts_mode). */
+;(function() {
+    if (window._jennySpacesScriptsToggleV420Installed) return;
+    window._jennySpacesScriptsToggleV420Installed = true;
 
+    window.setSpacesScriptsModeV420 = function(enabled) {
+        fetch('/api/spaces/scripts_mode', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: Boolean(enabled) })
+        }).then(function() {
+            var st = window._spacesStudioStateV264 || {};
+            if (typeof window.navigateSpacesFrameV264 === 'function') {
+                window.navigateSpacesFrameV264(st.currentUrl || '/', false);
+            }
+        }).catch(function() {});
+    };
+
+    // Один раз после появления панели подтягиваем сохранённое состояние галочки с сервера (без таймеров).
+    var _origNavigateSpacesV420 = window.navigateSpacesFrameV264;
+    if (typeof _origNavigateSpacesV420 === 'function') {
+        window.navigateSpacesFrameV264 = function() {
+            var res = _origNavigateSpacesV420.apply(this, arguments);
+            var chk = document.getElementById('chkSpacesScriptsV420');
+            if (chk && !chk._v420Synced) {
+                chk._v420Synced = true;
+                fetch('/api/spaces/scripts_mode').then(function(r) { return r.json(); }).then(function(d) {
+                    if (d && typeof d.enabled === 'boolean') chk.checked = d.enabled;
+                }).catch(function() {});
+            }
+            return res;
+        };
+    }
+})();
+/* ================= END [FIX-SPACES-SCRIPTS-TOGGLE] ================= */

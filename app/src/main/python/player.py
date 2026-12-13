@@ -20544,8 +20544,13 @@ def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: s
     # которые при проверке location.hostname !== "spaces.im" или ?sid=... вызывают location.replace("https://spaces.im/")
     # и уводят iframe в бесконечный цикл перезагрузки!
     html_str = re.sub(r'<meta[^>]+http-equiv=["\']?refresh["\']?[^>]*>', '', html_str, flags=re.I)
-    html_str = re.sub(r'<script\b[^>]*>[\s\S]*?</script>', '', html_str, flags=re.I)
-    html_str = re.sub(r'<noscript\b[^>]*>([\s\S]*?)</noscript>', r'\1', html_str, flags=re.I)
+    # [FIX-SPACES-SCRIPTS-TOGGLE] Скрипты сайта вырезались из-за «бесконечной загрузки». Её настоящей причиной была
+    # страница-заглушка «Загрузка страницы...» (см. [FIX-SPACES-JS-PASSED]), которую теперь проходит сам сервер.
+    # Поэтому скрипты возвращены и управляются галочкой «JS» в панели модуля (по умолчанию включены).
+    # Галочка снята -> прежнее поведение: скрипты вырезаются, а содержимое <noscript> показывается.
+    if not bool(_SPACES_STATE_CACHE_V264.get("scripts_enabled", True)):
+        html_str = re.sub(r'<script\b[^>]*>[\s\S]*?</script>', '', html_str, flags=re.I)
+        html_str = re.sub(r'<noscript\b[^>]*>([\s\S]*?)</noscript>', r'\1', html_str, flags=re.I)
 
     def _tag_repl(m_tag):
         full_tag = m_tag.group(0)
@@ -20783,6 +20788,26 @@ def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: s
     if "</body>" in html_str:
         return html_str.replace("</body>", footer_bridge + "</body>", 1)
     return html_str + footer_bridge
+
+
+# [FIX-SPACES-SCRIPTS-TOGGLE] Чтение и переключение галочки «JS» (оставлять ли скрипты сайта на страницах Spaces)
+@route('/api/spaces/scripts_mode', method=['GET', 'POST'])
+def api_spaces_scripts_mode_v420():
+    response.content_type = 'application/json; charset=utf-8'
+    st = _load_spaces_state_v264()
+    if request.method == 'POST':
+        try:
+            body = json.loads(_safe_decode_bytes_v218(request.body.read()) or "{}")
+            if "enabled" in body:
+                st["scripts_enabled"] = bool(body.get("enabled"))
+                _SPACES_PAGE_PREFETCH_CACHE_V264.clear()
+                _save_spaces_state_v264()
+        except Exception as e:
+            return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+    return json.dumps({"status": "ok", "enabled": bool(st.get("scripts_enabled", True))}, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/spaces/scripts_mode', 'GET', api_spaces_scripts_mode_v420)
+_override_bottle_route_v212('/api/spaces/scripts_mode', 'POST', api_spaces_scripts_mode_v420)
 
 
 @route('/api/spaces/proxy', method=['GET', 'POST'])
