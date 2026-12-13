@@ -383,14 +383,13 @@ return _origHandleTrackPlayV130.apply(this, arguments);
         var cachedEntry = window._ramTrackHistoryV71.find(function(x) { return x.name === filename && x.buf; });
 
         var mediaUrl = (cachedEntry && cachedEntry.blobUrl) ? cachedEntry.blobUrl : ('/api/media/' + encodeURIComponent(filename));
-        var previewMediaUrl = (cachedEntry && cachedEntry.blobUrl) ? cachedEntry.blobUrl : (mediaUrl + (/\.(xflac|wv|ape|alac)$/i.test(filename) ? '?preview=1' : ''));
 
         // КРИТИЧЕСКИЙ МОМЕНТ V216: СРАЗУ запускаем сжатый/потоковый звук через <audio> в 1-ю миллисекунду (без ожидания fetch/blob!)
         // и СРАЗУ выводим в шкалу прогресса "⏳ RAM (пока играет сжатый...): "!
         if (window.htmlGain && window.htmlGain.gain) window.htmlGain.gain.value = 1.0;
         if (player) {
             player.loop = false;
-            player.src = previewMediaUrl;
+            player.src = mediaUrl;
             player.currentTime = 0;
             try { player.playbackRate = Math.max(0.1, Math.min(16.0, targetSpeed)); } catch (e) {}
             player.preservesPitch = true;
@@ -1499,25 +1498,50 @@ return _origHandleTrackPlayV130.apply(this, arguments);
         var isXflac = /\.xflac$/i.test(filename);
         var needPreviewStream = isXflac || /\.(wv|ape|alac)$/i.test(filename);
         var mediaUrl = (cachedEntry && cachedEntry.blobUrl) ? cachedEntry.blobUrl : ('/api/media/' + encodeURIComponent(filename));
-        var previewMediaUrl = (cachedEntry && cachedEntry.blobUrl) ? cachedEntry.blobUrl : (mediaUrl + (needPreviewStream ? '?preview=1' : ''));
 
-        if (window.htmlGain && window.htmlGain.gain) window.htmlGain.gain.value = 1.0;
+        if (typeof window.stopXflacPreviewNodeV264 === 'function') {
+            window.stopXflacPreviewNodeV264();
+        } else if (window._xflacPreviewNodeV264) {
+            try { window._xflacPreviewNodeV264.onended = null; window._xflacPreviewNodeV264.stop(0); window._xflacPreviewNodeV264.disconnect(); } catch (e) {}
+            window._xflacPreviewNodeV264 = null;
+        }
+        window._studioClockV74_1 = {
+            active: false,
+            startCtxTime: window.audioCtx ? window.audioCtx.currentTime : 0,
+            startTrackSec: 0,
+            lastKnownSec: 0,
+            trackName: filename,
+            speed: targetSpeed
+        };
 
-        // Запускаем <audio> сразу в рамках пользовательского жеста (для .xflac / .wv / .ape отдаётся мгновенный 16-bit WAV превью-поток ?preview=1 без ожидания полной распаковки!)
+        var useStudioRam = Boolean(!window.appConfig || window.appConfig.studioMode !== false);
+        var deferHtmlSrcForXflacRam = Boolean(needPreviewStream && useStudioRam && !(cachedEntry && cachedEntry.buf));
+
+        if (window.htmlGain && window.htmlGain.gain) {
+            window.htmlGain.gain.value = deferHtmlSrcForXflacRam ? 0.0 : 1.0;
+        }
+
+        // Для обычных форматов (.mp3/.flac/.opus/.m4a/.wav) запускаем <audio> сразу на полный файл mediaUrl;
+        // для .xflac в режиме RAM не блокируем сервер дублирующим запросом <audio>, а мгновенно запускаем лёгкий WebAudio-превью буфер (?preview=1)!
         if (player) {
             player.loop = false;
-            player.src = previewMediaUrl;
-            player.currentTime = 0;
-            try { player.playbackRate = Math.max(0.1, Math.min(16.0, targetSpeed)); } catch (e) {}
-            player.preservesPitch = true;
-            var playProm = player.play();
-            if (playProm && typeof playProm.catch === 'function') {
-                playProm.catch(function() {});
+            if (deferHtmlSrcForXflacRam) {
+                window._internalPauseGuardV239 = true;
+                try { player.pause(); } catch (e) {}
+                setTimeout(function() { window._internalPauseGuardV239 = false; }, 120);
+            } else {
+                player.src = mediaUrl;
+                player.currentTime = 0;
+                try { player.playbackRate = Math.max(0.1, Math.min(16.0, targetSpeed)); } catch (e) {}
+                player.preservesPitch = true;
+                var playProm = player.play();
+                if (playProm && typeof playProm.catch === 'function') {
+                    playProm.catch(function() {});
+                }
             }
         }
 
         var startPlayWallMs = performance.now();
-        var useStudioRam = Boolean(!window.appConfig || window.appConfig.studioMode !== false);
         if (titleEl) {
             titleEl.innerText = (useStudioRam ? '⏳ RAM (пока играет сжатый...): ' : '🎵 ') + filename;
         }
@@ -1531,6 +1555,22 @@ return _origHandleTrackPlayV130.apply(this, arguments);
 
         var abortCtrl = new AbortController();
         window._audioRamAbortCtrlV216 = abortCtrl;
+
+        window.stopXflacPreviewNodeV264 = function() {
+            if (window._xflacPreviewUiTimerV264) {
+                clearInterval(window._xflacPreviewUiTimerV264);
+                window._xflacPreviewUiTimerV264 = null;
+            }
+            if (window._xflacPreviewNodeV264) {
+                var pn = window._xflacPreviewNodeV264;
+                window._xflacPreviewNodeV264 = null;
+                try { pn.onended = null; pn.stop(0); pn.disconnect(); } catch (e) {}
+                if (window._activeBufferSourcesV71 && typeof window._activeBufferSourcesV71.delete === 'function') {
+                    window._activeBufferSourcesV71.delete(pn);
+                }
+            }
+            window._xflacPreviewStartCtxTimeV264 = 0;
+        };
 
         // Цельный потоковый декодер готового WAV из .xflac в единый AudioBuffer (0% кусков FFmpeg, без лимита decodeAudioData, поддержка 16/24/32-bit!)
         async function decodeWholeXflacWavResponseV262(resp, ctx) {
@@ -1714,6 +1754,52 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             return await ctx.decodeAudioData(ab);
         }
 
+        // Мгновенный старт сжатого превью (.xflac / .wv / .ape) через WebAudio без подмены <audio>.src коротким файлом!
+        if (deferHtmlSrcForXflacRam && !isRevMode && window.audioCtx && window.inputMixer) {
+            (async function() {
+                try {
+                    var pResp = await fetch(mediaUrl + '?preview=1', { signal: abortCtrl.signal });
+                    if (!pResp.ok || mySeq !== window._audioTrackLoadSeqV216 || window.studioBuffer || window._userPausedV75_2) return;
+                    var prevBuf = await decodeWholeXflacWavResponseV262(pResp, window.audioCtx);
+                    if (!prevBuf || mySeq !== window._audioTrackLoadSeqV216 || window.studioBuffer || window._userPausedV75_2) return;
+                    window.stopXflacPreviewNodeV264();
+                    var pNode = window.audioCtx.createBufferSource();
+                    pNode.buffer = prevBuf;
+                    pNode.playbackRate.value = Math.max(0.1, Math.min(16.0, targetSpeed));
+                    pNode.connect(window.inputMixer);
+                    if (window._activeBufferSourcesV71 && typeof window._activeBufferSourcesV71.add === 'function') {
+                        window._activeBufferSourcesV71.add(pNode);
+                    }
+                    var startCtx = window.audioCtx.currentTime;
+                    window._xflacPreviewNodeV264 = pNode;
+                    window._xflacPreviewStartCtxTimeV264 = startCtx;
+                    window._studioClockV74_1 = {
+                        active: true,
+                        startCtxTime: startCtx,
+                        startTrackSec: 0,
+                        lastKnownSec: 0,
+                        trackName: filename,
+                        speed: targetSpeed
+                    };
+                    pNode.start(0, 0);
+                    window._xflacPreviewUiTimerV264 = setInterval(function() {
+                        if (!window._xflacPreviewNodeV264 || window.studioBuffer || window._userPausedV75_2 || mySeq !== window._audioTrackLoadSeqV216) {
+                            if (window._xflacPreviewUiTimerV264) {
+                                clearInterval(window._xflacPreviewUiTimerV264);
+                                window._xflacPreviewUiTimerV264 = null;
+                            }
+                            return;
+                        }
+                        var elSec = Math.max(0, (window.audioCtx.currentTime - window._xflacPreviewStartCtxTimeV264) * targetSpeed);
+                        if (window._studioClockV74_1) window._studioClockV74_1.lastKnownSec = elSec;
+                        var dispDur = initDur > 0 ? initDur : prevBuf.duration;
+                        if (typeof window.updateProgressUI === 'function') window.updateProgressUI(elSec, dispDur, false);
+                        if (typeof window.updateCenterCurrentTime === 'function') window.updateCenterCurrentTime(elSec, dispDur, false);
+                    }, 90);
+                } catch (ePrev) {}
+            })();
+        }
+
         try {
             var decodedBuffer = null;
             if (cachedEntry && cachedEntry.buf) {
@@ -1789,12 +1875,14 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             }
 
             var elapsedMs = performance.now() - startPlayWallMs;
-            if (elapsedMs < 1100 && !isRevMode) {
+            if (elapsedMs < 1100 && !isRevMode && (!deferHtmlSrcForXflacRam || window._xflacPreviewNodeV264)) {
                 await new Promise(function(r) { setTimeout(r, 1100 - elapsedMs); });
             }
-            if (mySeq !== window._audioTrackLoadSeqV216 || window.currentPlayingTrack !== filename) return;
+            if (mySeq !== window._audioTrackLoadSeqV216 || window.currentPlayingTrack !== filename) {
+                window.stopXflacPreviewNodeV264();
+                return;
+            }
 
-            window.studioBuffer = decodedBuffer;
             if (window.appConfig && window.appConfig.opt_autoRms && typeof window.computeBufferAutoGain === 'function') {
                 window.computeBufferAutoGain(decodedBuffer, window.appConfig.val_autoRms);
             }
@@ -1809,7 +1897,43 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             if (!isHugeTrack && !window.reversedStudioBuffer && typeof window.cloneAndReverseBuffer === 'function') {
                 window.reversedStudioBuffer = await window.cloneAndReverseBuffer(decodedBuffer);
             }
-            if (mySeq !== window._audioTrackLoadSeqV216 || window.currentPlayingTrack !== filename) return;
+            if (mySeq !== window._audioTrackLoadSeqV216 || window.currentPlayingTrack !== filename) {
+                window.stopXflacPreviewNodeV264();
+                return;
+            }
+
+            // Вычисляем точную секунду эстафеты от превью к полному RAM-буферу (ПОСЛЕ сборки реверса — 0 мс пауз и прыжков!)
+            var handoffSec = 0;
+            if (window._xflacPreviewNodeV264 && window._xflacPreviewStartCtxTimeV264 && window.audioCtx) {
+                handoffSec = Math.max(0, (window.audioCtx.currentTime - window._xflacPreviewStartCtxTimeV264) * targetSpeed);
+            } else if (player && isFinite(player.currentTime) && player.currentTime > 0) {
+                handoffSec = player.currentTime;
+            }
+            window.stopXflacPreviewNodeV264();
+
+            window.studioBuffer = decodedBuffer;
+            if (handoffSec >= decodedBuffer.duration) handoffSec = 0;
+            window._studioClockV74_1 = {
+                active: true,
+                startCtxTime: window.audioCtx ? window.audioCtx.currentTime : 0,
+                startTrackSec: handoffSec,
+                lastKnownSec: handoffSec,
+                trackName: filename,
+                speed: targetSpeed
+            };
+            window._pendingSeekTargetV75 = { sec: handoffSec, ts: performance.now() };
+
+            if (deferHtmlSrcForXflacRam && player) {
+                if (window.htmlGain && window.htmlGain.gain) window.htmlGain.gain.value = 0.0;
+                window._internalPauseGuardV239 = true;
+                window._internalSeekSyncGuardV370 = true;
+                window._lastInternalMediaSrcSwitchTsV239 = performance.now();
+                player.src = mediaUrl;
+                setTimeout(function() {
+                    window._internalPauseGuardV239 = false;
+                    window._internalSeekSyncGuardV370 = false;
+                }, 250);
+            }
 
             if (!window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                 window.syncMasterPlaybackEngineV59(false);
@@ -1819,7 +1943,7 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 titleEl.innerText = 'RAM 🚀: ' + filename;
             }
             if (typeof window.updateCenterCurrentTime === 'function') {
-                window.updateCenterCurrentTime((player && player.currentTime) || 0, decodedBuffer.duration || initDur, Boolean(window.isReversed));
+                window.updateCenterCurrentTime(handoffSec, decodedBuffer.duration || initDur, Boolean(window.isReversed));
             }
             if (typeof window.updateTrackListPlayIcons === 'function') window.updateTrackListPlayIcons();
         } catch (err) {

@@ -18726,8 +18726,8 @@ def _rfft_mag_sq_2048_v264(frame_samples):
 
 
 def _compute_shazam_signature_uri_v264(pcm_s16le_bytes: bytes) -> tuple:
-    """Строит акустический отпечаток созвездия спектральных пиков (Shazam Vibra/Decibels 16kHz constellation map)
-    исключительно по звуковой волне (PCM 16kHz mono s16le) без использования имени файла!"""
+    """Строит точный акустический отпечаток созвездия спектральных пиков (Shazam Vibra/Decibels 16kHz constellation map)
+    исключительно по звуковой волне (PCM 16kHz mono s16le) без использования имени файла и текущих тегов!"""
     samples = _py_array_v264.array("h")
     usable_b = (len(pcm_s16le_bytes) // 2) * 2
     if usable_b < 32000:
@@ -18736,12 +18736,20 @@ def _compute_shazam_signature_uri_v264(pcm_s16le_bytes: bytes) -> tuple:
     if len(samples) < 16000:
         return "", 0
 
-    ring_fft = []
-    spread_ring = []
+    zero_frame = [0.0] * 1025
+    ring_fft = [list(zero_frame) for _ in range(256)]
+    spread_ring = [list(zero_frame) for _ in range(256)]
+    band_peaks = {0: [], 1: [], 2: [], 3: []}
+
+    freq_offsets = (-10, -7, -4, -3, 1, 2, 5, 8)
+    time_offsets = (-53, -45, -91, -84, -77, -70, -63, -56, -42, -35, -28, -21, -14, -7)
+
     num_frames = (len(samples) - 2048) // 128
     for f_idx in range(num_frames):
         off = f_idx * 128
         fft_out = _rfft_mag_sq_2048_v264(samples[off:off + 2048])
+        ring_fft.append(fft_out)
+
         spread = list(fft_out)
         for i in range(1023):
             m = spread[i]
@@ -18750,59 +18758,65 @@ def _compute_shazam_signature_uri_v264(pcm_s16le_bytes: bytes) -> tuple:
             if spread[i + 2] > m:
                 m = spread[i + 2]
             spread[i] = m
-        ring_fft.append(fft_out)
+
+        n_sp = len(spread_ring)
+        for b in range(1025):
+            max_v = spread[b]
+            for off_t in (1, 3, 6):
+                prev_f = spread_ring[n_sp - off_t]
+                if prev_f[b] > max_v:
+                    max_v = prev_f[b]
+                else:
+                    prev_f[b] = max_v
         spread_ring.append(spread)
 
-    num_spread = len(spread_ring)
-    for t_idx in range(num_spread):
-        s_cur = spread_ring[t_idx]
-        for off_t in (1, 3, 6):
-            if t_idx - off_t >= 0:
-                s_prev = spread_ring[t_idx - off_t]
-                for b in range(1025):
-                    if s_cur[b] > s_prev[b]:
-                        s_prev[b] = s_cur[b]
+        num_done = f_idx + 1
+        if num_done >= 46:
+            pos = len(ring_fft)
+            fft_m46 = ring_fft[pos - 46]
+            sp_m49 = spread_ring[pos - 49]
+            pass_num = num_done - 46
 
-    bands = (
-        (0, 32, 66),    # 250 - 520 Hz
-        (1, 66, 185),   # 520 - 1450 Hz
-        (2, 185, 448),  # 1450 - 3500 Hz
-        (3, 448, 704),  # 3500 - 5500 Hz
-    )
-    band_peaks = {0: [], 1: [], 2: [], 3: []}
+            for bin_idx in range(10, 1015):
+                val = fft_m46[bin_idx]
+                if val < (1.0 / 64.0) or val < sp_m49[bin_idx - 1]:
+                    continue
+                max_nb = 0.0
+                for noff in freq_offsets:
+                    c_nb = sp_m49[bin_idx + noff]
+                    if c_nb > max_nb:
+                        max_nb = c_nb
+                if val <= max_nb:
+                    continue
+                max_time = max_nb
+                for toff in time_offsets:
+                    c_tm = spread_ring[pos + toff][bin_idx - 1]
+                    if c_tm > max_time:
+                        max_time = c_tm
+                if val <= max_time:
+                    continue
 
-    for pass_num in range(46, num_frames - 10):
-        orig_f = ring_fft[pass_num - 46]
-        sp_prev = spread_ring[pass_num - 47]
-        for bin_idx in range(32, 704):
-            val = orig_f[bin_idx]
-            if val < (1.0 / 64.0) or val <= sp_prev[bin_idx - 1]:
-                continue
-            is_max = True
-            for dt in (-53, -49, -45, -42, -39, -36, -33, -30, -27, -24, -21, -18, -15, -12, -9, -6, -3):
-                if pass_num + dt >= 0 and val <= spread_ring[pass_num + dt][bin_idx]:
-                    is_max = False
-                    break
-            if not is_max:
-                continue
-            before_m = max(1e-10, _py_math_v264.log(orig_f[bin_idx - 1]))
-            peak_m = max(1e-10, _py_math_v264.log(orig_f[bin_idx]))
-            after_m = max(1e-10, _py_math_v264.log(orig_f[bin_idx + 1]))
-            peak_var_1 = peak_m * 2.0 - before_m - after_m
-            if peak_var_1 <= 0:
-                continue
-            peak_var_2 = (after_m - before_m) * 32.0 / peak_var_1
-            if abs(peak_var_2) >= 64.0:
-                continue
-            mag_u16 = int(peak_m * 1477.3 + 6144.0)
-            if mag_u16 <= 0:
-                continue
-            mag_u16 = min(65535, mag_u16)
-            corr_bin = int(bin_idx * 64.0 + peak_var_2)
-            for b_id, lo, hi in bands:
-                if lo <= bin_idx < hi:
-                    band_peaks[b_id].append((pass_num - 46, mag_u16, corr_bin))
-                    break
+                peak_m = max(_py_math_v264.log(max(1.0 / 64.0, val)), 1.0 / 64.0) * 1477.3 + 6144.0
+                before_m = max(_py_math_v264.log(max(1.0 / 64.0, fft_m46[bin_idx - 1])), 1.0 / 64.0) * 1477.3 + 6144.0
+                after_m = max(_py_math_v264.log(max(1.0 / 64.0, fft_m46[bin_idx + 1])), 1.0 / 64.0) * 1477.3 + 6144.0
+                peak_var_1 = peak_m * 2.0 - before_m - after_m
+                if peak_var_1 <= 0:
+                    continue
+                peak_var_2 = (after_m - before_m) * 32.0 / peak_var_1
+                corr_bin = int(bin_idx * 64.0 + peak_var_2)
+                freq_hz = corr_bin * (16000.0 / 2.0 / 1024.0 / 64.0)
+                if freq_hz < 250.0 or freq_hz > 5500.0:
+                    continue
+                if freq_hz < 520.0:
+                    b_id = 0
+                elif freq_hz < 1450.0:
+                    b_id = 1
+                elif freq_hz < 3500.0:
+                    b_id = 2
+                else:
+                    b_id = 3
+                mag_u16 = min(65535, max(1, int(peak_m)))
+                band_peaks[b_id].append((pass_num, mag_u16, corr_bin))
 
     contents = bytearray()
     for b_id in (0, 1, 2, 3):
@@ -18823,6 +18837,9 @@ def _compute_shazam_signature_uri_v264(pcm_s16le_bytes: bytes) -> tuple:
             buf.append(0)
         contents.extend(struct.pack("<II", 0x60030040 + b_id, len(buf)))
         contents.extend(buf)
+
+    if not contents:
+        return "", 0
 
     total_payload_len = len(contents) + 8
     header = bytearray(48)
@@ -19150,35 +19167,23 @@ def _recognize_single_track_by_waveform_v264(filename: str) -> dict:
     orig_dur_est = dur_s * jrev_spd if (dur_s > 0 and 0.25 <= jrev_spd <= 4.0) else dur_s
     inv_spd = (1.0 / jrev_spd) if (0.25 <= jrev_spd <= 4.0 and abs(jrev_spd - 1.0) > 0.02) else 1.0
 
-    # Probe positions inside the track (avoiding silent intros/outros)
-    if dur_s > 40.0:
-        offsets = [min(dur_s * 0.28, 45.0), min(dur_s * 0.55, 95.0)]
+    # Probe 3 positions inside the track (avoiding silent intros/outros)
+    if dur_s > 50.0:
+        offsets = [min(dur_s * 0.25, 42.0), min(dur_s * 0.50, 88.0), min(dur_s * 0.72, 135.0)]
     elif dur_s > 14.0:
-        offsets = [max(2.0, dur_s * 0.25)]
+        offsets = [max(2.0, dur_s * 0.25), max(4.0, dur_s * 0.55)]
     else:
         offsets = [0.0]
 
     shazam_hit = {}
-    # Pass 1: Standard waveform (with JREV speed restoration if applicable)
+    # Pass 1: Standard waveform (with JREV speed restoration if applicable) — 100% by waveform only!
     for off_s in offsets:
-        pcm_b = _extract_pcm_16k_slice_for_wave_id_v264(src_for_ff, off_s, dur_sec=9.5, speed_correction=inv_spd, de_warp_filter=False)
+        pcm_b = _extract_pcm_16k_slice_for_wave_id_v264(src_for_ff, off_s, dur_sec=11.0, speed_correction=inv_spd, de_warp_filter=False)
         sig_uri, sample_ms = _compute_shazam_signature_uri_v264(pcm_b)
         if sig_uri:
             shazam_hit = _query_shazam_by_signature_v264(sig_uri, sample_ms)
             if shazam_hit and shazam_hit.get("title"):
                 break
-
-    # Pass 2: De-warped / De-clipped filter (for tracks heavily distorted by bass boost / overdrive / speed export)
-    if not shazam_hit or not shazam_hit.get("title"):
-        probe_off = offsets[0]
-        for spd_try in ([inv_spd] if abs(inv_spd - 1.0) > 0.02 else [1.0, 0.85, 1.15]):
-            pcm_clean = _extract_pcm_16k_slice_for_wave_id_v264(src_for_ff, probe_off, dur_sec=10.0, speed_correction=spd_try, de_warp_filter=True)
-            sig_uri, sample_ms = _compute_shazam_signature_uri_v264(pcm_clean)
-            if sig_uri:
-                shazam_hit = _query_shazam_by_signature_v264(sig_uri, sample_ms)
-                if shazam_hit and shazam_hit.get("title"):
-                    shazam_hit["de_warped"] = True
-                    break
 
     if shazam_hit and shazam_hit.get("title"):
         q_enrich = f"{shazam_hit.get('artist', '')} {shazam_hit.get('title', '')}".strip()
@@ -19198,28 +19203,33 @@ def _recognize_single_track_by_waveform_v264(filename: str) -> dict:
             "duration_sec": round(orig_dur_est, 1),
         }
 
-    # If the waveform is too heavily distorted/warped (or unrecognized by acoustic fingerprint),
-    # gather best fallback candidates from existing embedded tags, hub history, or stem clues so user can pick!
-    existing_tags = get_merged_track_tags_v74(filename)
-    clue_parts = []
-    if existing_tags.get("ARTIST") and existing_tags.get("ARTIST") not in ("Unknown", "Неизвестен", "Torrent P2P"):
-        clue_parts.append(existing_tags["ARTIST"])
-    if existing_tags.get("TITLE"):
-        clue_parts.append(existing_tags["TITLE"])
-    clue_q = " ".join(clue_parts).strip()
-    if not clue_q:
-        clean_st = _clean_cover_stem_v251(filename)
-        clean_st = re.sub(r"^\d+[\.\s_-]+", "", clean_st).strip()
-        clue_q = clean_st
+    # Pass 2: De-warped / De-clipped waveform search (for remixes / speed-shifted / bass-boosted exports).
+    # IMPORTANT: NEVER use current filename or existing tags — ONLY de-warped waveform probes!
+    dewarped_hit = {}
+    probe_off = offsets[0]
+    spd_hypotheses = [inv_spd] if abs(inv_spd - 1.0) > 0.02 else [1.0, 0.88, 1.12, 0.80, 1.20]
+    for spd_try in spd_hypotheses:
+        pcm_clean = _extract_pcm_16k_slice_for_wave_id_v264(src_for_ff, probe_off, dur_sec=11.0, speed_correction=spd_try, de_warp_filter=True)
+        sig_uri, sample_ms = _compute_shazam_signature_uri_v264(pcm_clean)
+        if sig_uri:
+            dewarped_hit = _query_shazam_by_signature_v264(sig_uri, sample_ms)
+            if dewarped_hit and dewarped_hit.get("title"):
+                dewarped_hit["de_warped"] = True
+                break
 
-    candidates = _enrich_or_search_multi_db_meta_v264(clue_q, target_dur_sec=orig_dur_est, limit=10) if len(clue_q) >= 2 else []
+    wave_candidates = []
+    if dewarped_hit and dewarped_hit.get("title"):
+        q_dw = f"{dewarped_hit.get('artist', '')} {dewarped_hit.get('title', '')}".strip()
+        enriched_dw = _enrich_or_search_multi_db_meta_v264(q_dw, target_dur_sec=orig_dur_est, limit=8)
+        wave_candidates = [dewarped_hit] + [c for c in enriched_dw if c.get("title") != dewarped_hit.get("title")]
+
     return {
         "status": "ok",
         "exact_match": False,
         "warped_wave": True,
-        "message": "Невозможно точно определить трек по звуковой волне (волна сильно искажена экспортом/DSP или отсутствует в базе). Хотите посмотреть наиболее подходящие варианты?",
-        "candidates": candidates,
-        "clue_query": clue_q,
+        "message": "Невозможно точно определить трек по звуковой волне (волна сильно искажена экспортом/ремиксом). Хотите посмотреть наиболее подходящие варианты?",
+        "candidates": wave_candidates[:10],
+        "clue_query": "",
         "duration_sec": round(orig_dur_est, 1),
     }
 

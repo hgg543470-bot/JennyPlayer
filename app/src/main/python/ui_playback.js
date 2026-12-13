@@ -544,6 +544,7 @@ document.addEventListener("DOMContentLoaded", () => {
         player.onseeking = () => {};
 
         player.onseeked = () => {
+            if (window._internalSeekSyncGuardV370) return;
             if (!player.paused && typeof window.syncMasterPlaybackEngineV59 === 'function') {
                 window.syncMasterPlaybackEngineV59(false);
             }
@@ -561,6 +562,11 @@ document.addEventListener("DOMContentLoaded", () => {
         };
 
         player.onended = () => {
+            if (window.isStudioPlaying && window.studioSourceNode && window.studioBuffer && typeof window.getTruePlaybackTimeV74_2 === 'function') {
+                if (window.getTruePlaybackTimeV74_2() < window.studioBuffer.duration - 1.5) {
+                    return;
+                }
+            }
             let wasReversed = window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed);
 
             if (window.scrubState && window.scrubState.active && !window.scrubState.locked) {
@@ -575,11 +581,13 @@ document.addEventListener("DOMContentLoaded", () => {
         };
 
         player.ontimeupdate = () => {
-            let effDur = (isFinite(player.duration) && player.duration > 0) ? player.duration : (window.studioBuffer ? window.studioBuffer.duration : 0);
-            if (effDur > 0) {
+            if (window._xflacPreviewNodeV264) return;
+            let effDur = (window.studioBuffer && window.studioBuffer.duration > 0) ? window.studioBuffer.duration : ((isFinite(player.duration) && player.duration > 0) ? player.duration : 0);
+            let effTime = (window.isStudioPlaying && window.studioSourceNode && typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : player.currentTime;
+            if (effDur > 0 && isFinite(effTime)) {
                 let isVisualReverse = window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed);
-                if(typeof window.updateProgressUI === 'function') window.updateProgressUI(player.currentTime, effDur, isVisualReverse);
-                window.updateCenterCurrentTime(player.currentTime, effDur, isVisualReverse);
+                if(typeof window.updateProgressUI === 'function') window.updateProgressUI(effTime, effDur, isVisualReverse);
+                window.updateCenterCurrentTime(effTime, effDur, isVisualReverse);
             }
         };
     }
