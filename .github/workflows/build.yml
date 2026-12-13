@@ -155,7 +155,7 @@ jobs:
         rm -f icon_raw.jpg
 
     - name: Подготовка Gradle с кэшем
-      uses: gradle/actions/setup-gradle@v3
+      uses: gradle/actions/setup-gradle@v4
       with:
         gradle-version: '7.6'
 
