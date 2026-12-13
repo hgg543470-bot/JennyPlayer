@@ -6302,12 +6302,30 @@ window.stopAllExternalStreamsV97 = function() {
         var st = window._spacesStudioStateV264;
         var raw = String(urlOrPath || '/').trim() || '/';
         if (!raw.startsWith('http://') && !raw.startsWith('https://') && !raw.startsWith('/')) {
-            // Treat as search query or domain
+            // Если ввели домен зеркала (например world82.spcs.bio или spaces.im) — делаем его активным зеркалом и переходим!
             if (/^(world\d*\.)?(spcs|spaces)\.[a-z]{2,6}/i.test(raw)) {
                 raw = 'https://' + raw;
             } else {
-                raw = (st.activeMirror || 'https://spcs.me') + '/search/?q=' + encodeURIComponent(raw);
+                raw = (st.activeMirror || 'https://world82.spcs.bio') + '/search/?q=' + encodeURIComponent(raw);
             }
+        }
+        if (raw.startsWith('http://') || raw.startsWith('https://')) {
+            try {
+                var uObj = new URL(raw);
+                if (/(spcs|spaces)\./i.test(uObj.hostname)) {
+                    var newOrigin = uObj.protocol + '//' + uObj.host;
+                    if (newOrigin !== st.activeMirror) {
+                        st.activeMirror = newOrigin;
+                        var badge = document.getElementById('spacesMirrorBadgeV264');
+                        if (badge) badge.innerText = '🟢 ' + uObj.host + ' ▾';
+                        fetch('/api/spaces/mirrors', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'select', mirror: newOrigin })
+                        }).catch(function() {});
+                    }
+                }
+            } catch (e) {}
         }
         st.currentUrl = raw;
         if (pushHist !== false) {

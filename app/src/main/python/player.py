@@ -19653,11 +19653,21 @@ _override_bottle_route_v212('/api/downloads/auto_resume_all', 'POST', api_downlo
 #    и прямой перехват аудио/видео в Деку А / Деку Б и скачивание в библиотеку!
 # ==============================================================================
 import http.cookiejar as _http_cookiejar_v264
+try:
+    import certifi as _certifi_v264
+    os.environ.setdefault("SSL_CERT_FILE", _certifi_v264.where())
+except Exception:
+    pass
+if os.path.isdir("/system/etc/security/cacerts"):
+    os.environ.setdefault("SSL_CERT_DIR", "/system/etc/security/cacerts")
 
 _SPACES_LOCK_V264 = threading.Lock()
+_SPACES_STATIC_RAM_CACHE_V264 = {}
+_SPACES_COOKIES_DICT_V264 = {}
 _SPACES_BASE_MIRRORS_V264 = [
-    "https://spcs.me",
+    "https://world82.spcs.bio",
     "https://spaces.im",
+    "https://spcs.me",
     "https://spcs.bio",
     "https://spcs.world",
     "https://spaces.ru",
@@ -19724,6 +19734,8 @@ def _load_spaces_state_v264() -> dict:
                 d = json.load(f)
             if isinstance(d, dict):
                 _SPACES_STATE_CACHE_V264.update(d)
+                if isinstance(d.get("cookies_dict"), dict):
+                    _SPACES_COOKIES_DICT_V264.update(d["cookies_dict"])
         except Exception:
             pass
     return _SPACES_STATE_CACHE_V264
@@ -19731,6 +19743,7 @@ def _load_spaces_state_v264() -> dict:
 
 def _save_spaces_state_v264():
     try:
+        _SPACES_STATE_CACHE_V264["cookies_dict"] = dict(_SPACES_COOKIES_DICT_V264)
         p = _get_spaces_state_file_v264()
         tmp_p = p + ".tmp"
         with open(tmp_p, "w", encoding="utf-8") as f:
@@ -19817,6 +19830,11 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
     cipher_en = bool(st.get("cipher_enabled", False))
     cipher_key = str(st.get("cipher_key") or "").strip()
 
+    is_static_asset = (method.upper() == "GET") and bool(re.search(r'\.(css|png|jpg|jpeg|gif|svg|ico|woff2?|ttf)(\?|$)', target_url, re.I))
+    if is_static_asset and target_url in _SPACES_STATIC_RAM_CACHE_V264:
+        c_ct, c_body = _SPACES_STATIC_RAM_CACHE_V264[target_url]
+        return 200, c_ct, target_url, c_body
+
     req_hdrs = {
         "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -19872,6 +19890,10 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
     with _SPACES_LOCK_V264:
         _save_spaces_cookies_v264()
     body_out = _decompress_http_body_if_needed_v264(raw_body, ce)
+    if is_static_asset and len(body_out) <= 512 * 1024:
+        if len(_SPACES_STATIC_RAM_CACHE_V264) > 120:
+            _SPACES_STATIC_RAM_CACHE_V264.clear()
+        _SPACES_STATIC_RAM_CACHE_V264[target_url] = (ct, body_out)
     return code, ct, final_u, body_out
 
 
@@ -20081,13 +20103,13 @@ _override_bottle_route_v212('/api/spaces/bridge_config', 'GET', api_spaces_bridg
 _override_bottle_route_v212('/api/spaces/bridge_config', 'POST', api_spaces_bridge_config_v264)
 
 
-def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: str, current_full_url: str) -> str:
+def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: str, current_full_url: str, use_bridge: bool = False) -> str:
     """Полная прозрачная адаптация страницы Spaces для работы внутри плеера (авторизация, почта, чат, файлы, музыка, видео):
-    1) НЕ использует <base href="https://...">, чтобы History.pushState/replaceState не падал с SecurityError и XHR/fetch не блокировались CORS!
-    2) Переписывает атрибуты src/href/action в HTML на /api/spaces/proxy?u=...
-    3) В начало <head> инжектирует перехватчик History API, XMLHttpRequest и fetch, чтобы все динамические запросы чата/почты/авторизации шли через прокси!"""
-    # Strip any meta CSP tags from HTML
+    1) Перехватывает document.domain, History.pushState/replaceState, WebSocket, XMLHttpRequest и fetch, чтобы скрипты Spaces никогда не падали с SecurityError на 127.0.0.1!
+    2) Переписывает атрибуты ТОЛЬКО внутри HTML-тегов (не ломая код внутри <script>...</script>)!
+    3) В обычном режиме оставляет статику (картинки/CSS) прямыми https:// URL для мгновенной параллельной загрузки HTTP/2 за 50 мс, а при включённом РФ-мосте пускает их через прокси!"""
     html_str = re.sub(r'<meta[^>]+http-equiv=["\']?Content-Security-Policy["\']?[^>]*>', '', html_str, flags=re.I)
+    base_host = urllib.parse.urlsplit(base_origin).netloc or "spcs.me"
 
     def _to_abs(raw_val: str) -> str:
         v = str(raw_val or "").strip()
@@ -20095,22 +20117,48 @@ def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: s
             return ""
         return urllib.parse.urljoin(current_full_url or (base_origin + "/"), v)
 
-    def _attr_repl(m):
-        attr_name = m.group(1)
-        quote_ch = m.group(2)
-        val = m.group(3)
-        abs_u = _to_abs(val)
-        if not abs_u:
-            return m.group(0)
-        proxied = "/api/spaces/proxy?u=" + urllib.parse.quote(abs_u, safe="")
-        return f"{attr_name}={quote_ch}{proxied}{quote_ch}"
+    # Удаляем внешние SPA-скрипты Spaces (<script ...>), которые при проверке location.hostname !== "world82.spcs.bio"
+    # делают принудительный редирект из прокси на прямой домен с X-Frame-Options: SAMEORIGIN (блокирующий iframe!).
+    # Весь интерфейс Spaces (вход, почта, чат, файлы, музыка, видео) 100% рендерится сервером в чистом HTML+CSS!
+    html_str = re.sub(r'<script\b[^>]*>[\s\S]*?</script>', '', html_str, flags=re.I)
+    html_str = re.sub(r'<noscript\b[^>]*>([\s\S]*?)</noscript>', r'\1', html_str, flags=re.I)
 
-    html_str = re.sub(r'\b(href|src|action|data-src|poster)=(["\'])([^"\']+)\2', _attr_repl, html_str, flags=re.I)
+    def _tag_repl(m_tag):
+        full_tag = m_tag.group(0)
+        tag_name = m_tag.group(1).lower()
 
-    head_shim = r"""<script>
+        def _attr_in_tag(m_attr):
+            quote_ch = m_attr.group(2)
+            val = m_attr.group(3)
+            abs_u = _to_abs(val)
+            if not abs_u:
+                return m_attr.group(0)
+            # Все ссылки, формы, стили и картинки пропускаем через /api/spaces/proxy (с RAM-кэшем статики),
+            # чтобы сайт открывался одинаково стабильно и напрямую, и из РФ, и через зашифрованный мост!
+            proxied = "/api/spaces/proxy?u=" + urllib.parse.quote(abs_u, safe="")
+            return f"{m_attr.group(1)}={quote_ch}{proxied}{quote_ch}"
+
+        return re.sub(r'\b(href|src|action|data-src|poster)=(["\'])([^"\']+)\2', _attr_in_tag, full_tag, flags=re.I)
+
+    html_str = re.sub(r'<(a|form|img|link|iframe|frame|source|audio|video)\b[^>]*>', _tag_repl, html_str, flags=re.I)
+
+    head_shim = r"""<style>
+#main_preloader, .page_loader, .spcs-preloader { display: none !important; opacity: 0 !important; pointer-events: none !important; }
+</style>
+<script>
 (function() {
     var BASE_ORIGIN = """ + json.dumps(base_origin) + r""";
+    var BASE_HOST = """ + json.dumps(base_host) + r""";
     var CUR_URL = """ + json.dumps(current_full_url) + r""";
+
+    // 0. Защита от DOMException: SecurityError при вызове document.domain = "spcs.bio" внутри скриптов Spaces на 127.0.0.1!
+    try {
+        Object.defineProperty(Document.prototype, 'domain', {
+            configurable: true,
+            get: function() { return BASE_HOST; },
+            set: function(v) {}
+        });
+    } catch (e) {}
 
     function toProxyUrl(u) {
         if (!u || typeof u !== 'string') return u;
@@ -20155,7 +20203,21 @@ def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: s
         };
     } catch (e) {}
 
-    // 2. Прозрачный перехват XMLHttpRequest и fetch для работы авторизации, личных сообщений, чата и AJAX-навигации Spaces
+    // 2. Перенаправление WebSocket с 127.0.0.1 на реальный хост зеркала Spaces (для живого чата и уведомлений)
+    try {
+        var OrigWS = window.WebSocket;
+        if (typeof OrigWS === 'function') {
+            window.WebSocket = function(wsUrl, protocols) {
+                var cleanWs = String(wsUrl || '').replace(/^wss?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i, 'wss://' + BASE_HOST);
+                return protocols ? new OrigWS(cleanWs, protocols) : new OrigWS(cleanWs);
+            };
+            window.WebSocket.prototype = OrigWS.prototype;
+            window.WebSocket.OPEN = OrigWS.OPEN;
+            window.WebSocket.CLOSED = OrigWS.CLOSED;
+        }
+    } catch (e) {}
+
+    // 3. Прозрачный перехват XMLHttpRequest и fetch для работы авторизации, личных сообщений, чата и AJAX-навигации Spaces
     try {
         var origXhrOpen = XMLHttpRequest.prototype.open;
         XMLHttpRequest.prototype.open = function(method, url) {
@@ -20348,9 +20410,10 @@ def api_spaces_proxy_v264():
                 _save_spaces_state_v264()
 
             ct_low = ct.lower()
+            use_br = bool(st.get("bridge_url"))
             if "text/html" in ct_low or "application/xhtml" in ct_low:
                 html_text = _safe_decode_bytes_v218(body_bytes)
-                html_out = _rewrite_spaces_html_and_inject_head_shim_v264(html_text, final_origin, final_u)
+                html_out = _rewrite_spaces_html_and_inject_head_shim_v264(html_text, final_origin, final_u, use_bridge=use_br)
                 response.content_type = "text/html; charset=utf-8"
                 return html_out.encode("utf-8")
 

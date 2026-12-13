@@ -26,6 +26,7 @@ android {
             pip {
                 install "bottle"
                 install "waitress"
+                install "certifi"
             }
         }
     }
