@@ -20095,12 +20095,93 @@ def _decompress_http_body_if_needed_v264(raw_bytes: bytes, content_encoding: str
     return raw_bytes
 
 
+# ==============================================================================
+# [FIX-SPACES-COOKIE-DOMAINS] Куки раздельно по сайтам.
+# Что было: все куки лежали в одном общем словаре _SPACES_COOKIES_DICT_V264 без привязки к сайту и целиком
+# отправлялись на ЛЮБОЙ адрес, который запрашивал модуль. Последствия:
+#   • ответ другого адреса Spaces (spcs.me, spcs.top, spaces.ru — у каждого свои sid и user_id) или рекламной
+#     сети затирал sid вошедшего пользователя, и Spaces выкидывал на страницу входа («сессия сбрасывается»);
+#   • кука сессии Spaces уходила на посторонние адреса (Яндекс, Google и т.п.), когда скрипты сайта обращались
+#     к ним через модуль.
+# Что теперь:
+#   • у каждого сайта (spaces.im, spcs.bio, spcs.me ...) свой набор кук, хранится в состоянии модуля
+#     в ключе "cookies_by_site" и переживает перезапуск;
+#   • на адрес уходят только куки его сайта: из хранилища кук (оно само знает домены) плюс свои из набора;
+#   • на адреса не из семейства Spaces куки не отправляются и не запоминаются вовсе.
+# Старый общий словарь остаётся (в него больше не пишутся чужие куки), но для отправки не используется.
+# ==============================================================================
+def _spaces_cookie_host_v420(url_str: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(str(url_str or "")).hostname or "").lower()
+    except Exception:
+        return ""
+
+
+def _is_spaces_family_host_v420(host: str) -> bool:
+    return bool(re.search(r'(^|\.)(spcs|spaces|spac)[a-z0-9-]*\.[a-z]{2,}$', str(host or "").lower()))
+
+
+def _spaces_site_cookies_v420(url_or_host: str, create: bool = True):
+    """Набор кук сайта (два последних слова адреса: world84.spcs.bio -> spcs.bio) или None для посторонних адресов."""
+    host = str(url_or_host or "").lower()
+    if "://" in host:
+        host = _spaces_cookie_host_v420(host)
+    if not _is_spaces_family_host_v420(host):
+        return None
+    site = ".".join(host.split(".")[-2:])
+    by_site = _SPACES_STATE_CACHE_V264.get("cookies_by_site")
+    if not isinstance(by_site, dict):
+        if not create:
+            return None
+        by_site = {}
+        _SPACES_STATE_CACHE_V264["cookies_by_site"] = by_site
+    site_d = by_site.get(site)
+    if not isinstance(site_d, dict):
+        if not create:
+            return None
+        site_d = {}
+        by_site[site] = site_d
+    return site_d
+
+
+def _spaces_cookie_header_for_url_v420(url_str: str, jar=None) -> str:
+    """Строка Cookie только для сайта этого адреса; для посторонних адресов — пустая."""
+    host = _spaces_cookie_host_v420(url_str)
+    if not _is_spaces_family_host_v420(host):
+        return ""
+    merged = {}
+    if jar is not None:
+        try:
+            for ck in jar:
+                ck_dom = str(getattr(ck, "domain", "") or "").lstrip(".").lower()
+                if not ck_dom or not (host == ck_dom or host.endswith("." + ck_dom)):
+                    continue
+                if ck.name and ck.value and not ck.is_expired():
+                    merged[ck.name] = ck.value
+        except Exception:
+            pass
+    site_d = _spaces_site_cookies_v420(host, create=False)
+    if site_d:
+        for k, v in list(site_d.items()):
+            if k and v:
+                merged[k] = v
+    return "; ".join(f"{k}={v}" for k, v in merged.items())
+
+
 def _extract_and_store_spaces_cookies_v264(url_str: str, resp_headers=None) -> bool:
     changed = False
+    # [FIX-SPACES-COOKIE-DOMAINS] куки пишутся в набор сайта, с которого пришли; посторонние адреса пропускаются
+    site_cookies_v420 = _spaces_site_cookies_v420(url_str)
+    if site_cookies_v420 is None:
+        return False
     if url_str:
         m_sid = re.search(r'[?&]sid=([A-Za-z0-9_.-]+)', str(url_str))
-        if m_sid and m_sid.group(1):
+        # [FIX-SPACES-COOKIE-DOMAINS] Сессию из адреса (?sid=...) берём, только если на этом сайте ещё НЕ выполнен вход.
+        # Иначе гостевая сессия, которую spaces.ru / spaces-social.net подставляют в адрес при перенаправлении на
+        # spaces.im (модуль ходит на них сам при подборе зеркала), затирала сессию вошедшего пользователя.
+        if m_sid and m_sid.group(1) and not (site_cookies_v420.get("sid") and site_cookies_v420.get("user_id")):
             _SPACES_COOKIES_DICT_V264["sid"] = m_sid.group(1)
+            site_cookies_v420["sid"] = m_sid.group(1)
             changed = True
     if resp_headers is not None:
         raw_cookies = []
@@ -20118,12 +20199,14 @@ def _extract_and_store_spaces_cookies_v264(url_str: str, resp_headers=None) -> b
                 ck_v = ck_v.strip()
                 if ck_k and ck_v and ck_v.lower() != "deleted":
                     _SPACES_COOKIES_DICT_V264[ck_k] = ck_v
+                    site_cookies_v420[ck_k] = ck_v
                     changed = True
-                elif ck_k and ck_k in _SPACES_COOKIES_DICT_V264:
+                elif ck_k and (ck_k in _SPACES_COOKIES_DICT_V264 or ck_k in site_cookies_v420):
                     # [FIX-SPACES-LOGIN-COOKIES] Пустое значение или "deleted" — это команда сайта СТЕРЕТЬ куку
                     # (при входе Spaces так стирает гостевую gid). Раньше такая команда пропускалась, старая
                     # гостевая кука продолжала уходить на сайт, и он считал пользователя невошедшим.
                     _SPACES_COOKIES_DICT_V264.pop(ck_k, None)
+                    site_cookies_v420.pop(ck_k, None)
                     changed = True
     return changed
 
@@ -20135,13 +20218,21 @@ class _SpacesCookieRedirectHandlerV264(urllib.request.HTTPRedirectHandler):
     Этот обработчик перед каждым перенаправлением забирает куки из ответа и из ?sid= нового адреса
     и пересобирает заголовок Cookie заново."""
 
+    def __init__(self, jar=None):
+        self._jar_v420 = jar
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new_req = urllib.request.HTTPRedirectHandler.redirect_request(self, req, fp, code, msg, headers, newurl)
         if new_req is None:
             return new_req
         try:
-            _extract_and_store_spaces_cookies_v264(newurl, headers)
-            fresh_cookie_str = "; ".join(f"{k}={v}" for k, v in _SPACES_COOKIES_DICT_V264.items() if k and v)
+            # [FIX-SPACES-COOKIE-DOMAINS] куки ответа относятся к сайту, который ответил (req), а ?sid= — к новому адресу
+            try:
+                _extract_and_store_spaces_cookies_v264(re.sub(r'([?&])sid=', r'\1_sid_=', req.full_url), headers)
+            except Exception:
+                pass
+            _extract_and_store_spaces_cookies_v264(newurl, None)
+            fresh_cookie_str = _spaces_cookie_header_for_url_v420(newurl, self._jar_v420)
             for hdr_name in list(new_req.headers.keys()):
                 if hdr_name.lower() == "cookie":
                     del new_req.headers[hdr_name]
@@ -20190,18 +20281,22 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
     }
     if headers:
         req_hdrs.update(headers)
-    if _SPACES_COOKIES_DICT_V264:
-        cookie_str = "; ".join(f"{k}={v}" for k, v in _SPACES_COOKIES_DICT_V264.items() if k and v)
-        if cookie_str:
-            req_hdrs["Cookie"] = cookie_str
-
     with _SPACES_LOCK_V264:
         jar = _get_spaces_cookie_jar_v264()
-        opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(jar),
-            urllib.request.HTTPSHandler(context=_yt_ssl_ctx_v230()),
-            _SpacesCookieRedirectHandlerV264(),  # [FIX-SPACES-LOGIN-COOKIES] свежие куки на каждом перенаправлении
-        )
+        # [FIX-SPACES-COOKIE-DOMAINS] на адрес уходят только куки его сайта; посторонним адресам куки не шлём и не храним
+        cookie_str = _spaces_cookie_header_for_url_v420(target_url, jar)
+        if cookie_str:
+            req_hdrs["Cookie"] = cookie_str
+        if _is_spaces_family_host_v420(_spaces_cookie_host_v420(target_url)):
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPCookieProcessor(jar),
+                urllib.request.HTTPSHandler(context=_yt_ssl_ctx_v230()),
+                _SpacesCookieRedirectHandlerV264(jar),  # [FIX-SPACES-LOGIN-COOKIES] свежие куки на каждом перенаправлении
+            )
+        else:
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPSHandler(context=_yt_ssl_ctx_v230()),
+            )
 
     if bridge_url and bridge_url.startswith(("http://", "https://")):
         # Маршрутизация через пользовательский РФ-мост (с опциональным шифрованием конверта JSPC1)
@@ -20285,8 +20380,13 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
             if ck_dom and final_host_ck and not (final_host_ck == ck_dom or final_host_ck.endswith("." + ck_dom)):
                 continue
             if ck.name and ck.value:
+                site_d_v420 = _spaces_site_cookies_v420(final_host_ck)
+                if site_d_v420 is None:
+                    continue
+                if site_d_v420.get(ck.name) != ck.value:
+                    site_d_v420[ck.name] = ck.value
+                    cookie_changed = True
                 _SPACES_COOKIES_DICT_V264[ck.name] = ck.value
-                cookie_changed = True
         raw_body = resp.read(25 * 1024 * 1024)
     if not is_static_asset and cookie_changed:
         with _SPACES_LOCK_V264:
@@ -20309,8 +20409,9 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
             for m_stub_ck in re.finditer(r'document\.cookie\s*=\s*["\']\s*([A-Za-z0-9_.-]+)=([^;"\']*)', html_peek):
                 stub_k = m_stub_ck.group(1).strip()
                 stub_v = m_stub_ck.group(2).strip()
-                if stub_k and stub_v and _SPACES_COOKIES_DICT_V264.get(stub_k) != stub_v:
-                    _SPACES_COOKIES_DICT_V264[stub_k] = stub_v
+                stub_site_v420 = _spaces_site_cookies_v420(final_u)
+                if stub_k and stub_v and stub_site_v420 is not None and stub_site_v420.get(stub_k) != stub_v:
+                    stub_site_v420[stub_k] = stub_v
                     stub_cookie_added = True
             if stub_cookie_added:
                 with _SPACES_LOCK_V264:
