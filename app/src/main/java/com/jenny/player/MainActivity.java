@@ -386,6 +386,24 @@ public class MainActivity extends AppCompatActivity {
             evalJs("if(window.toggleVideoNativeFullscreenV132) window.toggleVideoNativeFullscreenV132();");
             return;
         }
+        // [FIX-SPACES-TOP-NAV] Если вместо плеера на весь экран открылся посторонний сайт, кнопка «Назад»
+        // возвращает в плеер, а не закрывает приложение.
+        try {
+            if (webView != null) {
+                String curUrl = webView.getUrl();
+                Uri curUri = (curUrl != null) ? Uri.parse(curUrl) : null;
+                String curHost = (curUri != null) ? curUri.getHost() : null;
+                boolean isHttp = curUrl != null && (curUrl.startsWith("http://") || curUrl.startsWith("https://"));
+                if (isHttp && curHost != null && !"127.0.0.1".equals(curHost) && !"localhost".equalsIgnoreCase(curHost)) {
+                    if (webView.canGoBack()) {
+                        webView.goBack();
+                    } else {
+                        webView.loadUrl("http://127.0.0.1:8080");
+                    }
+                    return;
+                }
+            }
+        } catch (Exception ignored) {}
         super.onBackPressed();
     }
 
@@ -2096,8 +2114,36 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private static final class JennyDirectMediaWebViewClientV238 extends WebViewClient {
+        // [FIX-SPACES-TOP-NAV] защита от повторного перехвата одного и того же адреса подряд
+        private static String lastSpacesTopNavUrlV420 = "";
+        private static long lastSpacesTopNavTsV420 = 0L;
+
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            // [FIX-SPACES-TOP-NAV] Ссылки и кнопки Spaces, открывающие «новое окно» (target=_blank, window.open),
+            // загружались вместо самого плеера: сайт занимал весь экран, уже без кук модуля (просил вход заново),
+            // и вернуться было нельзя. Теперь такой переход на адреса Spaces отменяется и открывается в окне модуля.
+            if (request != null && request.isForMainFrame()) {
+                Uri topU = request.getUrl();
+                String topHost = (topU != null) ? topU.getHost() : null;
+                if (topHost != null && topHost.toLowerCase(Locale.ROOT).matches("(.*\\.)?(spcs|spaces|spac)[a-z0-9-]*\\.[a-z]{2,}")) {
+                    String topUrl = topU.toString();
+                    if (topUrl.startsWith("http://") || topUrl.startsWith("https://")) {
+                        long nowTs = android.os.SystemClock.elapsedRealtime();
+                        boolean sameAgain = topUrl.equals(lastSpacesTopNavUrlV420) && (nowTs - lastSpacesTopNavTsV420) < 3000L;
+                        lastSpacesTopNavUrlV420 = topUrl;
+                        lastSpacesTopNavTsV420 = nowTs;
+                        if (!sameAgain) {
+                            String escapedTop = topUrl.replace("\\", "\\\\").replace("'", "\\'");
+                            view.post(() -> view.evaluateJavascript(
+                                "if(window.navigateSpacesFrameV264) window.navigateSpacesFrameV264('" + escapedTop + "', true);",
+                                null
+                            ));
+                        }
+                        return true;
+                    }
+                }
+            }
             if (request != null && !request.isForMainFrame()) {
                 Uri u = request.getUrl();
                 if (u != null) {
