@@ -20119,7 +20119,37 @@ def _extract_and_store_spaces_cookies_v264(url_str: str, resp_headers=None) -> b
                 if ck_k and ck_v and ck_v.lower() != "deleted":
                     _SPACES_COOKIES_DICT_V264[ck_k] = ck_v
                     changed = True
+                elif ck_k and ck_k in _SPACES_COOKIES_DICT_V264:
+                    # [FIX-SPACES-LOGIN-COOKIES] Пустое значение или "deleted" — это команда сайта СТЕРЕТЬ куку
+                    # (при входе Spaces так стирает гостевую gid). Раньше такая команда пропускалась, старая
+                    # гостевая кука продолжала уходить на сайт, и он считал пользователя невошедшим.
+                    _SPACES_COOKIES_DICT_V264.pop(ck_k, None)
+                    changed = True
     return changed
+
+
+class _SpacesCookieRedirectHandlerV264(urllib.request.HTTPRedirectHandler):
+    """[FIX-SPACES-LOGIN-COOKIES] При входе Spaces делает 2 перенаправления подряд и на каждом выдаёт новую куку сессии
+    (sid), user_id и стирает гостевую gid. Заголовок Cookie у нас собирается вручную один раз перед запросом, поэтому
+    на перенаправлениях уходили старые гостевые куки и вход «не прилипал» (в Chrome работало, в модуле нет).
+    Этот обработчик перед каждым перенаправлением забирает куки из ответа и из ?sid= нового адреса
+    и пересобирает заголовок Cookie заново."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = urllib.request.HTTPRedirectHandler.redirect_request(self, req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return new_req
+        try:
+            _extract_and_store_spaces_cookies_v264(newurl, headers)
+            fresh_cookie_str = "; ".join(f"{k}={v}" for k, v in _SPACES_COOKIES_DICT_V264.items() if k and v)
+            for hdr_name in list(new_req.headers.keys()):
+                if hdr_name.lower() == "cookie":
+                    del new_req.headers[hdr_name]
+            if fresh_cookie_str:
+                new_req.add_header("Cookie", fresh_cookie_str)
+        except Exception:
+            pass
+        return new_req
 
 
 def _strip_sid_from_spaces_url_v264(u: str) -> str:
@@ -20170,6 +20200,7 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
         opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(jar),
             urllib.request.HTTPSHandler(context=_yt_ssl_ctx_v230()),
+            _SpacesCookieRedirectHandlerV264(),  # [FIX-SPACES-LOGIN-COOKIES] свежие куки на каждом перенаправлении
         )
 
     if bridge_url and bridge_url.startswith(("http://", "https://")):
@@ -20246,7 +20277,13 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
         ce = resp.headers.get("Content-Encoding") or ""
         final_u = resp.geturl() or target_url
         cookie_changed = _extract_and_store_spaces_cookies_v264(final_u, resp.headers)
+        # [FIX-SPACES-LOGIN-COOKIES] Берём из хранилища только куки ТОГО зеркала, с которого пришёл ответ. Раньше брались
+        # куки всех зеркал подряд, и гостевая sid другого зеркала могла затереть sid вошедшего пользователя.
+        final_host_ck = (urllib.parse.urlsplit(final_u).hostname or "").lower()
         for ck in jar:
+            ck_dom = str(getattr(ck, "domain", "") or "").lstrip(".").lower()
+            if ck_dom and final_host_ck and not (final_host_ck == ck_dom or final_host_ck.endswith("." + ck_dom)):
+                continue
             if ck.name and ck.value:
                 _SPACES_COOKIES_DICT_V264[ck.name] = ck.value
                 cookie_changed = True
