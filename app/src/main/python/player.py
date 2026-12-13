@@ -20227,6 +20227,24 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
     if _hop < 3 and method.upper() == "GET" and ("text/html" in ct.lower() or "application/xhtml" in ct.lower()):
         html_peek = body_out[:32768].decode("utf-8", errors="ignore")
         low_peek = html_peek.lower()
+        # [FIX-SPACES-JS-PASSED] spaces.im (и spaces.ru / spaces-social.net, которые на него перенаправляют) первым ответом
+        # отдаёт не сайт, а крошечную заглушку «Загрузка страницы...»: её скрипт ставит куку js_passed=2 и перезагружает
+        # страницу, и только после этого сервер присылает настоящий сайт. Ниже по коду все <script> вырезаются, поэтому
+        # в окне модуля заглушка висела вечно. Делаем то же, что сделал бы браузер: берём куку из заглушки,
+        # запоминаем её и сразу запрашиваем страницу ещё раз.
+        if len(body_out) < 16384 and "document.cookie" in low_peek and "location.reload" in low_peek:
+            stub_cookie_added = False
+            for m_stub_ck in re.finditer(r'document\.cookie\s*=\s*["\']\s*([A-Za-z0-9_.-]+)=([^;"\']*)', html_peek):
+                stub_k = m_stub_ck.group(1).strip()
+                stub_v = m_stub_ck.group(2).strip()
+                if stub_k and stub_v and _SPACES_COOKIES_DICT_V264.get(stub_k) != stub_v:
+                    _SPACES_COOKIES_DICT_V264[stub_k] = stub_v
+                    stub_cookie_added = True
+            if stub_cookie_added:
+                with _SPACES_LOCK_V264:
+                    _save_spaces_state_v264()
+                return _spaces_transport_fetch_v264(target_url, method="GET", headers=headers, timeout_sec=timeout_sec, _hop=_hop + 1)
+
         # 1. Если попали на шлюз 'скоро перестанет существовать' (spcs.me) — сразу забираем актуальный worldXX.spcs.bio!
         if "перестанет существовать" in low_peek or "актуальный адрес" in low_peek:
             m_world = re.search(r'https?://(world\d+\.(?:spcs|spaces)\.[a-z]{2,6})(?:/[^\s"\'<>]*)?', html_peek, re.I)
