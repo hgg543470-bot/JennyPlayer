@@ -20205,7 +20205,42 @@ def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: 
         return code, ct, final_u, body_out
 
     req = urllib.request.Request(target_url, data=post_data, headers=req_hdrs, method=method.upper())
-    with opener.open(req, timeout=timeout_sec) as resp:
+    # [FIX-SPACES-GATEWAY-410] Старые домены (spcs.me) отдают страницу «Ссылка скоро перестанет существовать...
+    # актуальный адрес: https://worldNN.spcs.bio/» с кодом ошибки 410. Из-за кода ошибки запрос падал раньше, чем
+    # доходил до автоперехода ниже (шаг 1), и актуальный адрес никогда не подхватывался. Теперь адрес берётся прямо
+    # из этой страницы. Активным зеркалом он становится ТОЛЬКО если реально ответил: там, где worldNN недоступен
+    # (вне РФ), всё остаётся как было — наверх уходит та же ошибка 410 с тем же телом страницы.
+    try:
+        resp_opened = opener.open(req, timeout=timeout_sec)
+    except urllib.error.HTTPError as he_gw:
+        gw_raw = b""
+        try:
+            gw_raw = he_gw.read() or b""
+        except Exception:
+            gw_raw = b""
+        gw_hdrs = he_gw.headers
+        try:
+            gw_ce = (gw_hdrs.get("Content-Encoding") or "") if gw_hdrs is not None else ""
+            gw_peek = _decompress_http_body_if_needed_v264(gw_raw, gw_ce)[:65536].decode("utf-8", errors="ignore")
+            gw_low = gw_peek.lower()
+            if _hop < 3 and method.upper() == "GET" and ("перестанет существовать" in gw_low or "актуальный адрес" in gw_low):
+                m_gw_world = re.search(r'https?://(world\d+\.(?:spcs|spaces)\.[a-z]{2,6})(?:/[^\s"\'<>]*)?', gw_peek, re.I)
+                if m_gw_world:
+                    gw_origin = "https://" + m_gw_world.group(1).lower()
+                    if gw_origin != _normalize_spaces_mirror_origin_v264(target_url):
+                        sp_gw = urllib.parse.urlsplit(target_url)
+                        gw_next_u = gw_origin + (sp_gw.path or "/") + (("?" + sp_gw.query) if sp_gw.query else "")
+                        gw_res = _spaces_transport_fetch_v264(gw_next_u, method="GET", headers=headers, timeout_sec=min(float(timeout_sec or 3.0), 3.0), _hop=_hop + 1)
+                        if gw_res and int(gw_res[0] or 0) < 400:
+                            st["active_mirror"] = gw_origin
+                            st["last_verified_ts"] = time.time()
+                            with _SPACES_LOCK_V264:
+                                _save_spaces_state_v264()
+                            return gw_res
+        except Exception:
+            pass
+        raise urllib.error.HTTPError(target_url, he_gw.code, he_gw.msg, gw_hdrs, io.BytesIO(gw_raw))
+    with resp_opened as resp:
         code = getattr(resp, "status", 200) or 200
         ct = (resp.headers.get("Content-Type") or "text/html; charset=utf-8").strip()
         ce = resp.headers.get("Content-Encoding") or ""
