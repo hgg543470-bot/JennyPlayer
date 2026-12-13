@@ -6089,3 +6089,518 @@ window.stopAllExternalStreamsV97 = function() {
 })();
 /* ================= END [FIX-YOUTUBE-COMPLETE-V252] ================= */
 
+/* ================= BEGIN [JENNY-V264-SPACES-PLUGIN: SPACES.RU / SPCS.ME / WORLD.* AUTO-MIRROR STUDIO] ================= */
+;(function() {
+    if (window._jennySpacesPluginInstalledV264) return;
+    window._jennySpacesPluginInstalledV264 = true;
+
+    window.JENNY_NEON_SVGS_V92 = window.JENNY_NEON_SVGS_V92 || {};
+    window.JENNY_NEON_SVGS_V92.spaces =
+        '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#39c5cf" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(0 0 5px rgba(57,197,207,0.75));">' +
+            '<circle cx="12" cy="12" r="5.5"/>' +
+            '<ellipse cx="12" cy="12" rx="10.5" ry="4.2" transform="rotate(-24 12 12)"/>' +
+            '<circle cx="18.5" cy="5.5" r="1.2" fill="#39c5cf"/>' +
+        '</svg>';
+
+    window._spacesStudioStateV264 = {
+        activeMirror: 'https://spcs.me',
+        pingMs: 0,
+        mirrors: [],
+        customMirrors: [],
+        currentUrl: '/',
+        history: ['/'],
+        histIdx: 0,
+        useProxy: true
+    };
+
+    window.isSpacesPluginEnabledV264 = function() {
+        if (window.appConfig && typeof window.appConfig.enableSpacesPluginV264 === 'boolean') {
+            return window.appConfig.enableSpacesPluginV264;
+        }
+        try {
+            var raw = localStorage.getItem('jenny_spaces_plugin_en_v264');
+            if (raw === '0' || raw === 'false') return false;
+        } catch (e) {}
+        return true; // Включён по умолчанию, отключается галочкой в Настройках с полной выгрузкой!
+    };
+
+    function syncSpacesCatalogAndHeaderPinV264() {
+        var enabled = window.isSpacesPluginEnabledV264();
+        var chk = document.getElementById('cfg_enableSpacesPluginV264');
+        if (chk && chk.checked !== enabled) chk.checked = enabled;
+
+        window.SOURCES_CATALOG_V91 = window.SOURCES_CATALOG_V91 || [];
+        var hasInCat = window.SOURCES_CATALOG_V91.some(function(s) { return s && s.id === 'spaces'; });
+        if (enabled && !hasInCat) {
+            window.SOURCES_CATALOG_V91.push({
+                id: 'spaces',
+                svg: window.JENNY_NEON_SVGS_V92.spaces,
+                title: 'Spaces.ru / Spcs (Авто-Зеркала world..)'
+            });
+        } else if (!enabled && hasInCat) {
+            window.SOURCES_CATALOG_V91 = window.SOURCES_CATALOG_V91.filter(function(s) { return s && s.id !== 'spaces'; });
+        }
+
+        // Разрешаем до 7 иконок в шапке, чтобы Spaces помещался рядом с остальными модулями
+        if (typeof window.readLockedPinnedSourcesV236 === 'function' && !window.readLockedPinnedSourcesV236._v264SpacesPatched) {
+            var origReadPin = window.readLockedPinnedSourcesV236;
+            window.readLockedPinnedSourcesV236 = function() {
+                var arr = origReadPin.apply(this, arguments) || [];
+                if (window.isSpacesPluginEnabledV264()) {
+                    if (!localStorage.getItem('jenny_spaces_pin_migrated_v264')) {
+                        try { localStorage.setItem('jenny_spaces_pin_migrated_v264', '1'); } catch (e) {}
+                        if (arr.indexOf('spaces') === -1) arr.push('spaces');
+                        try { localStorage.setItem('jenny_pinned_sources_locked_v236', JSON.stringify(arr.slice(0, 7))); } catch (e) {}
+                    }
+                    return arr.slice(0, 7);
+                } else {
+                    return arr.filter(function(x) { return x !== 'spaces'; });
+                }
+            };
+            window.readLockedPinnedSourcesV236._v264SpacesPatched = true;
+        }
+
+        if (typeof window.writeLockedPinnedSourcesV236 === 'function' && !window.writeLockedPinnedSourcesV236._v264SpacesPatched) {
+            var origWritePin = window.writeLockedPinnedSourcesV236;
+            window.writeLockedPinnedSourcesV236 = function(arr) {
+                var clean7 = Array.isArray(arr) ? arr.slice(0, 7) : [];
+                window._lockedPinnedSourcesV236 = clean7.slice();
+                window.appConfig = window.appConfig || {};
+                window.appConfig.pinnedSourcesV91 = clean7.slice();
+                try { localStorage.setItem('jenny_pinned_sources_locked_v236', JSON.stringify(clean7)); } catch (e) {}
+                try { localStorage.setItem('ytm_config', JSON.stringify(window.appConfig)); } catch (e) {}
+                if (typeof window.syncPersistentUserDataV218 === 'function') window.syncPersistentUserDataV218(true);
+            };
+            window.writeLockedPinnedSourcesV236._v264SpacesPatched = true;
+        }
+    }
+
+    // Полная выгрузка слушателей postMessage и DOM/iframe при отключении плагина в Настройках (0 расхода памяти/CPU!)
+    window.unloadSpacesPluginResourcesV264 = function() {
+        if (window._spacesBridgeMsgHandlerV264) {
+            try { window.removeEventListener('message', window._spacesBridgeMsgHandlerV264, false); } catch (e) {}
+            window._spacesBridgeMsgHandlerV264 = null;
+        }
+        var m = document.getElementById('jennySpacesStudioModalV264');
+        if (m) {
+            var ifr = document.getElementById('jennySpacesIframeV264');
+            if (ifr) {
+                try { ifr.src = 'about:blank'; } catch (e) {}
+            }
+            m.remove();
+        }
+    };
+
+    window.attachSpacesBridgeListenerV264 = function() {
+        if (!window.isSpacesPluginEnabledV264()) {
+            window.unloadSpacesPluginResourcesV264();
+            return;
+        }
+        if (window._spacesBridgeMsgHandlerV264) return;
+        window._spacesBridgeMsgHandlerV264 = function(ev) {
+            if (!window.isSpacesPluginEnabledV264()) {
+                window.unloadSpacesPluginResourcesV264();
+                return;
+            }
+            var d = ev && ev.data;
+            if (!d || typeof d !== 'object' || !d.type) return;
+            if (d.type === 'JENNY_SPACES_NAV' || d.type === 'JENNY_SPACES_LOADED') {
+                if (d.url) {
+                    window._spacesStudioStateV264.currentUrl = d.url;
+                    var urlInp = document.getElementById('spacesUrlInputV264');
+                    if (urlInp && document.activeElement !== urlInp) {
+                        urlInp.value = d.url;
+                    }
+                }
+            } else if (d.type === 'JENNY_SPACES_RESCAN') {
+                window.scanSpacesMirrorsV264(true);
+            } else if (d.type === 'JENNY_SPACES_PLAY') {
+                window.playSpacesMediaInDeckV264(d.url, d.title || 'Spaces Media');
+            } else if (d.type === 'JENNY_SPACES_DOWNLOAD') {
+                window.downloadSpacesMediaToLibraryV264(d.url, d.title || 'Spaces Media');
+            }
+        };
+        window.addEventListener('message', window._spacesBridgeMsgHandlerV264, false);
+    };
+
+    window.onToggleSpacesPluginV264 = function(checked, ev) {
+        var en = Boolean(checked);
+        window.appConfig = window.appConfig || {};
+        window.appConfig.enableSpacesPluginV264 = en;
+        try {
+            localStorage.setItem('jenny_spaces_plugin_en_v264', en ? '1' : '0');
+            localStorage.setItem('ytm_config', JSON.stringify(window.appConfig));
+        } catch (e) {}
+
+        if (!en) {
+            window.unloadSpacesPluginResourcesV264();
+        } else {
+            window.attachSpacesBridgeListenerV264();
+            var pinned = window.getPinnedSourcesV91 ? window.getPinnedSourcesV91().slice() : [];
+            if (pinned.indexOf('spaces') === -1) {
+                pinned.push('spaces');
+                if (typeof window.writeLockedPinnedSourcesV236 === 'function') {
+                    window.writeLockedPinnedSourcesV236(pinned);
+                }
+            }
+        }
+
+        syncSpacesCatalogAndHeaderPinV264();
+        var menu = document.getElementById('jennySourcesDropMenuV91');
+        if (menu) menu._builtOnceV236 = false;
+        window._userPinClickActiveV236 = true;
+        try {
+            if (typeof window.renderHeaderSourcesHubV91 === 'function') window.renderHeaderSourcesHubV91(true);
+            if (typeof window.renderSourcesSettingsSectionV91 === 'function') window.renderSourcesSettingsSectionV91();
+        } finally {
+            window._userPinClickActiveV236 = false;
+        }
+
+        if (typeof window.showToast === 'function' && ev) {
+            window.showToast(
+                en
+                    ? '🌌 Плагин Spaces.ru / Spcs подключён (добавлен в верхнюю панель модулей)'
+                    : '⏹ Плагин Spaces.ru / Spcs отключён и полностью выгружен из памяти',
+                ev
+            );
+        }
+    };
+
+    // Hook triggerSourceActionV91 so clicking 'spaces' opens #jennySpacesStudioModalV264
+    var _origTriggerSourceV264 = window.triggerSourceActionV91;
+    window.triggerSourceActionV91 = function(srcId, ev) {
+        if (srcId === 'spaces') {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            var menu = document.getElementById('jennySourcesDropMenuV91');
+            if (menu) menu.style.display = 'none';
+            [
+                'jennyKhinsiderModalV88',
+                'jennyFlacRadioModalV91',
+                'jennySoundCloudModalV93',
+                'jennyTorrentModalV91',
+                'jennyTorInspectorModalV128',
+                'jennyYoutubeStudioModalV230',
+                'jennyFolderManagerModal'
+            ].forEach(function(id) {
+                var m = document.getElementById(id);
+                if (m) m.style.setProperty('display', 'none', 'important');
+            });
+            var spM = document.getElementById('jennySpacesStudioModalV264');
+            if (spM && getComputedStyle(spM).display !== 'none') {
+                spM.style.setProperty('display', 'none', 'important');
+                return;
+            }
+            window.openSpacesStudioModalV264();
+            return;
+        }
+        var spHide = document.getElementById('jennySpacesStudioModalV264');
+        if (spHide) spHide.style.setProperty('display', 'none', 'important');
+        return (typeof _origTriggerSourceV264 === 'function') ? _origTriggerSourceV264.apply(this, arguments) : undefined;
+    };
+
+    window.navigateSpacesFrameV264 = function(urlOrPath, pushHist) {
+        var st = window._spacesStudioStateV264;
+        var raw = String(urlOrPath || '/').trim() || '/';
+        if (!raw.startsWith('http://') && !raw.startsWith('https://') && !raw.startsWith('/')) {
+            // Treat as search query or domain
+            if (/^(world\d*\.)?(spcs|spaces)\.[a-z]{2,6}/i.test(raw)) {
+                raw = 'https://' + raw;
+            } else {
+                raw = (st.activeMirror || 'https://spcs.me') + '/search/?q=' + encodeURIComponent(raw);
+            }
+        }
+        st.currentUrl = raw;
+        if (pushHist !== false) {
+            st.history = st.history.slice(0, st.histIdx + 1);
+            st.history.push(raw);
+            st.histIdx = st.history.length - 1;
+        }
+        var inp = document.getElementById('spacesUrlInputV264');
+        if (inp) inp.value = raw;
+        var ifr = document.getElementById('jennySpacesIframeV264');
+        if (!ifr) return;
+        if (st.useProxy) {
+            ifr.src = '/api/spaces/proxy?u=' + encodeURIComponent(raw) + '&_t=' + Date.now();
+        } else {
+            var directU = raw.startsWith('http') ? raw : ((st.activeMirror || 'https://spcs.me') + (raw.startsWith('/') ? raw : ('/' + raw)));
+            ifr.src = directU;
+        }
+    };
+
+    window.spacesHistoryStepV264 = function(delta) {
+        var st = window._spacesStudioStateV264;
+        var nextIdx = st.histIdx + delta;
+        if (nextIdx >= 0 && nextIdx < st.history.length) {
+            st.histIdx = nextIdx;
+            window.navigateSpacesFrameV264(st.history[nextIdx], false);
+        }
+    };
+
+    window.scanSpacesMirrorsV264 = async function(forceScan) {
+        var badge = document.getElementById('spacesMirrorBadgeV264');
+        if (badge) badge.innerText = forceScan ? '⏳ Перебор зеркал (world1..99 / spcs / spaces)...' : '⏳ Проверка зеркала...';
+        try {
+            var r = await fetch('/api/spaces/mirrors', {
+                method: forceScan ? 'POST' : 'GET',
+                headers: forceScan ? { 'Content-Type': 'application/json' } : {},
+                body: forceScan ? JSON.stringify({ action: 'scan' }) : undefined
+            });
+            var j = await r.json();
+            if (j && j.status === 'ok') {
+                var st = window._spacesStudioStateV264;
+                st.activeMirror = j.active_mirror || st.activeMirror;
+                st.pingMs = j.ping_ms || 0;
+                st.mirrors = Array.isArray(j.mirrors) ? j.mirrors : [];
+                st.customMirrors = Array.isArray(j.custom_mirrors) ? j.custom_mirrors : [];
+                if (badge) {
+                    var hostShort = String(st.activeMirror).replace(/^https?:\/\//, '');
+                    badge.innerText = '🟢 ' + hostShort + (st.pingMs ? (' (' + st.pingMs + ' мс)') : '') + ' ▾';
+                }
+                window.renderSpacesMirrorDropdownListV264();
+                if (forceScan) {
+                    window.navigateSpacesFrameV264(st.currentUrl || '/', false);
+                    if (typeof window.showToast === 'function') {
+                        window.showToast('✅ Найдено живое зеркало Spaces: ' + st.activeMirror);
+                    }
+                }
+            }
+        } catch (e) {
+            if (badge) badge.innerText = '⚠️ Зеркало: ' + (window._spacesStudioStateV264.activeMirror || 'spcs.me') + ' ▾';
+        }
+    };
+
+    window.selectSpacesMirrorV264 = async function(mirrorOrigin) {
+        var st = window._spacesStudioStateV264;
+        st.activeMirror = mirrorOrigin;
+        var drop = document.getElementById('spacesMirrorsDropBoxV264');
+        if (drop) drop.style.display = 'none';
+        var badge = document.getElementById('spacesMirrorBadgeV264');
+        if (badge) badge.innerText = '🟢 ' + String(mirrorOrigin).replace(/^https?:\/\//, '') + ' ▾';
+        try {
+            await fetch('/api/spaces/mirrors', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'select', mirror: mirrorOrigin })
+            });
+        } catch (e) {}
+        window.navigateSpacesFrameV264('/', true);
+    };
+
+    window.addCustomSpacesMirrorV264 = async function() {
+        var inp = document.getElementById('inpCustomSpacesMirrorV264');
+        var val = inp ? inp.value.trim() : '';
+        if (!val) return;
+        if (!val.startsWith('http://') && !val.startsWith('https://')) val = 'https://' + val;
+        try {
+            var r = await fetch('/api/spaces/mirrors', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'add_custom', mirror: val })
+            });
+            var j = await r.json();
+            if (inp) inp.value = '';
+            if (j && j.active_mirror) {
+                await window.selectSpacesMirrorV264(j.active_mirror);
+                if (typeof window.showToast === 'function') window.showToast('✅ Зеркало добавлено и активировано: ' + j.active_mirror);
+            }
+        } catch (e) {}
+    };
+
+    window.renderSpacesMirrorDropdownListV264 = function() {
+        var box = document.getElementById('spacesMirrorsListInnerV264');
+        if (!box) return;
+        var st = window._spacesStudioStateV264;
+        var defaults = [
+            'https://spcs.me',
+            'https://spaces.im',
+            'https://spcs.bio',
+            'https://spcs.world',
+            'https://spaces.ru',
+            'https://world.spcs.bio',
+            'https://world.spaces.ru',
+            'https://spcs.life',
+            'https://spcs.top',
+            'https://spaces.pe'
+        ];
+        var knownMap = {};
+        (st.mirrors || []).forEach(function(m) {
+            if (m && m.origin) knownMap[m.origin] = m;
+        });
+        var allList = [];
+        (st.customMirrors || []).concat(Object.keys(knownMap)).concat(defaults).forEach(function(u) {
+            if (u && allList.indexOf(u) === -1) allList.push(u);
+        });
+
+        box.innerHTML = allList.map(function(u) {
+            var isAct = (u === st.activeMirror);
+            var info = knownMap[u];
+            var msTxt = (info && info.ok && info.ms) ? ('🟢 ' + info.ms + ' мс') : '🌐 Зеркало';
+            var safeU = String(u).replace(/'/g, "\\'");
+            return '<div onclick="window.selectSpacesMirrorV264(\'' + safeU + '\')" style="display:flex;justify-content:space-between;align-items:center;padding:7px 9px;border-radius:7px;background:' + (isAct ? 'rgba(57,197,207,0.18)' : '#161b22') + ';border:1px solid ' + (isAct ? '#39c5cf' : '#30363d') + ';cursor:pointer;">' +
+                '<span style="font-size:12px;font-weight:800;color:' + (isAct ? '#39c5cf' : '#e6edf3') + ';">' + u + '</span>' +
+                '<span style="font-size:10.5px;color:#7ee787;font-family:monospace;">' + msTxt + '</span>' +
+            '</div>';
+        }).join('');
+    };
+
+    window.playSpacesMediaInDeckV264 = function(rawUrl, title) {
+        if (!rawUrl) return;
+        var streamUrl = '/api/spaces/stream?u=' + encodeURIComponent(rawUrl);
+        var cleanU = String(rawUrl).split('?')[0].toLowerCase();
+        var isVid = /\.(mp4|mkv|webm|avi|m4v)$/i.test(cleanU);
+        if (isVid && typeof window.openJennyVideoPlayerV130 === 'function') {
+            var spModal = document.getElementById('jennySpacesStudioModalV264');
+            if (spModal) spModal.style.setProperty('display', 'none', 'important');
+            window.openJennyVideoPlayerV130(streamUrl, '[Spaces] ' + (title || 'Video.mp4'), {});
+            return;
+        }
+        var player = document.getElementById('audioPlayer');
+        var np = document.getElementById('nowPlaying');
+        if (player) {
+            if (typeof window.abortPendingAudioRamLoadsV216 === 'function') window.abortPendingAudioRamLoadsV216();
+            if (window.studioSourceNode) {
+                try { window.studioSourceNode.onended = null; window.studioSourceNode.stop(0); window.studioSourceNode.disconnect(); } catch (e) {}
+                window.studioSourceNode = null;
+            }
+            window.isStudioPlaying = false;
+            window.studioBuffer = null;
+            window._userPausedV75_2 = false;
+            window.currentPlayingTrack = '[Spaces] ' + (title || 'Track');
+            if (window.htmlGain && window.htmlGain.gain) window.htmlGain.gain.value = 1.0;
+            player.src = streamUrl;
+            player.currentTime = 0;
+            player.play().catch(function() {});
+            if (np) np.innerText = '🌌 Spaces: ' + (title || rawUrl);
+            if (typeof window.showToast === 'function') window.showToast('🌌 Поток Spaces в Деке А: ' + (title || 'Аудио'));
+        }
+    };
+
+    window.downloadSpacesMediaToLibraryV264 = async function(rawUrl, title) {
+        if (!rawUrl) return;
+        if (typeof window.showToast === 'function') {
+            window.showToast('⏳ Скачивание из Spaces в библиотеку: ' + (title || 'файл') + '...');
+        }
+        try {
+            var r = await fetch('/api/spaces/download', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: rawUrl, title: title || '', to_xflac: false })
+            });
+            var j = await r.json();
+            if (j && j.status === 'ok') {
+                if (typeof window.showToast === 'function') {
+                    window.showToast('✅ Скачано из Spaces (' + (j.size_mb || '?') + ' МБ): ' + j.filename);
+                }
+                if (typeof window.fetchData === 'function') window.fetchData();
+            } else {
+                if (typeof window.showToast === 'function') {
+                    window.showToast('❌ Ошибка скачивания Spaces: ' + ((j && j.error) || 'неизвестно'));
+                }
+            }
+        } catch (e) {
+            if (typeof window.showToast === 'function') {
+                window.showToast('❌ Ошибка сети при скачивании Spaces');
+            }
+        }
+    };
+
+    window.openSpacesStudioModalV264 = function() {
+        if (!window.isSpacesPluginEnabledV264()) {
+            if (typeof window.showToast === 'function') window.showToast('⚠️ Плагин Spaces выключен в Настройках');
+            return;
+        }
+        window.attachSpacesBridgeListenerV264();
+        var existing = document.getElementById('jennySpacesStudioModalV264');
+        if (existing) {
+            existing.style.setProperty('display', 'flex', 'important');
+            if (typeof window.syncAllSourceModalsBoundsV256 === 'function') {
+                window.syncAllSourceModalsBoundsV256();
+            }
+            return;
+        }
+
+        var st = window._spacesStudioStateV264;
+        var modal = document.createElement('div');
+        modal.id = 'jennySpacesStudioModalV264';
+        modal.className = 'jenny-modal-backdrop-v71';
+        modal.style.cssText = 'position:fixed;left:0;right:0;z-index:2147483000;background:rgba(6,10,16,0.94);display:flex;align-items:stretch;justify-content:center;padding:4px 6px;box-sizing:border-box;';
+
+        modal.innerHTML =
+            '<div class="jenny-modal-card-v71" style="width:100%;max-width:560px;height:100%;max-height:100%;background:linear-gradient(180deg,#0b1922 0%,#0d1117 100%);border:1.5px solid #39c5cf;border-radius:12px;box-shadow:0 0 24px rgba(57,197,207,0.28);display:flex;flex-direction:column;overflow:hidden;color:#f0f6fc;position:relative;">' +
+                // Шапка окна Spaces
+                '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid rgba(57,197,207,0.28);background:rgba(57,197,207,0.08);flex-shrink:0;gap:6px;">' +
+                    '<div style="display:flex;align-items:center;gap:7px;min-width:0;">' +
+                        window.JENNY_NEON_SVGS_V92.spaces +
+                        '<div style="min-width:0;">' +
+                            '<div style="font-size:13px;font-weight:900;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Spaces.ru / Spcs Studio</div>' +
+                            '<div style="font-size:10px;color:#79c0ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Авто-обход зеркал world.. / spcs.me / spaces.im</div>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">' +
+                        '<button type="button" id="spacesMirrorBadgeV264" onclick="var d=document.getElementById(\'spacesMirrorsDropBoxV264\');if(d){d.style.display=d.style.display===\'flex\'?\'none\':\'flex\';window.renderSpacesMirrorDropdownListV264();}" style="padding:5px 8px;border-radius:7px;border:1px solid #39c5cf;background:rgba(57,197,207,0.16);color:#39c5cf;font-size:10.5px;font-weight:800;cursor:pointer;">🟢 spcs.me ▾</button>' +
+                        '<button type="button" onclick="window.scanSpacesMirrorsV264(true)" title="Авто-поиск рабочего зеркала world.. / spcs" style="padding:5px 8px;border-radius:7px;border:1px solid #3fb950;background:rgba(63,185,80,0.18);color:#7ee787;font-size:10.5px;font-weight:800;cursor:pointer;">🔄 Зеркало</button>' +
+                        '<button type="button" onclick="document.getElementById(\'jennySpacesStudioModalV264\').style.setProperty(\'display\',\'none\',\'important\')" style="padding:5px 9px;border-radius:7px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;font-size:12px;font-weight:800;cursor:pointer;">✕</button>' +
+                    '</div>' +
+                '</div>' +
+
+                // Выпадающее меню выбора / добавления зеркал
+                '<div id="spacesMirrorsDropBoxV264" style="display:none;flex-direction:column;gap:6px;padding:9px 11px;background:#090d14;border-bottom:1.5px solid #39c5cf;max-height:240px;overflow-y:auto;flex-shrink:0;">' +
+                    '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+                        '<span style="font-size:11px;color:#39c5cf;font-weight:800;">🌐 Доступные зеркала Spaces (авто-перебор world1..99):</span>' +
+                        '<button type="button" onclick="window.scanSpacesMirrorsV264(true)" style="padding:3px 8px;border-radius:6px;border:1px solid #3fb950;background:#238636;color:#fff;font-size:10.5px;font-weight:800;cursor:pointer;">⚡ Просканировать все</button>' +
+                    '</div>' +
+                    '<div style="display:flex;gap:5px;">' +
+                        '<input type="text" id="inpCustomSpacesMirrorV264" placeholder="Своё зеркало (напр. world77.spcs.bio)..." style="flex:1;padding:6px 8px;font-size:11.5px;background:#0d1117;color:#fff;border:1px solid #30363d;border-radius:6px;text-align:left !important;">' +
+                        '<button type="button" onclick="window.addCustomSpacesMirrorV264()" style="padding:6px 10px;border-radius:6px;border:1px solid #39c5cf;background:#1f6feb;color:#fff;font-size:11px;font-weight:800;cursor:pointer;">➕ Добавить</button>' +
+                    '</div>' +
+                    '<div id="spacesMirrorsListInnerV264" style="display:flex;flex-direction:column;gap:5px;"></div>' +
+                '</div>' +
+
+                // Панель навигации и быстрых разделов Spaces
+                '<div style="display:flex;flex-direction:column;gap:5px;padding:6px 9px;background:#0b0f17;border-bottom:1px solid #21262d;flex-shrink:0;">' +
+                    '<div style="display:flex;gap:5px;align-items:center;">' +
+                        '<button type="button" onclick="window.spacesHistoryStepV264(-1)" style="padding:5px 8px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9;font-size:11.5px;font-weight:800;cursor:pointer;">⬅</button>' +
+                        '<button type="button" onclick="window.spacesHistoryStepV264(1)" style="padding:5px 8px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9;font-size:11.5px;font-weight:800;cursor:pointer;">➡</button>' +
+                        '<input type="text" id="spacesUrlInputV264" value="/" placeholder="Адрес в Spaces или поисковый запрос..." style="flex:1;padding:5px 8px;font-size:11.5px;background:#05070a;color:#39c5cf;border:1px solid #30363d;border-radius:6px;font-family:monospace;text-align:left !important;" onkeydown="if(event.key===\'Enter\') window.navigateSpacesFrameV264(this.value,true)">' +
+                        '<button type="button" onclick="window.navigateSpacesFrameV264(document.getElementById(\'spacesUrlInputV264\').value,true)" style="padding:5px 9px;border-radius:6px;border:1px solid #39c5cf;background:rgba(57,197,207,0.2);color:#fff;font-size:11px;font-weight:800;cursor:pointer;">Перейти</button>' +
+                    '</div>' +
+                    '<div style="display:flex;gap:4px;overflow-x:auto;">' +
+                        '<button type="button" onclick="window.navigateSpacesFrameV264(\'/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#e6edf3;font-size:10.5px;font-weight:700;white-space:nowrap;cursor:pointer;">🏠 Главная</button>' +
+                        '<button type="button" onclick="window.navigateSpacesFrameV264(\'/music/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(63,185,80,0.45);background:rgba(63,185,80,0.12);color:#7ee787;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🎵 Музыка</button>' +
+                        '<button type="button" onclick="window.navigateSpacesFrameV264(\'/video/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(255,123,114,0.45);background:rgba(255,123,114,0.12);color:#ffa198;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🎬 Видео</button>' +
+                        '<button type="button" onclick="window.navigateSpacesFrameV264(\'/sz/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(163,113,247,0.45);background:rgba(163,113,247,0.12);color:#d2a8ff;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">📁 Зона обмена</button>' +
+                        '<button type="button" id="btnSpacesProxyModeV264" onclick="window._spacesStudioStateV264.useProxy=!window._spacesStudioStateV264.useProxy;this.innerText=window._spacesStudioStateV264.useProxy?\'🛡️ Прокси\':\'🌐 Прямой\';window.navigateSpacesFrameV264(window._spacesStudioStateV264.currentUrl,false);" style="padding:4px 7px;border-radius:6px;border:1px solid #39c5cf;background:rgba(57,197,207,0.14);color:#39c5cf;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🛡️ Прокси</button>' +
+                    '</div>' +
+                '</div>' +
+
+                // Основной фрейм браузера Spaces внутри плеера
+                '<iframe id="jennySpacesIframeV264" style="flex:1;width:100%;border:none;background:#0d1117;" sandbox="allow-same-origin allow-scripts allow-forms allow-popups"></iframe>' +
+            '</div>';
+
+        document.body.appendChild(modal);
+        if (typeof window.syncAllSourceModalsBoundsV256 === 'function') {
+            window.syncAllSourceModalsBoundsV256();
+        }
+        window.scanSpacesMirrorsV264(false).then(function() {
+            window.navigateSpacesFrameV264(st.currentUrl || '/', false);
+        });
+    };
+
+    // Инициализация при загрузке
+    setTimeout(function() {
+        syncSpacesCatalogAndHeaderPinV264();
+        if (window.isSpacesPluginEnabledV264()) {
+            window.attachSpacesBridgeListenerV264();
+        }
+        window._userPinClickActiveV236 = true;
+        try {
+            if (typeof window.renderHeaderSourcesHubV91 === 'function') window.renderHeaderSourcesHubV91(true);
+            if (typeof window.renderSourcesSettingsSectionV91 === 'function') window.renderSourcesSettingsSectionV91();
+        } finally {
+            window._userPinClickActiveV236 = false;
+        }
+    }, 380);
+})();
+/* ================= END [JENNY-V264-SPACES-PLUGIN] ================= */
+
+
