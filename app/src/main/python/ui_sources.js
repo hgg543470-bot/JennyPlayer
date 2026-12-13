@@ -6504,6 +6504,48 @@ window.stopAllExternalStreamsV97 = function() {
         }
     };
 
+    window.saveSpacesBridgeConfigV264 = async function(ev) {
+        var bInp = document.getElementById('inpSpacesBridgeUrlV264');
+        var cChk = document.getElementById('chkSpacesCipherEnV264');
+        var kInp = document.getElementById('inpSpacesCipherKeyV264');
+        var payload = {
+            bridge_url: bInp ? bInp.value.trim() : '',
+            cipher_enabled: Boolean(cChk && cChk.checked),
+            cipher_key: kInp ? kInp.value.trim() : ''
+        };
+        try {
+            await fetch('/api/spaces/bridge_config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (typeof window.showToast === 'function') {
+                window.showToast(
+                    payload.bridge_url
+                        ? ('🛡️ Мост РФ сохранён' + (payload.cipher_enabled ? ' (шифрование JSPC1 ВКЛ)' : ''))
+                        : '🌐 Режим прямого перебора зеркал активен',
+                    ev
+                );
+            }
+            window.navigateSpacesFrameV264(window._spacesStudioStateV264.currentUrl || '/', false);
+        } catch (e) {}
+    };
+
+    window.loadSpacesBridgeConfigUIV264 = async function() {
+        try {
+            var r = await fetch('/api/spaces/bridge_config');
+            var j = await r.json();
+            if (j && j.status === 'ok') {
+                var bInp = document.getElementById('inpSpacesBridgeUrlV264');
+                var cChk = document.getElementById('chkSpacesCipherEnV264');
+                var kInp = document.getElementById('inpSpacesCipherKeyV264');
+                if (bInp) bInp.value = j.bridge_url || '';
+                if (cChk) cChk.checked = Boolean(j.cipher_enabled);
+                if (kInp) kInp.value = j.cipher_key || '';
+            }
+        } catch (e) {}
+    };
+
     window.openSpacesStudioModalV264 = function() {
         if (!window.isSpacesPluginEnabledV264()) {
             if (typeof window.showToast === 'function') window.showToast('⚠️ Плагин Spaces выключен в Настройках');
@@ -6533,21 +6575,32 @@ window.stopAllExternalStreamsV97 = function() {
                         window.JENNY_NEON_SVGS_V92.spaces +
                         '<div style="min-width:0;">' +
                             '<div style="font-size:13px;font-weight:900;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Spaces.ru / Spcs Studio</div>' +
-                            '<div style="font-size:10px;color:#79c0ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Авто-обход зеркал world.. / spcs.me / spaces.im</div>' +
+                            '<div style="font-size:10px;color:#79c0ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Почта • Чат • Зона обмена • Авто-зеркала world..</div>' +
                         '</div>' +
                     '</div>' +
                     '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">' +
-                        '<button type="button" id="spacesMirrorBadgeV264" onclick="var d=document.getElementById(\'spacesMirrorsDropBoxV264\');if(d){d.style.display=d.style.display===\'flex\'?\'none\':\'flex\';window.renderSpacesMirrorDropdownListV264();}" style="padding:5px 8px;border-radius:7px;border:1px solid #39c5cf;background:rgba(57,197,207,0.16);color:#39c5cf;font-size:10.5px;font-weight:800;cursor:pointer;">🟢 spcs.me ▾</button>' +
-                        '<button type="button" onclick="window.scanSpacesMirrorsV264(true)" title="Авто-поиск рабочего зеркала world.. / spcs" style="padding:5px 8px;border-radius:7px;border:1px solid #3fb950;background:rgba(63,185,80,0.18);color:#7ee787;font-size:10.5px;font-weight:800;cursor:pointer;">🔄 Зеркало</button>' +
+                        '<button type="button" id="spacesMirrorBadgeV264" onclick="var d=document.getElementById(\'spacesMirrorsDropBoxV264\');if(d){var openNow=d.style.display!==\'flex\';d.style.display=openNow?\'flex\':\'none\';if(openNow){window.renderSpacesMirrorDropdownListV264();window.loadSpacesBridgeConfigUIV264();}}" style="padding:5px 8px;border-radius:7px;border:1px solid #39c5cf;background:rgba(57,197,207,0.16);color:#39c5cf;font-size:10.5px;font-weight:800;cursor:pointer;">🟢 spcs.me ▾</button>' +
+                        '<button type="button" onclick="window.scanSpacesMirrorsV264(true)" title="Быстрый авто-поиск живого зеркала world.. / spcs" style="padding:5px 8px;border-radius:7px;border:1px solid #3fb950;background:rgba(63,185,80,0.18);color:#7ee787;font-size:10.5px;font-weight:800;cursor:pointer;">🔄 Зеркало</button>' +
                         '<button type="button" onclick="document.getElementById(\'jennySpacesStudioModalV264\').style.setProperty(\'display\',\'none\',\'important\')" style="padding:5px 9px;border-radius:7px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;font-size:12px;font-weight:800;cursor:pointer;">✕</button>' +
                     '</div>' +
                 '</div>' +
 
-                // Выпадающее меню выбора / добавления зеркал
-                '<div id="spacesMirrorsDropBoxV264" style="display:none;flex-direction:column;gap:6px;padding:9px 11px;background:#090d14;border-bottom:1.5px solid #39c5cf;max-height:240px;overflow-y:auto;flex-shrink:0;">' +
-                    '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-                        '<span style="font-size:11px;color:#39c5cf;font-weight:800;">🌐 Доступные зеркала Spaces (авто-перебор world1..99):</span>' +
-                        '<button type="button" onclick="window.scanSpacesMirrorsV264(true)" style="padding:3px 8px;border-radius:6px;border:1px solid #3fb950;background:#238636;color:#fff;font-size:10.5px;font-weight:800;cursor:pointer;">⚡ Просканировать все</button>' +
+                // Выпадающее меню выбора зеркал + Настройка РФ-Моста и шифрования JSPC1
+                '<div id="spacesMirrorsDropBoxV264" style="display:none;flex-direction:column;gap:6px;padding:9px 11px;background:#090d14;border-bottom:1.5px solid #39c5cf;max-height:290px;overflow-y:auto;flex-shrink:0;">' +
+                    '<div style="background:#0d131d;border:1px solid rgba(163,113,247,0.45);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:5px;">' +
+                        '<div style="font-size:11px;color:#d2a8ff;font-weight:900;">🛡️ Мост доступа из РФ и шифрование трафика (JSPC1 SHA-512):</div>' +
+                        '<input type="text" id="inpSpacesBridgeUrlV264" placeholder="URL моста (пусто = прямой перебор зеркал)..." style="width:100%;box-sizing:border-box;padding:5px 8px;font-size:11px;background:#05070a;color:#e6edf3;border:1px solid #30363d;border-radius:6px;text-align:left !important;">' +
+                        '<div style="display:flex;gap:6px;align-items:center;">' +
+                            '<label style="display:flex;align-items:center;gap:5px;font-size:11px;color:#7ee787;font-weight:800;cursor:pointer;white-space:nowrap;">' +
+                                '<input type="checkbox" id="chkSpacesCipherEnV264" style="width:15px;height:15px;accent-color:#3fb950;"> 🔐 Шифр JSPC1' +
+                            '</label>' +
+                            '<input type="text" id="inpSpacesCipherKeyV264" placeholder="Ключ шифрования (пароль)..." style="flex:1;padding:5px 7px;font-size:11px;background:#05070a;color:#f2cc60;border:1px solid #30363d;border-radius:6px;text-align:left !important;">' +
+                            '<button type="button" onclick="window.saveSpacesBridgeConfigV264(event)" style="padding:5px 9px;border-radius:6px;border:1px solid #a371f7;background:#6e38c5;color:#fff;font-size:11px;font-weight:800;cursor:pointer;">💾 Применить</button>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">' +
+                        '<span style="font-size:11px;color:#39c5cf;font-weight:800;">🌐 Доступные зеркала Spaces (авто-гонка world1..99):</span>' +
+                        '<button type="button" onclick="window.scanSpacesMirrorsV264(true)" style="padding:3px 8px;border-radius:6px;border:1px solid #3fb950;background:#238636;color:#fff;font-size:10.5px;font-weight:800;cursor:pointer;">⚡ Найти самое быстрое</button>' +
                     '</div>' +
                     '<div style="display:flex;gap:5px;">' +
                         '<input type="text" id="inpCustomSpacesMirrorV264" placeholder="Своё зеркало (напр. world77.spcs.bio)..." style="flex:1;padding:6px 8px;font-size:11.5px;background:#0d1117;color:#fff;border:1px solid #30363d;border-radius:6px;text-align:left !important;">' +
@@ -6566,24 +6619,25 @@ window.stopAllExternalStreamsV97 = function() {
                     '</div>' +
                     '<div style="display:flex;gap:4px;overflow-x:auto;">' +
                         '<button type="button" onclick="window.navigateSpacesFrameV264(\'/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#e6edf3;font-size:10.5px;font-weight:700;white-space:nowrap;cursor:pointer;">🏠 Главная</button>' +
+                        '<button type="button" onclick="window.navigateSpacesFrameV264(\'/mail/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(88,166,255,0.45);background:rgba(88,166,255,0.12);color:#79c0ff;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">✉️ Почта</button>' +
                         '<button type="button" onclick="window.navigateSpacesFrameV264(\'/music/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(63,185,80,0.45);background:rgba(63,185,80,0.12);color:#7ee787;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🎵 Музыка</button>' +
                         '<button type="button" onclick="window.navigateSpacesFrameV264(\'/video/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(255,123,114,0.45);background:rgba(255,123,114,0.12);color:#ffa198;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🎬 Видео</button>' +
-                        '<button type="button" onclick="window.navigateSpacesFrameV264(\'/sz/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(163,113,247,0.45);background:rgba(163,113,247,0.12);color:#d2a8ff;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">📁 Зона обмена</button>' +
+                        '<button type="button" onclick="window.navigateSpacesFrameV264(\'/sz/\',true)" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid rgba(163,113,247,0.45);background:rgba(163,113,247,0.12);color:#d2a8ff;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">📁 Файлы</button>' +
                         '<button type="button" id="btnSpacesProxyModeV264" onclick="window._spacesStudioStateV264.useProxy=!window._spacesStudioStateV264.useProxy;this.innerText=window._spacesStudioStateV264.useProxy?\'🛡️ Прокси\':\'🌐 Прямой\';window.navigateSpacesFrameV264(window._spacesStudioStateV264.currentUrl,false);" style="padding:4px 7px;border-radius:6px;border:1px solid #39c5cf;background:rgba(57,197,207,0.14);color:#39c5cf;font-size:10.5px;font-weight:800;white-space:nowrap;cursor:pointer;">🛡️ Прокси</button>' +
                     '</div>' +
                 '</div>' +
 
-                // Основной фрейм браузера Spaces внутри плеера
-                '<iframe id="jennySpacesIframeV264" style="flex:1;width:100%;border:none;background:#0d1117;" sandbox="allow-same-origin allow-scripts allow-forms allow-popups"></iframe>' +
+                // Основной фрейм браузера Spaces внутри плеера (без блокирующего sandbox, с поддержкой авторизации, кук и почты!)
+                '<iframe id="jennySpacesIframeV264" style="flex:1;width:100%;border:none;background:#0d1117;"></iframe>' +
             '</div>';
 
         document.body.appendChild(modal);
         if (typeof window.syncAllSourceModalsBoundsV256 === 'function') {
             window.syncAllSourceModalsBoundsV256();
         }
-        window.scanSpacesMirrorsV264(false).then(function() {
-            window.navigateSpacesFrameV264(st.currentUrl || '/', false);
-        });
+        // Мгновенно открываем страницу в 1-ю миллисекунду, а индикатор зеркала обновляем параллельно!
+        window.navigateSpacesFrameV264(st.currentUrl || '/', false);
+        window.scanSpacesMirrorsV264(false);
     };
 
     // Инициализация при загрузке

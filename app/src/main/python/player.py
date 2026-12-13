@@ -19755,29 +19755,152 @@ def _normalize_spaces_mirror_origin_v264(u: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
 
 
-def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 3.5) -> dict:
+import gzip as _gzip_v264
+
+
+def _spaces_crypt_envelope_v264(data: bytes, secret_key: str, decrypt: bool = False) -> bytes:
+    """Самодельный слой потокового шифрования трафика JSPC1 (PBKDF2-HMAC-SHA512 + SHA256-CTR поток + Zlib)
+    для работы через внешний релей-мост РФ без сигнатур TLS/HTTP пакета Spaces."""
+    key_seed = ("JENNY_SPACES_BRIDGE_V264::" + (secret_key or "JENNY_DEFAULT_BRIDGE_KEY")).encode("utf-8")
+    dk = hashlib.pbkdf2_hmac("sha512", key_seed, b"JSPC1_SALT_2026", 4096, dklen=32)
+    if decrypt:
+        if len(data) < 9 or data[:5] != b"JSPC1":
+            return data
+        nonce = data[5:9]
+        body = data[9:]
+        ks = bytearray()
+        blk_cnt = (len(body) + 31) // 32
+        for b_i in range(blk_cnt):
+            ks.extend(hashlib.sha256(dk + nonce + struct.pack("<I", b_i)).digest())
+        dec = bytes(a ^ b for a, b in zip(body, ks[:len(body)]))
+        try:
+            return zlib.decompress(dec)
+        except Exception:
+            return dec
+    else:
+        comp = zlib.compress(data, level=6)
+        nonce = struct.pack("<I", int(time.time() * 1000) & 0xFFFFFFFF)
+        ks = bytearray()
+        blk_cnt = (len(comp) + 31) // 32
+        for b_i in range(blk_cnt):
+            ks.extend(hashlib.sha256(dk + nonce + struct.pack("<I", b_i)).digest())
+        enc = bytes(a ^ b for a, b in zip(comp, ks[:len(comp)]))
+        return b"JSPC1" + nonce + enc
+
+
+def _decompress_http_body_if_needed_v264(raw_bytes: bytes, content_encoding: str) -> bytes:
+    ce = str(content_encoding or "").lower().strip()
+    if not raw_bytes:
+        return b""
+    if "gzip" in ce or raw_bytes[:2] == b"\x1f\x8b":
+        try:
+            return _gzip_v264.decompress(raw_bytes)
+        except Exception:
+            return raw_bytes
+    if "deflate" in ce:
+        try:
+            return zlib.decompress(raw_bytes)
+        except Exception:
+            try:
+                return zlib.decompress(raw_bytes, -zlib.MAX_WBITS)
+            except Exception:
+                return raw_bytes
+    return raw_bytes
+
+
+def _spaces_transport_fetch_v264(target_url: str, method: str = "GET", headers: dict = None, post_data: bytes = None, timeout_sec: float = 7.0) -> tuple:
+    """Единый транспортный уровень плагина Spaces:
+    - Поддерживает прямое соединение с зеркалом ИЛИ работу через внешний РФ-мост (bridge_url) с опциональным шифрованием JSPC1 (cipher_enabled + cipher_key).
+    - Автоматически распаковывает gzip/deflate и сохраняет авторизационные куки Spaces."""
+    st = _load_spaces_state_v264()
+    bridge_url = str(st.get("bridge_url") or "").strip()
+    cipher_en = bool(st.get("cipher_enabled", False))
+    cipher_key = str(st.get("cipher_key") or "").strip()
+
+    req_hdrs = {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8",
+        "Accept-Encoding": "gzip, deflate",
+        "Connection": "close",
+    }
+    if headers:
+        req_hdrs.update(headers)
+
+    with _SPACES_LOCK_V264:
+        jar = _get_spaces_cookie_jar_v264()
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    if bridge_url and bridge_url.startswith(("http://", "https://")):
+        # Маршрутизация через пользовательский РФ-мост (с опциональным шифрованием конверта JSPC1)
+        env_obj = {
+            "url": target_url,
+            "method": method.upper(),
+            "headers": req_hdrs,
+            "body_b64": base64.b64encode(post_data).decode("ascii") if post_data else "",
+        }
+        raw_env = json.dumps(env_obj, ensure_ascii=False).encode("utf-8")
+        out_payload = _spaces_crypt_envelope_v264(raw_env, cipher_key, decrypt=False) if cipher_en else raw_env
+        b_req = urllib.request.Request(
+            bridge_url,
+            data=out_payload,
+            headers={
+                "Content-Type": "application/octet-stream" if cipher_en else "application/json",
+                "X-Jenny-Bridge-Mode": "JSPC1" if cipher_en else "JSON",
+                "Connection": "close",
+            },
+            method="POST",
+        )
+        with opener.open(b_req, timeout=timeout_sec) as resp:
+            resp_raw = resp.read(25 * 1024 * 1024)
+            ce = resp.headers.get("Content-Encoding") or ""
+            ct = resp.headers.get("Content-Type") or "text/html; charset=utf-8"
+            final_u = resp.headers.get("X-Final-Url") or target_url
+            code = getattr(resp, "status", 200) or 200
+        if cipher_en and resp_raw.startswith(b"JSPC1"):
+            resp_raw = _spaces_crypt_envelope_v264(resp_raw, cipher_key, decrypt=True)
+        body_out = _decompress_http_body_if_needed_v264(resp_raw, ce)
+        return code, ct, final_u, body_out
+
+    req = urllib.request.Request(target_url, data=post_data, headers=req_hdrs, method=method.upper())
+    with opener.open(req, timeout=timeout_sec) as resp:
+        code = getattr(resp, "status", 200) or 200
+        ct = (resp.headers.get("Content-Type") or "text/html; charset=utf-8").strip()
+        ce = resp.headers.get("Content-Encoding") or ""
+        final_u = resp.geturl() or target_url
+        raw_body = resp.read(25 * 1024 * 1024)
+    with _SPACES_LOCK_V264:
+        _save_spaces_cookies_v264()
+    body_out = _decompress_http_body_if_needed_v264(raw_body, ce)
+    return code, ct, final_u, body_out
+
+
+def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 2.2) -> dict:
     origin = _normalize_spaces_mirror_origin_v264(base_url)
     if not origin:
         return {"origin": base_url, "ok": False, "ms": 9999}
     t0 = time.time()
     try:
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_get_spaces_cookie_jar_v264()))
         req = urllib.request.Request(
             origin + "/",
             headers={
                 "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8",
+                "Accept-Encoding": "gzip, deflate",
+                "Connection": "close",
             },
         )
-        with opener.open(req, timeout=timeout_sec) as resp:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             code = getattr(resp, "status", 200) or 200
             final_url = resp.geturl() or origin
-            sample = resp.read(24576).decode("utf-8", errors="ignore")
+            ce = resp.headers.get("Content-Encoding") or ""
+            raw_chunk = resp.read(16384)
+        sample_b = _decompress_http_body_if_needed_v264(raw_chunk, ce)
+        sample = sample_b.decode("utf-8", errors="ignore")
         ms = int((time.time() - t0) * 1000)
         final_origin = _normalize_spaces_mirror_origin_v264(final_url) or origin
         low = sample.lower()
-        # Check that it's a real Spaces page and not an ISP block stub
         is_valid = (code < 400) and any(
             marker in low for marker in ("spaces", "spcs", "зона обмена", "лента", "музыка", "дневники", "сообщества", "автор", "регистрация", "вход")
         )
@@ -19793,19 +19916,16 @@ def _probe_single_spaces_mirror_v264(base_url: str, timeout_sec: float = 3.5) ->
 
 
 def _discover_working_spaces_mirror_v264(force_scan: bool = False) -> dict:
-    """Автоматически перебирает базовые зеркала (spcs.me, spaces.im, spcs.bio, spcs.world, spaces.ru...)
-    и динамические поддомены world1..99.<domain>, выбирая самое быстрое доступное зеркало!"""
+    """Мгновенный гоночный перебор зеркал (возвращает ПЕРВОЕ ответившее зеркало за ~150–300 мс через as_completed,
+    не дожидаясь таймаута заблокированных доменов!)."""
     st = _load_spaces_state_v264()
     now = time.time()
-    if not force_scan and st.get("active_mirror") and (now - float(st.get("last_verified_ts") or 0)) < 180.0:
-        quick = _probe_single_spaces_mirror_v264(st["active_mirror"], timeout_sec=2.5)
-        if quick.get("ok"):
-            eff = quick.get("final_origin") or st["active_mirror"]
-            st["active_mirror"] = eff
-            st["last_verified_ts"] = now
-            st["last_ping_ms"] = quick.get("ms", 0)
-            _save_spaces_state_v264()
-            return {"active_mirror": eff, "ping_ms": quick.get("ms", 0), "mirrors": st.get("known_working") or [quick]}
+    if not force_scan and st.get("active_mirror") and (now - float(st.get("last_verified_ts") or 0)) < 300.0:
+        return {
+            "active_mirror": st["active_mirror"],
+            "ping_ms": st.get("last_ping_ms", 0),
+            "mirrors": st.get("known_working") or [{"origin": st["active_mirror"], "ms": st.get("last_ping_ms", 0), "ok": True}],
+        }
 
     candidates = []
     for m in (st.get("custom_mirrors") or []) + (st.get("known_working_urls") or []) + _SPACES_BASE_MIRRORS_V264:
@@ -19814,25 +19934,47 @@ def _discover_working_spaces_mirror_v264(force_scan: bool = False) -> dict:
             candidates.append(norm_m)
 
     working = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
-        results = list(ex.map(lambda u: _probe_single_spaces_mirror_v264(u, 3.2), candidates))
-    for r in results:
-        if r.get("ok"):
-            working.append(r)
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(16, max(4, len(candidates))))
+    try:
+        fut_map = {ex.submit(_probe_single_spaces_mirror_v264, u, 2.2): u for u in candidates}
+        for fut in concurrent.futures.as_completed(fut_map, timeout=2.6):
+            try:
+                r = fut.result()
+                if r and r.get("ok"):
+                    working.append(r)
+                    # Как только нашли первое быстрое рабочее зеркало — сразу берём его, не ждём мёртвые!
+                    if not force_scan or len(working) >= 3:
+                        break
+            except Exception:
+                pass
+    except Exception:
+        pass
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
 
-    # Wave 2: If all base mirrors are blocked by ISP, automatically scan world1..world60.<tld> subdomains!
+    # Wave 2: If all base mirrors are blocked by ISP, race world1..world99.<tld> subdomains and return the 1st winner immediately!
     if not working:
         world_cands = []
         for num in (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 14, 15, 17, 19, 21, 23, 25, 27, 30, 33, 37, 42, 48, 55, 64, 72, 77, 88, 99):
             for tld in _SPACES_WORLD_TLDS_V264:
                 world_cands.append(f"https://world{num}.{tld}")
-        for batch_i in range(0, len(world_cands), 16):
-            batch = world_cands[batch_i:batch_i + 16]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
-                b_res = list(ex.map(lambda u: _probe_single_spaces_mirror_v264(u, 2.5), batch))
-            for r in b_res:
-                if r.get("ok"):
-                    working.append(r)
+        for batch_i in range(0, len(world_cands), 24):
+            batch = world_cands[batch_i:batch_i + 24]
+            ex_w = concurrent.futures.ThreadPoolExecutor(max_workers=24)
+            try:
+                f_w = {ex_w.submit(_probe_single_spaces_mirror_v264, u, 1.8): u for u in batch}
+                for fut in concurrent.futures.as_completed(f_w, timeout=2.0):
+                    try:
+                        r = fut.result()
+                        if r and r.get("ok"):
+                            working.append(r)
+                            break
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            finally:
+                ex_w.shutdown(wait=False, cancel_futures=True)
             if working:
                 break
 
@@ -19845,7 +19987,7 @@ def _discover_working_spaces_mirror_v264(force_scan: bool = False) -> dict:
         st["last_ping_ms"] = best.get("ms", 0)
         seen_o = []
         dedup_w = []
-        for w in working:
+        for w in working + (st.get("known_working") or []):
             fo = w.get("final_origin") or w.get("origin")
             if fo and fo not in seen_o:
                 seen_o.append(fo)
@@ -19912,11 +20054,134 @@ def _resolve_spaces_target_url_v264(raw_u: str, active_mirror: str) -> str:
     return base + "/" + s.lstrip("/")
 
 
-def _inject_spaces_player_bridge_html_v264(html_str: str, base_origin: str, current_full_url: str) -> str:
-    """Инжектирует в проксированную страницу Spaces:
-    1) Перехват кликов по ссылкам и формам, чтобы навигация всегда шла внутри плеера через /api/spaces/proxy.
-    2) Авто-обнаружение аудио/видео ссылок (.mp3, .flac, .m4a, .wav, .ogg, .opus, .mp4, .mkv) и добавление кнопок [▶ В Деку] и [💾 В Плеер]!"""
-    bridge_js = r"""
+@route('/api/spaces/bridge_config', method=['GET', 'POST'])
+def api_spaces_bridge_config_v264():
+    response.content_type = 'application/json; charset=utf-8'
+    st = _load_spaces_state_v264()
+    if request.method == 'POST':
+        try:
+            body = json.loads(_safe_decode_bytes_v218(request.body.read()) or "{}")
+            if "bridge_url" in body:
+                st["bridge_url"] = str(body.get("bridge_url") or "").strip()
+            if "cipher_enabled" in body:
+                st["cipher_enabled"] = bool(body.get("cipher_enabled"))
+            if "cipher_key" in body:
+                st["cipher_key"] = str(body.get("cipher_key") or "").strip()
+            _save_spaces_state_v264()
+        except Exception as e:
+            return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+    return json.dumps({
+        "status": "ok",
+        "bridge_url": st.get("bridge_url") or "",
+        "cipher_enabled": bool(st.get("cipher_enabled", False)),
+        "cipher_key": st.get("cipher_key") or "",
+    }, ensure_ascii=False)
+
+_override_bottle_route_v212('/api/spaces/bridge_config', 'GET', api_spaces_bridge_config_v264)
+_override_bottle_route_v212('/api/spaces/bridge_config', 'POST', api_spaces_bridge_config_v264)
+
+
+def _rewrite_spaces_html_and_inject_head_shim_v264(html_str: str, base_origin: str, current_full_url: str) -> str:
+    """Полная прозрачная адаптация страницы Spaces для работы внутри плеера (авторизация, почта, чат, файлы, музыка, видео):
+    1) НЕ использует <base href="https://...">, чтобы History.pushState/replaceState не падал с SecurityError и XHR/fetch не блокировались CORS!
+    2) Переписывает атрибуты src/href/action в HTML на /api/spaces/proxy?u=...
+    3) В начало <head> инжектирует перехватчик History API, XMLHttpRequest и fetch, чтобы все динамические запросы чата/почты/авторизации шли через прокси!"""
+    # Strip any meta CSP tags from HTML
+    html_str = re.sub(r'<meta[^>]+http-equiv=["\']?Content-Security-Policy["\']?[^>]*>', '', html_str, flags=re.I)
+
+    def _to_abs(raw_val: str) -> str:
+        v = str(raw_val or "").strip()
+        if not v or v.startswith(("data:", "blob:", "javascript:", "mailto:", "tel:", "#")) or v.startswith("/api/spaces/"):
+            return ""
+        return urllib.parse.urljoin(current_full_url or (base_origin + "/"), v)
+
+    def _attr_repl(m):
+        attr_name = m.group(1)
+        quote_ch = m.group(2)
+        val = m.group(3)
+        abs_u = _to_abs(val)
+        if not abs_u:
+            return m.group(0)
+        proxied = "/api/spaces/proxy?u=" + urllib.parse.quote(abs_u, safe="")
+        return f"{attr_name}={quote_ch}{proxied}{quote_ch}"
+
+    html_str = re.sub(r'\b(href|src|action|data-src|poster)=(["\'])([^"\']+)\2', _attr_repl, html_str, flags=re.I)
+
+    head_shim = r"""<script>
+(function() {
+    var BASE_ORIGIN = """ + json.dumps(base_origin) + r""";
+    var CUR_URL = """ + json.dumps(current_full_url) + r""";
+
+    function toProxyUrl(u) {
+        if (!u || typeof u !== 'string') return u;
+        var s = u.trim();
+        if (!s || s.indexOf('data:') === 0 || s.indexOf('blob:') === 0 || s.indexOf('javascript:') === 0 || s.indexOf('#') === 0) return u;
+        if (s.indexOf('/api/spaces/') === 0) return u;
+        if (s.indexOf('http://127.0.0.1') === 0 || s.indexOf('http://localhost') === 0) {
+            var pIdx = s.indexOf('/api/spaces/');
+            if (pIdx !== -1) return s.slice(pIdx);
+            var uObj = null;
+            try { uObj = new URL(s); } catch (e) {}
+            if (uObj && uObj.pathname.indexOf('/api/') !== 0) {
+                var mapped = BASE_ORIGIN + uObj.pathname + (uObj.search || '');
+                return '/api/spaces/proxy?u=' + encodeURIComponent(mapped);
+            }
+            return u;
+        }
+        var abs = s;
+        try {
+            abs = new URL(s, CUR_URL || (BASE_ORIGIN + '/')).href;
+        } catch (e) {
+            if (s.indexOf('//') === 0) abs = 'https:' + s;
+            else if (s.charAt(0) === '/') abs = BASE_ORIGIN + s;
+            else abs = BASE_ORIGIN + '/' + s;
+        }
+        return '/api/spaces/proxy?u=' + encodeURIComponent(abs);
+    }
+
+    // 1. Защита History.pushState / replaceState от SecurityError при работе внутри прокси-фрейма
+    try {
+        var origPush = History.prototype.pushState;
+        var origReplace = History.prototype.replaceState;
+        History.prototype.pushState = function(state, title, url) {
+            try {
+                return origPush.call(this, state, title, url ? toProxyUrl(String(url)) : url);
+            } catch (e) {}
+        };
+        History.prototype.replaceState = function(state, title, url) {
+            try {
+                return origReplace.call(this, state, title, url ? toProxyUrl(String(url)) : url);
+            } catch (e) {}
+        };
+    } catch (e) {}
+
+    // 2. Прозрачный перехват XMLHttpRequest и fetch для работы авторизации, личных сообщений, чата и AJAX-навигации Spaces
+    try {
+        var origXhrOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function(method, url) {
+            var args = Array.prototype.slice.call(arguments);
+            if (typeof url === 'string') {
+                args[1] = toProxyUrl(url);
+            }
+            return origXhrOpen.apply(this, args);
+        };
+    } catch (e) {}
+
+    if (typeof window.fetch === 'function') {
+        var origFetch = window.fetch.bind(window);
+        window.fetch = function(input, init) {
+            if (typeof input === 'string') {
+                input = toProxyUrl(input);
+            } else if (input && typeof input === 'object' && input.url) {
+                try { input = new Request(toProxyUrl(input.url), input); } catch (e) {}
+            }
+            return origFetch(input, init);
+        };
+    }
+})();
+</script>"""
+
+    footer_bridge = r"""
 <style>
 .jenny-spcs-bar-v264 {
     display:inline-flex; gap:5px; align-items:center; margin:3px 4px; vertical-align:middle;
@@ -19937,48 +20202,40 @@ def _inject_spaces_player_bridge_html_v264(html_str: str, base_origin: str, curr
     var BASE_ORIGIN = """ + json.dumps(base_origin) + r""";
     var CUR_URL = """ + json.dumps(current_full_url) + r""";
 
-    function toAbsSpacesUrl(href) {
+    function extractRealSpacesUrl(href) {
         if (!href) return '';
         href = String(href).trim();
-        if (href.indexOf('javascript:') === 0 || href.indexOf('mailto:') === 0 || href.indexOf('#') === 0) return '';
-        if (href.indexOf('/api/spaces/proxy') === 0) {
+        if (href.indexOf('/api/spaces/proxy') !== -1) {
             var m = href.match(/[?&]u=([^&]+)/);
-            return m ? decodeURIComponent(m[1]) : '';
+            if (m) return decodeURIComponent(m[1]);
         }
-        try {
-            return new URL(href, CUR_URL || BASE_ORIGIN).href;
-        } catch (e) {
-            if (href.indexOf('//') === 0) return 'https:' + href;
-            if (href.charAt(0) === '/') return BASE_ORIGIN + href;
-            return BASE_ORIGIN + '/' + href;
-        }
+        if (href.indexOf('http://') === 0 || href.indexOf('https://') === 0) return href;
+        if (href.charAt(0) === '/') return BASE_ORIGIN + href;
+        return '';
     }
 
-    function isMediaFileUrl(u) {
+    function isDirectMediaFileUrl(u) {
         if (!u) return false;
         var clean = u.split('?')[0].toLowerCase();
-        return /\.(mp3|flac|wav|ogg|opus|m4a|aac|mp4|mkv|webm|avi|m4v)$/i.test(clean) ||
-               (/\/(music|video|files)\//i.test(u) && /[?&](download|dl|file)=/i.test(u));
+        return /\.(mp3|flac|wav|ogg|opus|m4a|aac|mp4|mkv|webm|avi|m4v)$/i.test(clean);
     }
 
-    function decorateMediaLinks() {
+    function decorateMediaAndRewriteDynamicLinks() {
         var links = document.querySelectorAll('a[href]');
         for (var i = 0; i < links.length; i++) {
             var a = links[i];
-            if (a._jennySpcsDecorated) continue;
             var rawH = a.getAttribute('href') || '';
-            var absU = toAbsSpacesUrl(rawH);
-            if (!absU) continue;
-            if (isMediaFileUrl(absU)) {
+            if (rawH && rawH.indexOf('/api/spaces/') !== 0 && rawH.indexOf('#') !== 0 && rawH.indexOf('javascript:') !== 0 && rawH.indexOf('mailto:') !== 0) {
+                try {
+                    var absL = new URL(rawH, CUR_URL || (BASE_ORIGIN + '/')).href;
+                    a.setAttribute('href', '/api/spaces/proxy?u=' + encodeURIComponent(absL));
+                } catch (e) {}
+            }
+            if (a._jennySpcsDecorated) continue;
+            var realU = extractRealSpacesUrl(a.getAttribute('href') || '');
+            if (realU && isDirectMediaFileUrl(realU)) {
                 a._jennySpcsDecorated = true;
                 var titleGuess = (a.innerText || a.getAttribute('title') || '').trim();
-                if (!titleGuess || titleGuess.length < 2 || /^(скачать|download|слушать|play)$/i.test(titleGuess)) {
-                    var card = a.closest('.widgets-group, .music-item, .file-item, .list-link, div, li');
-                    if (card) {
-                        var tEl = card.querySelector('.title, .name, b, strong');
-                        if (tEl && tEl.innerText) titleGuess = tEl.innerText.trim();
-                    }
-                }
                 var wrap = document.createElement('span');
                 wrap.className = 'jenny-spcs-bar-v264';
                 var btnP = document.createElement('button');
@@ -19990,7 +20247,7 @@ def _inject_spaces_player_bridge_html_v264(html_str: str, base_origin: str, curr
                         ev.preventDefault(); ev.stopPropagation();
                         window.parent.postMessage({ type: 'JENNY_SPACES_PLAY', url: u, title: t }, '*');
                     };
-                })(absU, titleGuess);
+                })(realU, titleGuess);
 
                 var btnD = document.createElement('button');
                 btnD.type = 'button';
@@ -20001,82 +20258,42 @@ def _inject_spaces_player_bridge_html_v264(html_str: str, base_origin: str, curr
                         ev.preventDefault(); ev.stopPropagation();
                         window.parent.postMessage({ type: 'JENNY_SPACES_DOWNLOAD', url: u, title: t }, '*');
                     };
-                })(absU, titleGuess);
+                })(realU, titleGuess);
 
                 wrap.appendChild(btnP);
                 wrap.appendChild(btnD);
-                if (a.parentNode) {
-                    a.parentNode.insertBefore(wrap, a.nextSibling);
-                }
+                if (a.parentNode) a.parentNode.insertBefore(wrap, a.nextSibling);
             }
         }
-        // Также перехватываем встроенные <audio> и <video> на странице Spaces
-        var medias = document.querySelectorAll('audio, video');
-        for (var j = 0; j < medias.length; j++) {
-            var mEl = medias[j];
-            if (mEl._jennySpcsDecorated) continue;
-            var srcU = mEl.currentSrc || mEl.src || (mEl.querySelector('source') && mEl.querySelector('source').src) || '';
-            if (srcU) {
-                mEl._jennySpcsDecorated = true;
-                var absM = toAbsSpacesUrl(srcU);
-                var bar = document.createElement('div');
-                bar.className = 'jenny-spcs-bar-v264';
-                bar.innerHTML = '<button type="button" class="jenny-spcs-btn-play-v264">▶ Играть в 32-bit Деке Jenny</button><button type="button" class="jenny-spcs-btn-dl-v264">💾 Скачать в библиотеку</button>';
-                bar.children[0].onclick = function() { window.parent.postMessage({ type: 'JENNY_SPACES_PLAY', url: absM, title: document.title || 'Spaces Media' }, '*'); };
-                bar.children[1].onclick = function() { window.parent.postMessage({ type: 'JENNY_SPACES_DOWNLOAD', url: absM, title: document.title || 'Spaces Media' }, '*'); };
-                if (mEl.parentNode) mEl.parentNode.insertBefore(bar, mEl.nextSibling);
+        var forms = document.querySelectorAll('form');
+        for (var f = 0; f < forms.length; f++) {
+            var frm = forms[f];
+            var act = frm.getAttribute('action') || '';
+            if (act.indexOf('/api/spaces/proxy') !== 0) {
+                try {
+                    var absA = act ? (new URL(act, CUR_URL || (BASE_ORIGIN + '/')).href) : (CUR_URL || (BASE_ORIGIN + '/'));
+                    frm.setAttribute('action', '/api/spaces/proxy?u=' + encodeURIComponent(absA));
+                } catch (e) {}
             }
         }
     }
 
-    document.addEventListener('click', function(ev) {
-        var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
-        if (!a) return;
-        var rawH = a.getAttribute('href') || '';
-        if (!rawH || rawH.indexOf('#') === 0 || rawH.indexOf('javascript:') === 0) return;
-        var absU = toAbsSpacesUrl(rawH);
-        if (!absU) return;
-        if (isMediaFileUrl(absU)) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            window.parent.postMessage({ type: 'JENNY_SPACES_PLAY', url: absU, title: (a.innerText || '').trim() }, '*');
-            return;
-        }
-        ev.preventDefault();
-        ev.stopPropagation();
-        window.parent.postMessage({ type: 'JENNY_SPACES_NAV', url: absU }, '*');
-        window.location.href = '/api/spaces/proxy?u=' + encodeURIComponent(absU);
-    }, true);
-
-    document.addEventListener('submit', function(ev) {
-        var form = ev.target;
-        if (!form || form.tagName !== 'FORM') return;
-        var act = form.getAttribute('action') || CUR_URL;
-        var absAct = toAbsSpacesUrl(act);
-        var method = (form.getAttribute('method') || 'GET').toUpperCase();
-        if (method === 'GET') {
-            ev.preventDefault();
-            var fd = new FormData(form);
-            var params = new URLSearchParams();
-            fd.forEach(function(v, k) { params.append(k, v); });
-            var sep = absAct.indexOf('?') !== -1 ? '&' : '?';
-            var fullTarget = absAct + (params.toString() ? (sep + params.toString()) : '');
-            window.parent.postMessage({ type: 'JENNY_SPACES_NAV', url: fullTarget }, '*');
-            window.location.href = '/api/spaces/proxy?u=' + encodeURIComponent(fullTarget);
-        } else {
-            form.setAttribute('action', '/api/spaces/proxy?u=' + encodeURIComponent(absAct));
-        }
-    }, true);
-
-    decorateMediaLinks();
-    setInterval(decorateMediaLinks, 1200);
+    decorateMediaAndRewriteDynamicLinks();
+    setInterval(decorateMediaAndRewriteDynamicLinks, 900);
     window.parent.postMessage({ type: 'JENNY_SPACES_LOADED', url: CUR_URL, title: document.title || '' }, '*');
 })();
-</script>
-"""
+</script>"""
+
+    m_head = re.search(r'<head(\s[^>]*)?>', html_str, flags=re.I)
+    if m_head:
+        ins_pos = m_head.end()
+        html_str = html_str[:ins_pos] + head_shim + html_str[ins_pos:]
+    else:
+        html_str = head_shim + html_str
+
     if "</body>" in html_str:
-        return html_str.replace("</body>", bridge_js + "</body>", 1)
-    return html_str + bridge_js
+        return html_str.replace("</body>", footer_bridge + "</body>", 1)
+    return html_str + footer_bridge
 
 
 @route('/api/spaces/proxy', method=['GET', 'POST'])
@@ -20086,17 +20303,26 @@ def api_spaces_proxy_v264():
     raw_u = request.query.get("u") or request.query.get("url") or "/"
     target_url = _resolve_spaces_target_url_v264(raw_u, active_m)
 
-    # If target_url points to a known Spaces domain that might be blocked, allow failover to active_mirror while preserving path+query
+    # Also forward any extra query parameters appended by GET forms (e.g. search forms)
+    extra_q = []
+    for k, v in request.query.allitems():
+        if k not in ("u", "url", "_t"):
+            extra_q.append(f"{urllib.parse.quote(str(k))}={urllib.parse.quote(str(v))}")
+    if extra_q:
+        sep = "&" if "?" in target_url else "?"
+        target_url = target_url + sep + "&".join(extra_q)
+
     parsed_t = urllib.parse.urlsplit(target_url)
     path_and_q = (parsed_t.path or "/") + (("?" + parsed_t.query) if parsed_t.query else "")
 
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_get_spaces_cookie_jar_v264()))
     hdrs = {
-        "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8",
         "Referer": active_m + "/",
     }
+    if request.headers.get("X-Requested-With"):
+        hdrs["X-Requested-With"] = request.headers.get("X-Requested-With")
+    if request.headers.get("Accept"):
+        hdrs["Accept"] = request.headers.get("Accept")
+
     post_data = None
     if request.method == "POST":
         post_data = request.body.read()
@@ -20105,7 +20331,6 @@ def api_spaces_proxy_v264():
             hdrs["Content-Type"] = ct_in
 
     tried_urls = [target_url]
-    # Add fallback on active_mirror and fresh mirror scan if target fails
     alt_on_active = _normalize_spaces_mirror_origin_v264(active_m) + path_and_q
     if alt_on_active not in tried_urls:
         tried_urls.append(alt_on_active)
@@ -20113,54 +20338,65 @@ def api_spaces_proxy_v264():
     last_err = ""
     for attempt_idx, try_u in enumerate(tried_urls):
         try:
-            req = urllib.request.Request(try_u, data=post_data, headers=hdrs, method=request.method)
-            with opener.open(req, timeout=8.0) as resp:
-                ct = (resp.headers.get("Content-Type") or "text/html; charset=utf-8").strip()
-                final_u = resp.geturl() or try_u
-                raw_body = resp.read(25 * 1024 * 1024)
-            _save_spaces_cookies_v264()
+            code, ct, final_u, body_bytes = _spaces_transport_fetch_v264(
+                try_u, method=request.method, headers=hdrs, post_data=post_data, timeout_sec=7.0
+            )
             final_origin = _normalize_spaces_mirror_origin_v264(final_u) or active_m
             if final_origin and any(k in final_origin for k in ("spcs", "spaces")):
                 st["active_mirror"] = final_origin
                 st["last_verified_ts"] = time.time()
                 _save_spaces_state_v264()
 
-            if "text/html" in ct.lower() or "application/xhtml" in ct.lower():
-                html_text = _safe_decode_bytes_v218(raw_body)
-                # Inject <base> so relative CSS/images load from the active working mirror
-                base_tag = f'<base href="{final_origin}/">'
-                if "<head>" in html_text:
-                    html_text = html_text.replace("<head>", "<head>" + base_tag, 1)
-                else:
-                    html_text = base_tag + html_text
-                html_out = _inject_spaces_player_bridge_html_v264(html_text, final_origin, final_u)
+            ct_low = ct.lower()
+            if "text/html" in ct_low or "application/xhtml" in ct_low:
+                html_text = _safe_decode_bytes_v218(body_bytes)
+                html_out = _rewrite_spaces_html_and_inject_head_shim_v264(html_text, final_origin, final_u)
                 response.content_type = "text/html; charset=utf-8"
                 return html_out.encode("utf-8")
 
+            if "text/css" in ct_low:
+                css_text = _safe_decode_bytes_v218(body_bytes)
+                def _css_url_repl(m_c):
+                    u_c = m_c.group(1).strip('\'" ')
+                    if not u_c or u_c.startswith(("data:", "/api/spaces/")):
+                        return m_c.group(0)
+                    abs_c = urllib.parse.urljoin(final_u, u_c)
+                    return f'url("/api/spaces/proxy?u={urllib.parse.quote(abs_c, safe="")}")'
+                css_out = re.sub(r'url\(([^)]+)\)', _css_url_repl, css_text)
+                response.content_type = "text/css; charset=utf-8"
+                return css_out.encode("utf-8")
+
             response.content_type = ct
-            return raw_body
+            return body_bytes
+        except urllib.error.HTTPError as he:
+            try:
+                err_body = _decompress_http_body_if_needed_v264(he.read(), he.headers.get("Content-Encoding") or "")
+                if err_body and b"<html" in err_body[:512].lower():
+                    html_err = _safe_decode_bytes_v218(err_body)
+                    response.content_type = "text/html; charset=utf-8"
+                    return _rewrite_spaces_html_and_inject_head_shim_v264(html_err, active_m, try_u).encode("utf-8")
+            except Exception:
+                pass
+            last_err = f"HTTP {he.code}: {he.reason}"
         except Exception as e:
             last_err = str(e)
             if attempt_idx == len(tried_urls) - 1:
-                # Auto-hunt a new working mirror and try once more!
                 disc = _discover_working_spaces_mirror_v264(force_scan=True)
                 new_m = disc.get("active_mirror")
                 if new_m:
                     retry_u = _normalize_spaces_mirror_origin_v264(new_m) + path_and_q
                     if retry_u not in tried_urls:
                         try:
-                            req2 = urllib.request.Request(retry_u, data=post_data, headers=hdrs, method=request.method)
-                            with opener.open(req2, timeout=8.0) as resp2:
-                                ct2 = (resp2.headers.get("Content-Type") or "text/html; charset=utf-8").strip()
-                                final_u2 = resp2.geturl() or retry_u
-                                raw_b2 = resp2.read(25 * 1024 * 1024)
-                            _save_spaces_cookies_v264()
+                            code2, ct2, final_u2, body_b2 = _spaces_transport_fetch_v264(
+                                retry_u, method=request.method, headers=hdrs, post_data=post_data, timeout_sec=7.0
+                            )
                             final_o2 = _normalize_spaces_mirror_origin_v264(final_u2) or new_m
-                            html_t2 = _safe_decode_bytes_v218(raw_b2)
-                            base_t2 = f'<base href="{final_o2}/">'
-                            html_t2 = html_t2.replace("<head>", "<head>" + base_t2, 1) if "<head>" in html_t2 else (base_t2 + html_t2)
-                            response.content_type = "text/html; charset=utf-8"
-                            return _inject_spaces_player_bridge_html_v264(html_t2, final_o2, final_u2).encode("utf-8")
+                            if "text/html" in ct2.lower() or "application/xhtml" in ct2.lower():
+                                html_t2 = _safe_decode_bytes_v218(body_b2)
+                                response.content_type = "text/html; charset=utf-8"
+                                return _rewrite_spaces_html_and_inject_head_shim_v264(html_t2, final_o2, final_u2).encode("utf-8")
+                            response.content_type = ct2
+                            return body_b2
                         except Exception as e2:
                             last_err = str(e2)
 
