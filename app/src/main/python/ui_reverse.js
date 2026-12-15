@@ -548,6 +548,23 @@ window.getRamReadyRunSecV421 = function(buf, startSec, maxSec) {
     }
     return Math.max(0, Math.min(maxSec, endSec - st));
 };
+// [FIX-HUGE-REVERSE-V428] То же самое для игры задом наперёд: сколько секунд подряд НАЗАД от места fwdEndSec
+// (в обычной, «прямой» шкале трека) уже распаковано в память.
+window.getRamReadyRunSecRevV428 = function(buf, fwdEndSec, maxSec) {
+    if (!buf) return 0;
+    if (!buf._pieceMapV72) return maxSec;
+    const pSec = buf._pieceSecV72 || 30;
+    const map = buf._pieceMapV72;
+    const en = Math.max(0, Math.min(buf.duration, fwdEndSec));
+    if (en <= 0.0001) return 0;
+    let p = Math.max(0, Math.min(map.length - 1, Math.floor((en - 0.0005) / pSec)));
+    let startSec = en;
+    while (p >= 0 && map[p] === 2 && startSec > en - maxSec) {
+        startSec = p * pSec;
+        p--;
+    }
+    return Math.max(0, Math.min(maxSec, en - startSec));
+};
 window._horizonTailNodesV421 = new Set();   // прошлые окна, которые ещё доигрывают свой хвост
 window._horizonSliceTickV421 = function() {
     const activeG = (window.appConfig && window.appConfig.gearKeyV66) || 'jbuf-lock';
@@ -580,8 +597,19 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
     // в очередь заранее (за несколько секунд); если следующий кусок ещё не готов — текущее окно спокойно доигрывает,
     // а мы перепроверяем каждые 0,2 с и приклеиваем продолжение, как только кусок приедет. Если кусок не успел
     // совсем — ждём его и продолжаем ровно с того отсчёта, на котором остановились (ничего не теряется).
+    // [FIX-HUGE-REVERSE-V428] Причина «чехарды» в реверсе на длинном треке (сообщение пользователя 15.12.2026:
+    // «встаёт на паузу, то одно время, то другое, таймер не идёт»): при игре задом наперёд время в движке идёт
+    // в ЗЕРКАЛЬНОЙ шкале (длина трека минус обычное место). А загрузчик кусков и срочная подкачка принимали это
+    // число за обычное место трека и распаковывали куски с противоположного конца. Нужный кусок не приезжал
+    // никогда, плеер вечно стоял в ожидании. Кроме того, отрезки в реверсе не клеились встык (каждые ~20 с
+    // перезапуск «на глаз») и конец отрезка обрабатывали общие обработчики, которые для .xflac не умеют продолжать.
+    // Теперь реверс идёт тем же путём, что и игра вперёд: отрезки встык, свой обработчик конца, запас кусков
+    // в сторону движения. revRefDurV428 — длина трека, от которой отсчитывается зеркальная шкала.
+    const revRefDurV428 = (player && isFinite(player.duration) && player.duration > 0)
+        ? player.duration
+        : (window.studioBuffer ? window.studioBuffer.duration : 0);
     let chainV420 = null;
-    if (fromSliceTimerV420 && !isDraggingArc && !isRev) {  // в реверсе пока по-старому
+    if (fromSliceTimerV420 && !isDraggingArc) {
         const ch = window._horizonChainV420;
         if (ch && ch.node && ch.node === window.studioSourceNode && window.isStudioPlaying && !window._userPausedV75_2
             && ch.track === (window.currentPlayingTrack || '') && ch.gear === gearKey && ch.isRev === isRev
@@ -593,9 +621,11 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
                 window._studioClockV74_1.startTrackSec = ch.startTrackSec;
             }
             const leftSecV421 = ch.endCtxTime - window.audioCtx.currentTime;
-            const bufDurV421 = window.studioBuffer.duration;
+            const bufDurV421 = isRev ? revRefDurV428 : window.studioBuffer.duration;   // [FIX-HUGE-REVERSE-V428] конец шкалы
             const atTrackEndV421 = ch.endTrackSec >= bufDurV421 - 0.5;
-            const runSecV421 = window.getRamReadyRunSecV421(window.studioBuffer, ch.endTrackSec, 30.0);
+            const runSecV421 = isRev
+                ? window.getRamReadyRunSecRevV428(window.studioBuffer, revRefDurV428 - ch.endTrackSec, 30.0)
+                : window.getRamReadyRunSecV421(window.studioBuffer, ch.endTrackSec, 30.0);
             const enoughV421 = runSecV421 >= 3.0 || (runSecV421 > 0.05 && ch.endTrackSec + runSecV421 >= bufDurV421 - 0.05);
             if (!atTrackEndV421 && enoughV421 && leftSecV421 > 0.08) {
                 chainV420 = ch;
@@ -636,8 +666,8 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
 
     // [FIX-HUGE-READAHEAD-V421] Трек доиграл до самого конца: раньше здесь каждые 0,4 с запускался обрывок
     // в 5 миллисекунд из хвоста трека (тиканье, пока не включится следующий трек). Теперь просто ждём.
-    if (fromSliceTimerV420 && !chainV420 && !isRev && window.studioBuffer && window.studioBuffer.duration > 600
-        && curSec >= window.studioBuffer.duration - 0.06) {
+    if (fromSliceTimerV420 && !chainV420 && window.studioBuffer && window.studioBuffer.duration > 600
+        && curSec >= (isRev ? revRefDurV428 : window.studioBuffer.duration) - 0.06) {   // [FIX-HUGE-REVERSE-V428] и в реверсе
         if (window._horizonSliceTimerV71) clearTimeout(window._horizonSliceTimerV71);
         window._horizonSliceTimerV71 = setTimeout(window._horizonSliceTickV421, 400);
         return true;
@@ -728,6 +758,10 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
     if (!isRev && window.studioBuffer._pieceMapV72) {
         const runV421 = window.getRamReadyRunSecV421(window.studioBuffer, curSec, WIN_SEC);
         if (runV421 >= 1.0) winSecEffV421 = Math.min(WIN_SEC, runV421);
+    } else if (isRev && window.studioBuffer._pieceMapV72) {
+        // [FIX-HUGE-REVERSE-V428] в реверсе — только из распакованного звука НАЗАД от текущего места
+        const runRevV428 = window.getRamReadyRunSecRevV428(window.studioBuffer, revRefDurV428 - curSec, WIN_SEC);
+        if (runRevV428 >= 1.0) winSecEffV421 = Math.min(WIN_SEC, runRevV428);
     }
     const rawWindowBuf = window.extractWindowBufferV71(window.studioBuffer, curSec, winSecEffV421, isRev);
     if (!rawWindowBuf) return false;
@@ -755,6 +789,13 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
             hoseHandoverV421 = {
                 startGain: (chainV420 && chainV420.endGain > 0) ? chainV420.endGain : 1.0,
                 keepTail: !(winStartFrameV421 + rawWindowBuf.length < window.studioBuffer.length - 2048)
+            };
+        } else {
+            // [FIX-HUGE-REVERSE-V428] в реверсе «последний отрезок» — тот, что доходит до начала трека
+            const revEndFrameHV428 = Math.min(window.studioBuffer.length, Math.max(256, Math.floor(Math.max(0.15, Math.min(window.studioBuffer.duration, revRefDurV428 - curSec)) * window.studioBuffer.sampleRate)));
+            hoseHandoverV421 = {
+                startGain: (chainV420 && chainV420.endGain > 0) ? chainV420.endGain : 1.0,
+                keepTail: !(revEndFrameHV428 - rawWindowBuf.length > 2048)
             };
         }
         playBuf = window.buildElasticHoseBufferV46(rawWindowBuf, targetSpd, tensionPct, hoseHandoverV421 || undefined);
@@ -822,14 +863,14 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
         // встроенный проигрыватель всегда «на паузе», поэтому перезапуск отменялся — тишина до нажатия Play.
         // Теперь отрезки длинного трека обрабатывают свой конец сами: в середине трека — зовут продолжение
         // (оно начнётся ровно с места остановки, как только кусок будет готов), в конце трека — следующий трек.
-        if (!isRev) {
+        {   // [FIX-HUGE-REVERSE-V428] свой обработчик конца отрезка теперь и в реверсе (было: только вперёд)
             const nodeV422 = window.studioSourceNode;
             nodeV422._v247CleanOnEnded = true;   // метки «обработчик уже привязан» для V247 и V370
             nodeV422._v370BoundOnEnded = true;
             nodeV422.onended = function() {
                 if (window.studioSourceNode !== nodeV422) return;
                 const chE = window._horizonChainV420;
-                const durE = (window.studioBuffer && window.studioBuffer.duration) || 0;
+                const durE = isRev ? revRefDurV428 : ((window.studioBuffer && window.studioBuffer.duration) || 0);
                 const atEndE = Boolean(chE && chE.node === nodeV422 && durE > 0 && chE.endTrackSec >= durE - 0.5);
                 if (!atEndE) {
                     if (!window._userPausedV75_2) window._horizonSliceTickV421();
@@ -843,6 +884,16 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
                 if (window._horizonSliceTimerV71) { clearTimeout(window._horizonSliceTimerV71); window._horizonSliceTimerV71 = null; }
                 if (window._userPausedV75_2 || (window.currentPlayingTrack || '') !== boundTrackE) {
                     if (typeof window.updateTrackListPlayIcons === 'function') window.updateTrackListPlayIcons();
+                    return;
+                }
+                if (isRev) {
+                    // [FIX-HUGE-REVERSE-V428] реверс дошёл до начала трека: как у коротких треков (V370) — предыдущий трек
+                    const nowAdvV428 = performance.now();
+                    if (nowAdvV428 - (window._lastAutoAdvanceWallV360 || 0) > 1200) {
+                        window._lastAutoAdvanceWallV360 = nowAdvV428;
+                        if (typeof window.playPreviousTrack === 'function') window.playPreviousTrack();
+                        else if (typeof window.playNextTrack === 'function') window.playNextTrack();
+                    }
                     return;
                 }
                 if (typeof window.handleAutoTrackEndedV247 === 'function') window.handleAutoTrackEndedV247();
@@ -877,7 +928,10 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
             node: window.studioSourceNode,
             endCtxTime: startAtV420 + realDurSec,
             // место трека, где кончается это окно, с точностью до одного отсчёта (как его режет extractWindowBufferV71)
-            endTrackSec: (Math.floor(Math.max(0, Math.min(window.studioBuffer.duration - 0.05, curSec)) * window.studioBuffer.sampleRate) + srcUsedFramesV421 + 0.5) / window.studioBuffer.sampleRate,
+            // [FIX-HUGE-REVERSE-V428] в реверсе — то же в зеркальной шкале: отрезок кончается на srcUsedFramesV421 отсчётов РАНЬШЕ по треку
+            endTrackSec: isRev
+                ? (revRefDurV428 - (Math.min(window.studioBuffer.length, Math.max(256, Math.floor(Math.max(0.15, Math.min(window.studioBuffer.duration, revRefDurV428 - curSec)) * window.studioBuffer.sampleRate))) - srcUsedFramesV421 + 0.5) / window.studioBuffer.sampleRate)
+                : (Math.floor(Math.max(0, Math.min(window.studioBuffer.duration - 0.05, curSec)) * window.studioBuffer.sampleRate) + srcUsedFramesV421 + 0.5) / window.studioBuffer.sampleRate,
             track: window.currentPlayingTrack || '',
             gear: gearKey, isRev: isRev, spd: targetSpd, buf: window.studioBuffer,
             // [FIX-HUGE-HOSE-HANDOVER-V421] громкость на конце отрезка и его точное начало (для подводки часов трека)
@@ -1504,7 +1558,13 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
     if (typeof _origDecodeHugeAudioV71 === 'function') {
         window.decodeHugeTrackToRamV71 = async function(filename, titleEl, player, preMeta) {
             const buf = await _origDecodeHugeAudioV71.apply(this, arguments);
-            if (buf && window.currentPlayingTrack === filename && !window.reversedStudioBuffer) {
+            // [FIX-HUGE-REVERSE-V428] Для треков длиннее 10 минут, которые грузятся кусками, перевёрнутую копию не строим:
+            // движок длинных треков её не использует (переворачивает маленькие отрезки на лету), а копия целого
+            // 2-часового трека — это гигабайты памяти, причём в момент копирования большая часть кусков ещё пустая.
+            // То же для любого трека, который ещё догружается кусками: копия, снятая с наполовину пустого трека, давала
+            // бы в реверсе тишину на месте не приехавших кусков; без копии реверс идёт через движок отрезков.
+            var skipHugeRevCopyV428 = Boolean(buf && buf._pieceMapV72 && (buf.duration > 600 || !buf._allPiecesLoadedV72));
+            if (buf && window.currentPlayingTrack === filename && !window.reversedStudioBuffer && !skipHugeRevCopyV428) {
                 try {
                     if (typeof window.reverseAudioBufferInDeckAWorker === 'function') {
                         window.reversedStudioBuffer = await window.reverseAudioBufferInDeckAWorker(buf, window.audioCtx);
@@ -2439,7 +2499,10 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
         //    чтобы музыка заиграла в первые же мгновения!
         var initCurSec = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : ((player && player.currentTime) || 0);
         var myWorkerGen = (window._hugeTrackWorkerGenV264 = (window._hugeTrackWorkerGenV264 || 0) + 1);
-        var firstPiece = Math.max(0, Math.min(numPieces - 1, Math.floor(initCurSec / PIECE_SEC)));
+        // [FIX-HUGE-REVERSE-V428] если трек стартует уже в реверсе — первый нужный кусок считается в зеркальной шкале
+        var initIsRevV428 = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
+        var initRefDurV428 = (player && isFinite(player.duration) && player.duration > 0) ? player.duration : audioBuf.duration;
+        var firstPiece = Math.max(0, Math.min(numPieces - 1, Math.floor((initIsRevV428 ? Math.max(0, initRefDurV428 - initCurSec - 0.01) : initCurSec) / PIECE_SEC)));
         await fetchPiece(firstPiece);
         if (window.currentPlayingTrack !== filename || myWorkerGen !== window._hugeTrackWorkerGenV264) return null;
 
@@ -2508,15 +2571,30 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                 resumeSyncAfterPieceV420();
             }
         };
+        // [FIX-HUGE-REVERSE-V428] Перевод «времени движка» в обычное место трека. В реверсе время движка зеркальное
+        // (длина минус место), и нужен кусок, лежащий сразу ПЕРЕД этим местом. Объяснение причины — в
+        // engageHorizonRamEngineV71_5 выше.
+        var isRevNowV428 = function() {
+            return Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
+        };
+        var revRefDurWV428 = function() {
+            return (player && isFinite(player.duration) && player.duration > 0) ? player.duration : audioBuf.duration;
+        };
+        var pieceAtEngineSecV428 = function(engineSec, isRevW) {
+            var eS = Math.max(0, Number(engineSec) || 0);
+            var fwdS = isRevW ? Math.max(0, revRefDurWV428() - eS - 0.01) : eS;
+            return Math.max(0, Math.min(numPieces - 1, Math.floor(fwdS / PIECE_SEC)));
+        };
         window.triggerUrgentDeckAPieceAtSecV264 = async function(targetSec) {
             if (window.currentPlayingTrack !== filename || myWorkerGen !== window._hugeTrackWorkerGenV264 || !audioBuf) return;
             var tSecV422 = Math.max(0, Number(targetSec) || 0);
-            var uPiece = Math.max(0, Math.min(numPieces - 1, Math.floor(tSecV422 / PIECE_SEC)));
+            var isRevUV428 = isRevNowV428();
+            var uPiece = pieceAtEngineSecV428(tSecV422, isRevUV428);
             // Срочно нужны сразу два куска: под курсором и следующий (плееру для старта нужно 6 секунд вперёд,
             // а для игры без пауз — чтобы продолжение было готово заранее). Качаем оба одновременно.
             var jobsV422 = [];
-            [uPiece, uPiece + 1].forEach(function(pU) {
-                if (pU < numPieces && pieceMap[pU] === 0) {
+            [uPiece, uPiece + (isRevUV428 ? -1 : 1)].forEach(function(pU) {   // [FIX-HUGE-REVERSE-V428] «следующий» в реверсе — предыдущий по треку
+                if (pU >= 0 && pU < numPieces && pieceMap[pU] === 0) {
                     jobsV422.push(fetchPiece(pU).then(function(okU) {
                         if (okU) afterPieceArrivedV422(pU === uPiece);
                         return okU;
@@ -2525,7 +2603,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
             });
             if (!jobsV422.length) {
                 // Ничего качать не надо. Ожидание снимаем, только если звука действительно хватает для старта.
-                if (pieceMap[uPiece] === 2 && window.isRamRangeReadyV72 && window.isRamRangeReadyV72(audioBuf, tSecV422, 6.0, false, dur)) {
+                if (pieceMap[uPiece] === 2 && window.isRamRangeReadyV72 && window.isRamRangeReadyV72(audioBuf, tSecV422, 6.0, isRevUV428, isRevUV428 ? revRefDurWV428() : dur)) {
                     window._WaitingForRamPieceAtSecV264 = null;
                 }
                 return;
@@ -2541,8 +2619,8 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
         var workerLoop = async function() {
             while (myWorkerGen === window._hugeTrackWorkerGenV264 && window.currentPlayingTrack === filename) {
                 var curSecNow = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : ((player && player.currentTime) || 0);
-                var curP = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, curSecNow) / PIECE_SEC)));
                 var isRevNow = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
+                var curP = pieceAtEngineSecV428(curSecNow, isRevNow);   // [FIX-HUGE-REVERSE-V428] было: время движка как место трека
                 var stepDir = isRevNow ? -1 : 1;
                 // [FIX-HUGE-SEEK-RESUME] отметка «трек сейчас реально играет» (см. resumeSyncAfterPieceV420)
                 if (window.isStudioPlaying && !window._userPausedV75_2) window._hugeLastPlayingTsV420 = performance.now();
@@ -2635,7 +2713,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     // Запускаем syncMasterPlaybackEngineV59 ТОЛЬКО если плеер ждал подгрузки куска после сика (или ещё не играет)!
                     // Никогда не обрываем уже играющий studioSourceNode при фоновой предзагрузке следующих кусков!
                     var curSecAfter = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : curSecNow;
-                    var curPAfter = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, curSecAfter) / PIECE_SEC)));
+                    var curPAfter = pieceAtEngineSecV428(curSecAfter, isRevNowV428());   // [FIX-HUGE-REVERSE-V428]
                     // [FIX-HUGE-SEEK-RESUME] Причина: если перемотать в последние 6 секунд куска, плееру нужен ещё и
                     // следующий кусок; он приезжал, но продолжение не запускалось, потому что проверялся только
                     // кусок «под курсором». Теперь, если плеер ждёт (_WaitingForRamPieceAtSecV264), пробуем
