@@ -600,8 +600,8 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
             if (!atTrackEndV421 && enoughV421 && leftSecV421 > 0.08) {
                 chainV420 = ch;
                 curSec = ch.endTrackSec;
-            } else if (leftSecV421 > 0.02) {
-                // Текущее окно ещё играет: не трогаем его, перепроверим чуть позже.
+            } else if (leftSecV421 > 0.0005) {
+                // Текущее окно ещё играет: не трогаем его (даже последние миллисекунды), перепроверим чуть позже.
                 if (!atTrackEndV421) {
                     try { ch.node.onended = null; } catch (e) {}  // конец окна обработаем сами, ровно с места стыка
                     if (typeof window.triggerUrgentDeckAPieceAtSecV264 === 'function') {
@@ -611,7 +611,7 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
                 if (window._horizonSliceTimerV71) clearTimeout(window._horizonSliceTimerV71);
                 const retryMsV421 = atTrackEndV421
                     ? (leftSecV421 * 1000 + 20)
-                    : Math.max(15, Math.min(200, (leftSecV421 - 0.1) * 1000));
+                    : (leftSecV421 > 0.3 ? Math.min(200, (leftSecV421 - 0.1) * 1000) : (leftSecV421 * 1000 + 3));
                 window._horizonSliceTimerV71 = setTimeout(window._horizonSliceTickV421, retryMsV421);
                 return true;
             } else if (!atTrackEndV421) {
@@ -781,8 +781,16 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
                 try { window._horizonTailNodesV421.delete(oldNodeV420); } catch (e) {}
                 try { oldNodeV420.disconnect(); } catch (e) {}
             };
-            try { window._activeBufferSourcesV71.add(oldNodeV420); } catch (e) {}
             try { window._horizonTailNodesV421.add(oldNodeV420); } catch (e) {}
+            // [FIX-HUGE-TAIL-GUARD-V424] Причина тишины в последние секунды каждого отрезка (проверено пользователем
+            // 15.12.2026: «на 18-й секунде тишина до 24-й, и так по кругу»): в начале этого файла стоит «сторож
+            // одного источника» — при запуске любого нового звука (start) он останавливает все остальные из списка
+            // _activeBufferSourcesV71. Следующий отрезок ставится в очередь заранее, и сторож в тот же миг обрывал
+            // ещё играющий. Поэтому на время запуска доигрывающие отрезки вынимаются из этого списка, а сразу
+            // после запуска возвращаются в него (чтобы пауза и перемотка по-прежнему их останавливали).
+            window._horizonTailNodesV421.forEach(function(n) {
+                try { window._activeBufferSourcesV71.delete(n); } catch (e) {}
+            });
         } else {
             if (window.studioSourceNode) {
                 window.studioSourceNode.onended = null;
@@ -845,6 +853,12 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
         window.studioSourceNode.playbackRate.value = nodeRate;
         window.studioSourceNode.connect(window.inputMixer);
         window.studioSourceNode.start(startAtV420, 0);
+        if (chainV420) {
+            // [FIX-HUGE-TAIL-GUARD-V424] возвращаем доигрывающие отрезки под общий контроль паузы/перемотки
+            window._horizonTailNodesV421.forEach(function(n) {
+                try { window._activeBufferSourcesV71.add(n); } catch (e) {}
+            });
+        }
         window.isStudioPlaying = true;
         if (!chainV420) {
             // При стыковке окон встык часы трека не трогаем: они идут ровно и так.

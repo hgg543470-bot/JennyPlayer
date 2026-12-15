@@ -8,8 +8,8 @@
  * [FIX-SYSTEM-ZONES-V423] Сами кнопки рисует приложение (MainActivity.java) в нижней чёрной зоне экрана —
  * она находится вне страницы. Кнопки зовут window.jennyNavV423('back' | 'home' | 'list'), а эта часть
  * решает, что делать с окнами плеера (настройки, торрент, YouTube, Spaces, радио, экспорт и т. д.):
- *   назад  — закрыть верхнее окно так же, как его собственная кнопка закрытия;
- *   домой  — спрятать все открытые окна, не закрывая (они остаются в списке как «свёрнутые»);
+ *   назад  — убрать верхнее окно: если у него есть кнопка «в фон» — в фон (остаётся в списке), иначе закрыть;
+ *   домой  — спрятать все открытые окна, не закрывая (они остаются в списке как «в фоне»);
  *   список — показать/убрать список открытых и свёрнутых окон: нажатие на строку выводит окно вперёд,
  *            крестик закрывает.
  * Ни одно окно плеера не переделывалось: модуль только находит их на странице и прячет/показывает.
@@ -122,27 +122,131 @@
         else el.style.setProperty('display', 'flex', 'important');   // все окна-подложки плеера показываются как flex
     }
 
-    // Закрыть окно так же, как это делает его собственная кнопка (у некоторых окон она делает больше, чем «спрятать»)
+    // [FIX-NAV-BACKGROUND-V424] Кнопки окна делятся на «закрыть» (✕ ✖ Закрыть Отмена) и «в фон» (➖ В фон, Свернуть,
+    // всё, что зовёт minimize…). Причина правки: окно, отправленное «в фон» его собственной кнопкой, просто
+    // пряталось — и пропадало из списка мини-бара, будто его закрыли. Теперь отправленное в фон окно остаётся
+    // в списке как «в фоне» и висит там, пока его не закроют явно (крестик в списке или кнопка ✕ самого окна).
+    var CLOSE_LABEL_RX = /^(✖|✕|×|❌|x|закрыть|close|отмена|cancel)$/i;
+    var BG_LABEL_RX = /В фон|➖|Свернуть|To background|Minimi[sz]e/i;
+    var suppressBgTracking = false;
+
+    function buttonKind(b, win) {
+        var label = String(b.textContent || '').trim();
+        var oc = String(b.getAttribute('onclick') || '');
+        if (CLOSE_LABEL_RX.test(label)) return 'close';
+        if (BG_LABEL_RX.test(label) || /minimi[sz]e/i.test(oc)) return 'bg';
+        if (win && win.id && oc.indexOf(win.id) !== -1 && /display/.test(oc) && /none/.test(oc)) return 'close';
+        return '';
+    }
+
+    function findButton(win, kind) {
+        var btns = win.querySelectorAll('button, .cp-close-btn');
+        for (var i = 0; i < btns.length && i < 60; i++) {
+            if (buttonKind(btns[i], win) === kind) return btns[i];
+        }
+        return null;
+    }
+
+    function rememberAsBackground(el) {
+        if (!el || !el.isConnected) return;
+        for (var i = 0; i < minimized.length; i++) if (minimized[i].el === el) return;
+        minimized.push({ el: el, viaToggle: false, inlineDisplay: 'flex', inlinePriority: 'important' });
+    }
+
+    // Явное закрытие (крестик в списке мини-бара): своей кнопкой ✕ окна, а если её нет — просто прячем.
     function closeWindow(el) {
-        if (el.classList.contains('modal-overlay')) {
-            if (el.classList.contains('open')) {
-                if (typeof window.toggleModal === 'function' && el.id) window.toggleModal(el.id);
-                else el.classList.remove('open');
+        suppressBgTracking = true;
+        try {
+            minimized = minimized.filter(function(m) { return m.el !== el; });
+            if (el.classList.contains('modal-overlay')) {
+                if (el.classList.contains('open')) {
+                    if (typeof window.toggleModal === 'function' && el.id) window.toggleModal(el.id);
+                    else el.classList.remove('open');
+                }
+                return;
             }
+            var b = findButton(el, 'close');
+            if (b) { try { b.click(); } catch (e) {} }
+            if (isShown(el)) el.style.setProperty('display', 'none', 'important');
+        } finally {
+            setTimeout(function() { suppressBgTracking = false; }, 150);
+        }
+    }
+
+    // Кнопка «назад»: если у окна есть «в фон» — оно уходит в фон (и остаётся в списке), иначе закрывается.
+    function backOutOfWindow(el) {
+        if (el.classList.contains('modal-overlay')) { closeWindow(el); return; }
+        var bg = findButton(el, 'bg');
+        if (bg) {
+            suppressBgTracking = true;
+            try { bg.click(); } catch (e) {}
+            if (isShown(el)) el.style.setProperty('display', 'none', 'important');
+            rememberAsBackground(el);
+            setTimeout(function() { suppressBgTracking = false; }, 150);
             return;
         }
-        var btns = el.querySelectorAll('button, .cp-close-btn');
-        for (var i = 0; i < btns.length && i < 40; i++) {
-            var b = btns[i];
-            var label = String(b.textContent || '').trim();
-            var oc = String(b.getAttribute('onclick') || '');
-            if (/^(✖|✕|×|❌|x)$/i.test(label) || /^(закрыть|close|отмена|cancel)$/i.test(label) || /В фон|➖/.test(label) ||
-                (el.id && oc.indexOf(el.id) !== -1 && /display/.test(oc) && /none/.test(oc))) {
-                try { b.click(); } catch (e) {}
-                if (!isShown(el)) return;
+        closeWindow(el);
+    }
+
+    // Следим за нажатиями внутри окон: если после нажатия на «в фон» (или на подложку окна, которая у него
+    // сворачивает) окно спряталось — запоминаем его как фоновое.
+    document.addEventListener('click', function(ev) {
+        try {
+            setTimeout(ensureBackgroundButtons, 60);
+            setTimeout(ensureBackgroundButtons, 500);
+            if (suppressBgTracking) return;
+            var t = ev.target;
+            if (!t || !t.closest) return;
+            var win = t.closest(WINDOW_SELECTOR);
+            if (!win || win.id === SHEET_ID || win.classList.contains('modal-overlay') || !isShown(win)) return;
+            var kind = '';
+            if (t === win) {
+                kind = /minimi[sz]e/i.test(String(win.onclick || '')) ? 'bg' : 'close';
+            } else {
+                var btn = t.closest('button, .cp-close-btn');
+                if (btn && win.contains(btn)) kind = buttonKind(btn, win);
             }
+            if (kind !== 'bg') return;
+            setTimeout(function() {
+                if (!suppressBgTracking && win.isConnected && !isShown(win)) { rememberAsBackground(win); reportCount(); }
+            }, 30);
+        } catch (e) {}
+    }, true);
+
+    // [FIX-NAV-BACKGROUND-V424] У окон YouTube-студии и Spaces была только кнопка ✕. Добавляем рядом «➖ В фон»,
+    // как у радио и торрента. Сами окна не переписываются: кнопка вставляется в их шапку перед ✕.
+    var BG_BUTTON_TARGETS = {
+        jennyYoutubeStudioModalV230: function() {
+            if (typeof window.minimizeYoutubeStudioToSearchSlotV259 === 'function') window.minimizeYoutubeStudioToSearchSlotV259();
+            else { var m = document.getElementById('jennyYoutubeStudioModalV230'); if (m) m.style.setProperty('display', 'none', 'important'); }
+        },
+        jennySpacesStudioModalV264: function() {
+            var m = document.getElementById('jennySpacesStudioModalV264');
+            if (m) m.style.setProperty('display', 'none', 'important');
         }
-        el.style.setProperty('display', 'none', 'important');
+    };
+    function ensureBackgroundButtons() {
+        Object.keys(BG_BUTTON_TARGETS).forEach(function(id) {
+            try {
+                var win = document.getElementById(id);
+                if (!win || win.querySelector('.jenny-bg-btn-v424')) return;
+                var closeBtn = findButton(win, 'close');
+                if (!closeBtn || !closeBtn.parentNode) return;
+                var b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'jenny-bg-btn-v424';
+                b.textContent = '➖ ' + tr('В фон', 'To background');
+                b.title = tr('Спрятать окно, не закрывая. Вернуть можно через список окон в нижней панели', 'Hide the window without closing it');
+                b.style.cssText = 'padding:5px 9px;font-size:11px;border-radius:7px;background:rgba(88,166,255,0.18);border:1px solid #58a6ff;color:#58a6ff;font-weight:bold;white-space:nowrap;flex-shrink:0;cursor:pointer;';
+                b.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    BG_BUTTON_TARGETS[id]();
+                    rememberAsBackground(win);
+                    reportCount();
+                });
+                closeBtn.parentNode.insertBefore(b, closeBtn);
+            } catch (e) {}
+        });
     }
 
     function reportCount() {
@@ -231,7 +335,7 @@
             var row = document.createElement('div'); row.className = 'jn-row' + (it.rec ? ' min' : '');
             var name = document.createElement('div'); name.className = 'jn-name'; name.textContent = titleOf(it.el);
             var state = document.createElement('div'); state.className = 'jn-state';
-            state.textContent = it.rec ? tr('свёрнуто', 'hidden') : tr('открыто', 'open');
+            state.textContent = it.rec ? tr('в фоне', 'background') : tr('открыто', 'open');
             var x = document.createElement('button'); x.type = 'button'; x.className = 'jn-x'; x.textContent = '✕';
             x.addEventListener('click', function(e) {
                 e.stopPropagation();
@@ -271,7 +375,7 @@
                 if (closeSheet()) { /* список был открыт — «назад» закрывает его */ }
                 else {
                     var wins = openWindows();
-                    if (wins.length) closeWindow(wins[0]);
+                    if (wins.length) backOutOfWindow(wins[0]);
                     else {
                         pruneMinimized();
                         hint(minimized.length
@@ -292,5 +396,5 @@
     };
 
     // Число на значке списка: обновляем нечасто и только когда оно изменилось
-    setInterval(reportCount, 1500);
+    setInterval(function() { ensureBackgroundButtons(); reportCount(); }, 1500);
 })();
