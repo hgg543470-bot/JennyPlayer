@@ -107,9 +107,18 @@
     window.showJennyHintV422 = function(text) {
         text = String(text == null ? '' : text).trim();
         if (!text || !document.body) return null;
+        var ms = Math.max(5500, Math.min(11000, 5000 + text.length * 55));
+        // [FIX-SYSTEM-ZONES-V423] Если приложение умеет показывать подсказку в верхней чёрной зоне экрана (она вне
+        // страницы, её рисует MainActivity.java) — показываем там. Иначе (альбомная ориентация, оверлей, старая
+        // сборка, компьютер) — карточкой на самой странице, как ниже.
+        try {
+            if (window.AndroidBridge && typeof window.AndroidBridge.showTopHintV423 === 'function'
+                && window.AndroidBridge.showTopHintV423(text, kindOf(text), ms)) {
+                return null;
+            }
+        } catch (e) {}
         ensureStyle();
         var box = ensureBox();
-        var ms = Math.max(5500, Math.min(11000, 5000 + text.length * 55));
 
         // Тот же текст уже на экране: продлеваем, а не добавляем вторую карточку
         for (var i = 0; i < box.children.length; i++) {

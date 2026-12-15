@@ -215,16 +215,20 @@ public class MainActivity extends AppCompatActivity {
                         webView.setLayoutParams(m);
                     }
                 }
+                syncZoneViewsV423(contentGroup, false);
                 return;
             }
 
             if (contentGroup != null && webView.getParent() == contentGroup) {
                 boolean isLandscape = getResources().getConfiguration().orientation
                         == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-                int wantTop = isLandscape ? 0 : PLAYER_TOP_OFFSET_PX_V244;
+                // [FIX-SYSTEM-ZONES-V423] Было: жёстко по 150 пикселей сверху и снизу. Теперь высота зон берётся
+                // у самой системы (строка состояния с вырезом камеры и панель навигации), см. detectSystemZonesV423().
+                detectSystemZonesV423();
+                int wantTop = isLandscape ? 0 : zoneTopPxV423;
                 int wantBot = isLandscape
                         ? Math.max(0, currentImeBottomPxV244)
-                        : Math.max(PLAYER_BOTTOM_OFFSET_PX_V244, currentImeBottomPxV244);
+                        : Math.max(zoneBotPxV423, currentImeBottomPxV244);
 
                 android.view.ViewGroup.LayoutParams rawLp = webView.getLayoutParams();
                 android.widget.FrameLayout.LayoutParams flp = (rawLp instanceof android.widget.FrameLayout.LayoutParams)
@@ -246,6 +250,7 @@ public class MainActivity extends AppCompatActivity {
                     webView.setLayoutParams(flp);
                     webView.requestLayout();
                 }
+                syncZoneViewsV423(contentGroup, !isLandscape);
             }
         } catch (Throwable ignored) {}
     }
@@ -355,6 +360,306 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 // === END JENNY_V243_SAFE_INSETS_LOCK ===
+
+    // === BEGIN [FIX-SYSTEM-ZONES-V423] СВОИ ПОДСКАЗКИ В ВЕРХНЕЙ ЗОНЕ И СВОЙ МИНИ-БАР В НИЖНЕЙ ===
+    // Причина: системные строка состояния и кнопки навигации скрыты, а на их месте оставались пустые чёрные
+    // полосы по 150 пикселей (страница плеера в них не заходит — это отступы вокруг неё). Решение пользователя
+    // (15.12.2026): высоту полос определять автоматически, в верхней показывать свои подсказки, в нижней — свой
+    // мини-бар «назад / домой / список открытых окон». Полосы находятся вне страницы, поэтому рисуются здесь.
+    private int zoneTopPxV423 = PLAYER_TOP_OFFSET_PX_V244;
+    private int zoneBotPxV423 = PLAYER_BOTTOM_OFFSET_PX_V244;
+    private volatile boolean zoneHintAvailableV423 = false;
+    private android.widget.FrameLayout topHintBoxV423;
+    private android.widget.TextView topHintTextV423;
+    private android.widget.LinearLayout navBarV423;
+    private NavIconViewV423 navListIconV423;
+    private final Runnable hideTopHintRunnableV423 = new Runnable() {
+        @Override public void run() { hideTopHintV423(); }
+    };
+
+    private int dpV423(float dp) {
+        return Math.round(dp * getResources().getDisplayMetrics().density);
+    }
+
+    private int sysDimenPxV423(String name) {
+        try {
+            int id = getResources().getIdentifier(name, "dimen", "android");
+            return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    // Высота верхней зоны = строка состояния (или вырез камеры, если он выше); нижней = панель навигации.
+    // Нижняя не меньше 40 dp (иначе в неё не попасть пальцем), верхняя не меньше 30 dp (иначе не прочитать подсказку).
+    private void detectSystemZonesV423() {
+        int top = 0;
+        int bot = 0;
+        try {
+            android.view.WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
+            if (wi != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    android.graphics.Insets sb = wi.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars());
+                    android.graphics.Insets nb = wi.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars());
+                    android.graphics.Insets co = wi.getInsets(android.view.WindowInsets.Type.displayCutout());
+                    top = Math.max(sb.top, co.top);
+                    bot = Math.max(nb.bottom, co.bottom);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && wi.getDisplayCutout() != null) {
+                    top = wi.getDisplayCutout().getSafeInsetTop();
+                    bot = wi.getDisplayCutout().getSafeInsetBottom();
+                }
+            }
+        } catch (Throwable ignored) {}
+        top = Math.max(top, sysDimenPxV423("status_bar_height"));
+        if (bot <= 0) bot = sysDimenPxV423("navigation_bar_height");
+        int cap = Math.max(dpV423(48), getResources().getDisplayMetrics().heightPixels / 8);
+        zoneTopPxV423 = (top > 0) ? Math.min(cap, Math.max(top, dpV423(30))) : PLAYER_TOP_OFFSET_PX_V244;
+        zoneBotPxV423 = Math.min(cap, Math.max(bot, dpV423(40)));
+    }
+
+    private void buildZoneViewsV423() {
+        topHintBoxV423 = new android.widget.FrameLayout(this);
+        topHintBoxV423.setBackgroundColor(0xFF000000);
+        topHintTextV423 = new android.widget.TextView(this);
+        topHintTextV423.setTextColor(0xFFE6EDF3);
+        topHintTextV423.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        topHintTextV423.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        topHintTextV423.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        topHintTextV423.setIncludeFontPadding(false);
+        topHintTextV423.setPadding(dpV423(14), 0, dpV423(14), 0);
+        topHintTextV423.setVisibility(View.GONE);
+        topHintTextV423.setOnClickListener(v -> hideTopHintV423());
+        android.widget.FrameLayout.LayoutParams hintLp = new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.Gravity.CENTER);
+        hintLp.setMargins(dpV423(8), dpV423(3), dpV423(8), dpV423(3));
+        topHintBoxV423.addView(topHintTextV423, hintLp);
+
+        navBarV423 = new android.widget.LinearLayout(this);
+        navBarV423.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        navBarV423.setBackgroundColor(0xFF000000);
+        navBarV423.setPadding(dpV423(28), 0, dpV423(28), 0);
+        final String[] cmds = { "back", "home", "list" };
+        for (int i = 0; i < 3; i++) {
+            final String cmd = cmds[i];
+            NavIconViewV423 icon = new NavIconViewV423(this, i);
+            if (i == 2) navListIconV423 = icon;
+            icon.setOnClickListener(v -> {
+                if (isVideoLockedV132) return;
+                try { v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); } catch (Throwable ignored) {}
+                evalJs("if(window.jennyNavV423) window.jennyNavV423('" + cmd + "');");
+            });
+            navBarV423.addView(icon, new android.widget.LinearLayout.LayoutParams(
+                    0, android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        }
+    }
+
+    private void placeZoneViewV423(android.view.ViewGroup contentGroup, View v, int heightPx, int gravity) {
+        if (v.getParent() != contentGroup) {
+            if (v.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) v.getParent()).removeView(v);
+            }
+            contentGroup.addView(v, new android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, heightPx, gravity));
+        } else {
+            android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+            if (lp != null && lp.height != heightPx) {
+                lp.height = heightPx;
+                v.setLayoutParams(lp);
+            }
+        }
+    }
+
+    // Вызывается из applyPlayerViewportMarginsV244(): ставит обе зоны на место (после setContentView они
+    // выпадают из разметки) и прячет их, когда полос нет (альбомная ориентация, режим оверлея).
+    private void syncZoneViewsV423(android.view.ViewGroup contentGroup, boolean show) {
+        try {
+            if (contentGroup == null) return;
+            if (!show && topHintBoxV423 == null) { zoneHintAvailableV423 = false; return; }
+            if (topHintBoxV423 == null || navBarV423 == null) buildZoneViewsV423();
+            placeZoneViewV423(contentGroup, topHintBoxV423, zoneTopPxV423, android.view.Gravity.TOP);
+            placeZoneViewV423(contentGroup, navBarV423, zoneBotPxV423, android.view.Gravity.BOTTOM);
+            boolean showNav = show && currentImeBottomPxV244 <= 0;   // при открытой клавиатуре нижней полосы нет
+            int topVis = show ? View.VISIBLE : View.GONE;
+            int navVis = showNav ? View.VISIBLE : View.GONE;
+            if (topHintBoxV423.getVisibility() != topVis) topHintBoxV423.setVisibility(topVis);
+            if (navBarV423.getVisibility() != navVis) navBarV423.setVisibility(navVis);
+            zoneHintAvailableV423 = show;
+            if (show) alignTopHintAroundCutoutV423();
+        } catch (Throwable ignored) {}
+    }
+
+    // Если вырез камеры стоит посередине верхней зоны, подсказка прижимается к более свободной стороне.
+    private void alignTopHintAroundCutoutV423() {
+        try {
+            if (topHintTextV423 == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+            android.view.WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
+            android.view.DisplayCutout dc = (wi != null) ? wi.getDisplayCutout() : null;
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int gravity = android.view.Gravity.CENTER;
+            int maxW = screenW - dpV423(16);
+            if (dc != null) {
+                for (android.graphics.Rect r : dc.getBoundingRects()) {
+                    if (r.top > zoneTopPxV423 || r.width() >= screenW * 0.8f) continue;
+                    int freeLeft = r.left;
+                    int freeRight = screenW - r.right;
+                    if (r.left < screenW / 2 + dpV423(60) && r.right > screenW / 2 - dpV423(60)) {
+                        // вырез около середины
+                        if (freeLeft >= freeRight) {
+                            gravity = android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL;
+                            maxW = freeLeft - dpV423(14);
+                        } else {
+                            gravity = android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL;
+                            maxW = freeRight - dpV423(14);
+                        }
+                    } else if (r.left < screenW / 2) {
+                        maxW = Math.min(maxW, screenW - 2 * r.right - dpV423(8));   // вырез слева — по центру, но уже
+                    } else {
+                        maxW = Math.min(maxW, screenW - 2 * (screenW - r.left) - dpV423(8));
+                    }
+                }
+            }
+            android.widget.FrameLayout.LayoutParams lp = (android.widget.FrameLayout.LayoutParams) topHintTextV423.getLayoutParams();
+            if (lp.gravity != gravity) {
+                lp.gravity = gravity;
+                topHintTextV423.setLayoutParams(lp);
+            }
+            topHintTextV423.setMaxWidth(Math.max(dpV423(120), maxW));
+        } catch (Throwable ignored) {}
+    }
+
+    private void showTopHintV423(final String text, final String kind, final int ms) {
+        runOnUiThread(() -> {
+            try {
+                if (topHintTextV423 == null || topHintBoxV423 == null || !zoneHintAvailableV423) return;
+                int color = 0xFF7341BE;
+                if ("ok".equals(kind)) color = 0xFF3FB950;
+                else if ("warn".equals(kind)) color = 0xFFF85149;
+                else if ("wait".equals(kind)) color = 0xFFE3B341;
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[] { 0xFF202633, 0xFF10141B });
+                bg.setCornerRadius(dpV423(13));
+                bg.setStroke(Math.max(2, dpV423(1.2f)), color);
+                topHintTextV423.setBackground(bg);
+                boolean twoLines = zoneTopPxV423 >= dpV423(46);
+                if (twoLines) {
+                    topHintTextV423.setSingleLine(false);
+                    topHintTextV423.setMaxLines(2);
+                    topHintTextV423.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    topHintTextV423.setSelected(false);
+                } else {
+                    // Одна строка: длинный текст сам прокручивается бегущей строкой
+                    topHintTextV423.setSingleLine(true);
+                    topHintTextV423.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+                    topHintTextV423.setMarqueeRepeatLimit(-1);
+                    topHintTextV423.setSelected(true);
+                }
+                topHintTextV423.setText(text == null ? "" : text);
+                topHintTextV423.animate().cancel();
+                if (topHintTextV423.getVisibility() != View.VISIBLE) {
+                    topHintTextV423.setAlpha(0f);
+                    topHintTextV423.setTranslationY(-dpV423(8));
+                    topHintTextV423.setVisibility(View.VISIBLE);
+                }
+                topHintTextV423.animate().alpha(1f).translationY(0f).setDuration(200L).start();
+                topHintTextV423.removeCallbacks(hideTopHintRunnableV423);
+                topHintTextV423.postDelayed(hideTopHintRunnableV423, Math.max(3000, Math.min(15000, ms)));
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void showTopHintV423Bridge(String text, String kind, int ms) {
+        showTopHintV423(text, kind, ms);
+    }
+
+    private void hideTopHintV423() {
+        try {
+            if (topHintTextV423 == null || topHintTextV423.getVisibility() != View.VISIBLE) return;
+            topHintTextV423.removeCallbacks(hideTopHintRunnableV423);
+            topHintTextV423.animate().cancel();
+            topHintTextV423.animate().alpha(0f).translationY(-dpV423(8)).setDuration(220L)
+                    .withEndAction(() -> topHintTextV423.setVisibility(View.GONE)).start();
+        } catch (Throwable ignored) {}
+    }
+
+    // Значок мини-бара: 0 — назад (треугольник), 1 — домой (круг), 2 — список окон (квадрат с числом открытых).
+    private static class NavIconViewV423 extends View {
+        private final int type;
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final android.graphics.RectF rect = new android.graphics.RectF();
+        private int count = 0;
+        private boolean down = false;
+
+        NavIconViewV423(android.content.Context c, int type) {
+            super(c);
+            this.type = type;
+            setClickable(true);
+        }
+
+        void setCount(int n) {
+            if (n != count) {
+                count = n;
+                invalidate();
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                down = true;
+                invalidate();
+            } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                down = false;
+                invalidate();
+            }
+            return super.onTouchEvent(e);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            float d = getResources().getDisplayMetrics().density;
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float r = Math.min(getHeight() * 0.24f, 9f * d);
+            if (down) {
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(0x33FFFFFF);
+                c.drawCircle(cx, cy, Math.min(getHeight() * 0.46f, 20f * d), paint);
+            }
+            boolean lit = (type == 2 && count > 0);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(1.8f * d);
+            paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            paint.setColor(lit ? 0xFFD2A8FF : 0xFFC9D1D9);
+            if (type == 0) {
+                path.reset();
+                path.moveTo(cx + r * 0.75f, cy - r);
+                path.lineTo(cx - r * 0.85f, cy);
+                path.lineTo(cx + r * 0.75f, cy + r);
+                path.close();
+                c.drawPath(path, paint);
+            } else if (type == 1) {
+                c.drawCircle(cx, cy, r, paint);
+            } else {
+                rect.set(cx - r, cy - r, cx + r, cy + r);
+                c.drawRoundRect(rect, r * 0.3f, r * 0.3f, paint);
+                if (count > 0) {
+                    paint.setStyle(android.graphics.Paint.Style.FILL);
+                    paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+                    paint.setTextSize(r * 1.25f);
+                    paint.setFakeBoldText(true);
+                    c.drawText(String.valueOf(Math.min(99, count)), cx, cy - (paint.descent() + paint.ascent()) / 2f, paint);
+                }
+            }
+        }
+    }
+    // === END [FIX-SYSTEM-ZONES-V423] ===
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
@@ -1154,6 +1459,31 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public class WebAppInterface {
+        // === BEGIN [FIX-SYSTEM-ZONES-V423] мост для страницы: подсказка в верхней зоне, число открытых окон, размеры зон ===
+        // Возвращает false, если верхней зоны сейчас нет (альбомная ориентация, оверлей) — тогда страница
+        // показывает подсказку сама, по-старому.
+        @JavascriptInterface
+        public boolean showTopHintV423(String text, String kind, int ms) {
+            if (!zoneHintAvailableV423) return false;
+            showTopHintV423Bridge(text, kind, ms);
+            return true;
+        }
+
+        @JavascriptInterface
+        public void setNavOpenCountV423(final int n) {
+            runOnUiThread(() -> {
+                try {
+                    if (navListIconV423 != null) navListIconV423.setCount(n);
+                } catch (Throwable ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public String getSystemZonesJsonV423() {
+            return "{\"top\":" + zoneTopPxV423 + ",\"bottom\":" + zoneBotPxV423 + ",\"shown\":" + zoneHintAvailableV423 + "}";
+        }
+        // === END [FIX-SYSTEM-ZONES-V423] ===
+
         // === BEGIN JENNY_V238_JNI_BRIDGE_METHODS ===
         @JavascriptInterface
         public String getFoldersFastJson() {

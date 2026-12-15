@@ -1,0 +1,296 @@
+/* ============================================================================
+ * ui_navbar_v423.js — Свой мини-бар «назад / домой / список открытых окон»
+ *
+ * Склейка:  /bundle_2_player.js, последний модуль списка JENNY_BUNDLE_PLAYER (player.py).
+ * Внутри:   jennyNavV423 (вход для кнопок), jennyNavListOpenWindowsV423
+ * Подробно: FILES.md (карта файлов).
+ *
+ * [FIX-SYSTEM-ZONES-V423] Сами кнопки рисует приложение (MainActivity.java) в нижней чёрной зоне экрана —
+ * она находится вне страницы. Кнопки зовут window.jennyNavV423('back' | 'home' | 'list'), а эта часть
+ * решает, что делать с окнами плеера (настройки, торрент, YouTube, Spaces, радио, экспорт и т. д.):
+ *   назад  — закрыть верхнее окно так же, как его собственная кнопка закрытия;
+ *   домой  — спрятать все открытые окна, не закрывая (они остаются в списке как «свёрнутые»);
+ *   список — показать/убрать список открытых и свёрнутых окон: нажатие на строку выводит окно вперёд,
+ *            крестик закрывает.
+ * Ни одно окно плеера не переделывалось: модуль только находит их на странице и прячет/показывает.
+ * ============================================================================ */
+;(function() {
+    if (window._jennyNavBarV423Installed) return;
+    window._jennyNavBarV423Installed = true;
+
+    var WINDOW_SELECTOR = '.jenny-modal-backdrop-v71, .exp-modal-backdrop-v69, .modal-overlay, [id$="Modal"], [id*="ModalV"], [id$="ModalDeckB"]';
+    var SHEET_ID = 'jennyNavSheetV423';
+
+    // Понятные названия известных окон (остальные берут заголовок из самого окна)
+    var TITLES = {
+        settingsModal: ['⚙️ Настройки', '⚙️ Settings'],
+        settingsModalDeckB: ['⚙️ Настройки Деки Б', '⚙️ Deck B settings'],
+        favModal: ['❤️ Избранное', '❤️ Favorites'],
+        eqModal: ['🎚 Эквалайзер', '🎚 Equalizer'],
+        eqModalDeckB: ['🎚 Эквалайзер Деки Б', '🎚 Deck B equalizer'],
+        specModal: ['📊 Анализатор спектра', '📊 Spectrum analyzer'],
+        specModalDeckB: ['📊 Спектр Деки Б', '📊 Deck B spectrum'],
+        themeModal: ['🎨 Темы', '🎨 Themes'],
+        jennyHelpModal: ['📖 Справка', '📖 Help'],
+        exportModalV69: ['💾 Экспорт', '💾 Export'],
+        trackInfoModal: ['ℹ️ Сведения о треке', 'ℹ️ Track info'],
+        jennyTorrentModalV91: ['🧲 Торрент-студия', '🧲 Torrent studio'],
+        jennySoundCloudModalV93: ['☁️ SoundCloud', '☁️ SoundCloud'],
+        jennyYoutubeModalV230: ['▶️ YouTube', '▶️ YouTube'],
+        jennyYoutubeStudioModalV230: ['▶️ YouTube-студия', '▶️ YouTube studio'],
+        jennySpacesStudioModalV264: ['🌌 Spaces', '🌌 Spaces'],
+        jennyFlacRadioModalV91: ['📻 Радиоэфир', '📻 Radio'],
+        jennyKhinsiderModalV88: ['🎮 OST / архив', '🎮 OST / archive'],
+        jennyFolderManagerModal: ['📁 Папки', '📁 Folders'],
+        jennyTrackersModalV110: ['🧲 Трекеры', '🧲 Trackers'],
+        jennyTorInspectorModalV128: ['🔎 Инспектор торрента', '🔎 Torrent inspector'],
+        jennyMetaEditorModalV71: ['🏷 Теги трека', '🏷 Track tags'],
+        jennyThemeFilesModal: ['🎨 Файлы тем', '🎨 Theme files']
+    };
+
+    var minimized = [];   // окна, спрятанные кнопкой «домой»: { el, inlineDisplay, inlinePriority, viaToggle }
+
+    function tr(ru, en) { return (typeof window.tr === 'function') ? window.tr(ru, en) : ru; }
+    function hint(text) { if (typeof window.showToast === 'function') window.showToast(text); }
+
+    function isShown(el) {
+        if (!el || !el.isConnected || el.tagName === 'STYLE' || el.tagName === 'SCRIPT' || el.id === SHEET_ID) return false;
+        if (el.classList.contains('modal-overlay')) return el.classList.contains('open');
+        var cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) return false;
+        var r = el.getBoundingClientRect();
+        // Окно — это то, что занимает заметную часть экрана (мелкие всплывающие меню не считаем)
+        return r.width >= window.innerWidth * 0.5 && r.height >= window.innerHeight * 0.25;
+    }
+
+    function zIndexOf(el) {
+        var z = parseInt(window.getComputedStyle(el).zIndex, 10);
+        return isFinite(z) ? z : 0;
+    }
+
+    // Открытые окна, верхнее — первым
+    function openWindows() {
+        var all = Array.prototype.slice.call(document.querySelectorAll(WINDOW_SELECTOR));
+        var shown = all.filter(function(el, i) {
+            if (!isShown(el)) return false;
+            // вложенные совпадения (окно внутри окна) не считаем отдельными окнами
+            for (var p = el.parentElement; p; p = p.parentElement) {
+                if (p.matches && p.matches(WINDOW_SELECTOR) && isShown(p)) return false;
+            }
+            return true;
+        });
+        var order = shown.map(function(el, i) { return { el: el, z: zIndexOf(el), i: i }; });
+        order.sort(function(a, b) { return (b.z - a.z) || (b.i - a.i); });
+        return order.map(function(o) { return o.el; });
+    }
+
+    function pruneMinimized() {
+        minimized = minimized.filter(function(m) { return m.el && m.el.isConnected && !isShown(m.el); });
+    }
+
+    function titleOf(el) {
+        var t = TITLES[el.id];
+        if (t) return tr(t[0], t[1]);
+        var hdr = el.querySelector('.jenny-modal-hdr-v71 span, .cp-title, h1, h2, h3, [id$="Title"]');
+        var txt = hdr ? String(hdr.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        if (txt) return txt.length > 38 ? (txt.slice(0, 37) + '…') : txt;
+        return el.id ? el.id.replace(/^jenny/, '').replace(/Modal.*$/, '') : tr('Окно', 'Window');
+    }
+
+    function hideWindow(el) {
+        if (el.classList.contains('modal-overlay')) {
+            if (typeof window.toggleModal === 'function' && el.id) window.toggleModal(el.id);
+            else el.classList.remove('open');
+            return { el: el, viaToggle: true };
+        }
+        var rec = { el: el, viaToggle: false, inlineDisplay: el.style.getPropertyValue('display'), inlinePriority: el.style.getPropertyPriority('display') };
+        el.style.setProperty('display', 'none', 'important');
+        return rec;
+    }
+
+    function restoreWindow(rec) {
+        var el = rec.el;
+        if (!el || !el.isConnected) return;
+        if (rec.viaToggle) {
+            if (!el.classList.contains('open')) {
+                if (typeof window.toggleModal === 'function' && el.id) window.toggleModal(el.id);
+                else el.classList.add('open');
+            }
+            return;
+        }
+        if (rec.inlineDisplay && rec.inlineDisplay !== 'none') el.style.setProperty('display', rec.inlineDisplay, rec.inlinePriority || '');
+        else el.style.setProperty('display', 'flex', 'important');   // все окна-подложки плеера показываются как flex
+    }
+
+    // Закрыть окно так же, как это делает его собственная кнопка (у некоторых окон она делает больше, чем «спрятать»)
+    function closeWindow(el) {
+        if (el.classList.contains('modal-overlay')) {
+            if (el.classList.contains('open')) {
+                if (typeof window.toggleModal === 'function' && el.id) window.toggleModal(el.id);
+                else el.classList.remove('open');
+            }
+            return;
+        }
+        var btns = el.querySelectorAll('button, .cp-close-btn');
+        for (var i = 0; i < btns.length && i < 40; i++) {
+            var b = btns[i];
+            var label = String(b.textContent || '').trim();
+            var oc = String(b.getAttribute('onclick') || '');
+            if (/^(✖|✕|×|❌|x)$/i.test(label) || /^(закрыть|close|отмена|cancel)$/i.test(label) || /В фон|➖/.test(label) ||
+                (el.id && oc.indexOf(el.id) !== -1 && /display/.test(oc) && /none/.test(oc))) {
+                try { b.click(); } catch (e) {}
+                if (!isShown(el)) return;
+            }
+        }
+        el.style.setProperty('display', 'none', 'important');
+    }
+
+    function reportCount() {
+        pruneMinimized();
+        var n = openWindows().length + minimized.length;
+        if (n === reportCount._last) return;
+        reportCount._last = n;
+        try {
+            if (window.AndroidBridge && typeof window.AndroidBridge.setNavOpenCountV423 === 'function') {
+                window.AndroidBridge.setNavOpenCountV423(n);
+            }
+        } catch (e) {}
+    }
+
+    // ---------- список окон (выезжает снизу страницы, прямо над мини-баром) ----------
+    function ensureSheetStyle() {
+        if (document.getElementById('jennyNavSheetStyleV423')) return;
+        var st = document.createElement('style');
+        st.id = 'jennyNavSheetStyleV423';
+        st.textContent = [
+            '#' + SHEET_ID + '{position:fixed;left:0;right:0;bottom:0;top:0;z-index:2147483645;display:flex;align-items:flex-end;',
+            'justify-content:center;background:rgba(0,0,0,0.45);opacity:0;transition:opacity .18s ease;}',
+            '#' + SHEET_ID + '.show{opacity:1;}',
+            '#' + SHEET_ID + ' .jn-card{width:100%;max-width:520px;max-height:62vh;overflow-y:auto;box-sizing:border-box;',
+            'background:linear-gradient(180deg,#1b212c,#0d1117);border:1px solid rgba(255,255,255,0.10);border-bottom:none;',
+            'border-radius:18px 18px 0 0;padding:10px 10px 12px;box-shadow:0 -10px 30px rgba(0,0,0,0.7);',
+            'transform:translateY(24px);transition:transform .22s cubic-bezier(.2,.9,.3,1.1);}',
+            '#' + SHEET_ID + '.show .jn-card{transform:translateY(0);}',
+            '#' + SHEET_ID + ' .jn-grip{width:38px;height:4px;border-radius:2px;background:rgba(255,255,255,0.22);margin:0 auto 8px;}',
+            '#' + SHEET_ID + ' .jn-head{color:#8b949e;font-size:11px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;padding:0 6px 6px;}',
+            '#' + SHEET_ID + ' .jn-row{display:flex;align-items:center;gap:8px;min-height:46px;padding:4px 4px 4px 12px;margin-top:6px;',
+            'border-radius:12px;background:rgba(255,255,255,0.045);border:1px solid rgba(255,255,255,0.07);color:#e6edf3;',
+            'font-size:13.5px;font-weight:700;-webkit-tap-highlight-color:transparent;}',
+            '#' + SHEET_ID + ' .jn-row.min{opacity:0.72;}',
+            '#' + SHEET_ID + ' .jn-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+            '#' + SHEET_ID + ' .jn-state{flex:0 0 auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:8px;',
+            'color:#3fb950;background:rgba(63,185,80,0.14);}',
+            '#' + SHEET_ID + ' .jn-row.min .jn-state{color:#e3b341;background:rgba(227,179,65,0.14);}',
+            '#' + SHEET_ID + ' .jn-x{flex:0 0 40px;width:40px;height:38px;border-radius:10px;border:none;background:rgba(248,81,73,0.14);',
+            'color:#f85149;font-size:15px;font-weight:900;box-shadow:none;padding:0;}',
+            '#' + SHEET_ID + ' .jn-empty{color:#8b949e;font-size:13px;text-align:center;padding:18px 8px;}'
+        ].join('');
+        (document.head || document.documentElement).appendChild(st);
+    }
+
+    function closeSheet() {
+        var sh = document.getElementById(SHEET_ID);
+        if (!sh) return false;
+        // Список исчезает плавно (0,2 с); уже исчезающий считаем закрытым, чтобы быстрые нажатия не терялись
+        sh.id = SHEET_ID + 'Closing';
+        sh.style.pointerEvents = 'none';
+        sh.style.opacity = '0';
+        setTimeout(function() { try { sh.remove(); } catch (e) {} }, 200);
+        return true;
+    }
+
+    function bringForward(target, rec) {
+        // выводим выбранное окно вперёд: остальные открытые уходят в «свёрнутые»
+        openWindows().forEach(function(el) { if (el !== target) minimized.push(hideWindow(el)); });
+        if (rec) {
+            minimized = minimized.filter(function(m) { return m !== rec; });
+            restoreWindow(rec);
+        }
+    }
+
+    function renderSheet() {
+        ensureSheetStyle();
+        var old = document.getElementById(SHEET_ID);
+        if (old) old.remove();
+        pruneMinimized();
+        var sh = document.createElement('div');
+        sh.id = SHEET_ID;
+        sh.addEventListener('click', function(e) { if (e.target === sh) closeSheet(); });
+        var card = document.createElement('div'); card.className = 'jn-card';
+        var grip = document.createElement('div'); grip.className = 'jn-grip'; card.appendChild(grip);
+        var head = document.createElement('div'); head.className = 'jn-head';
+        head.textContent = tr('Открытые окна', 'Open windows'); card.appendChild(head);
+
+        var items = openWindows().map(function(el) { return { el: el, rec: null }; })
+            .concat(minimized.map(function(m) { return { el: m.el, rec: m }; }));
+        if (!items.length) {
+            var empty = document.createElement('div'); empty.className = 'jn-empty';
+            empty.textContent = tr('Открытых окон нет', 'No open windows'); card.appendChild(empty);
+        }
+        items.forEach(function(it) {
+            var row = document.createElement('div'); row.className = 'jn-row' + (it.rec ? ' min' : '');
+            var name = document.createElement('div'); name.className = 'jn-name'; name.textContent = titleOf(it.el);
+            var state = document.createElement('div'); state.className = 'jn-state';
+            state.textContent = it.rec ? tr('свёрнуто', 'hidden') : tr('открыто', 'open');
+            var x = document.createElement('button'); x.type = 'button'; x.className = 'jn-x'; x.textContent = '✕';
+            x.addEventListener('click', function(e) {
+                e.stopPropagation();
+                if (it.rec) { minimized = minimized.filter(function(m) { return m !== it.rec; }); restoreWindow(it.rec); }
+                closeWindow(it.el);
+                renderSheet();
+                reportCount();
+            });
+            row.addEventListener('click', function() {
+                bringForward(it.el, it.rec);
+                closeSheet();
+                reportCount();
+            });
+            row.appendChild(name); row.appendChild(state); row.appendChild(x);
+            card.appendChild(row);
+        });
+        sh.appendChild(card);
+        document.body.appendChild(sh);
+        setTimeout(function() { sh.classList.add('show'); }, 15);
+    }
+
+    // Для проверки и отладки: что модуль считает открытыми окнами
+    window.jennyNavListOpenWindowsV423 = function() {
+        pruneMinimized();
+        return {
+            open: openWindows().map(function(el) { return el.id || el.className; }),
+            hidden: minimized.map(function(m) { return m.el.id || m.el.className; })
+        };
+    };
+
+    // Вход для кнопок мини-бара
+    window.jennyNavV423 = function(cmd) {
+        try {
+            if (cmd === 'list') {
+                if (!closeSheet()) renderSheet();
+            } else if (cmd === 'back') {
+                if (closeSheet()) { /* список был открыт — «назад» закрывает его */ }
+                else {
+                    var wins = openWindows();
+                    if (wins.length) closeWindow(wins[0]);
+                    else {
+                        pruneMinimized();
+                        hint(minimized.length
+                            ? tr('↩️ Открытых окон нет. Свёрнутые — в списке (квадрат справа)', '↩️ Nothing open. Hidden windows are in the list (square on the right)')
+                            : tr('↩️ Закрывать нечего — вы на главном экране', '↩️ Nothing to close — this is the main screen'));
+                    }
+                }
+            } else if (cmd === 'home') {
+                closeSheet();
+                var open = openWindows();
+                open.forEach(function(el) { minimized.push(hideWindow(el)); });
+                if (open.length) hint(tr('🏠 Свёрнуто окон: ' + open.length + ' — вернуть можно через список', '🏠 Windows hidden: ' + open.length + ' — bring them back from the list'));
+                var list = document.querySelector('.middle-list-container');
+                if (!open.length && list) { try { list.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { list.scrollTop = 0; } }
+            }
+        } catch (e) {}
+        reportCount();
+    };
+
+    // Число на значке списка: обновляем нечасто и только когда оно изменилось
+    setInterval(reportCount, 1500);
+})();
