@@ -617,6 +617,12 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
             } else if (!atTrackEndV421) {
                 // Окно доиграло, а продолжения нет: дальше — ровно с отсчёта, где оно кончилось.
                 curSec = ch.endTrackSec;
+                // [FIX-HUGE-STALL-V422] Говорим об этом вслух, чтобы тишина не была загадкой (не чаще раза в 8 секунд).
+                if (typeof window.showToast === 'function' && performance.now() - (window._hugeUnderrunToastTsV422 || -1e9) > 8000) {
+                    window._hugeUnderrunToastTsV422 = performance.now();
+                    const msE = window._hugePieceMsV422 ? (' (кусок распаковывается ' + (window._hugePieceMsV422 / 1000).toFixed(1) + ' с)') : '';
+                    window.showToast('⏳ Следующий кусок трека ещё не готов' + msE + ' — продолжу с этого же места');
+                }
                 window._studioClockV74_1 = {
                     active: false, startCtxTime: window.audioCtx.currentTime, startTrackSec: curSec,
                     lastKnownSec: curSec, trackName: window.currentPlayingTrack || '', speed: targetSpd
@@ -802,6 +808,39 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
         window.studioSourceNode = window.audioCtx.createBufferSource();
         window.studioSourceNode._isHoseSpliced = (gearKey === 'jbuf-lock');
         window.studioSourceNode._isHorizonWindowV71 = true;
+        // [FIX-HUGE-STALL-V422] Причина «через несколько секунд снова тишина»: если отрезок доигрывал до конца, а
+        // продолжение ещё не было приклеено (кусок не успел распаковаться), срабатывали общие обработчики конца
+        // звука (V247/V370). Они помечали трек как «не играет» и пытались перезапустить его, но для .xflac
+        // встроенный проигрыватель всегда «на паузе», поэтому перезапуск отменялся — тишина до нажатия Play.
+        // Теперь отрезки длинного трека обрабатывают свой конец сами: в середине трека — зовут продолжение
+        // (оно начнётся ровно с места остановки, как только кусок будет готов), в конце трека — следующий трек.
+        if (!isRev) {
+            const nodeV422 = window.studioSourceNode;
+            nodeV422._v247CleanOnEnded = true;   // метки «обработчик уже привязан» для V247 и V370
+            nodeV422._v370BoundOnEnded = true;
+            nodeV422.onended = function() {
+                if (window.studioSourceNode !== nodeV422) return;
+                const chE = window._horizonChainV420;
+                const durE = (window.studioBuffer && window.studioBuffer.duration) || 0;
+                const atEndE = Boolean(chE && chE.node === nodeV422 && durE > 0 && chE.endTrackSec >= durE - 0.5);
+                if (!atEndE) {
+                    if (!window._userPausedV75_2) window._horizonSliceTickV421();
+                    return;
+                }
+                const boundTrackE = chE.track;
+                window.studioSourceNode = null;
+                try { window._activeBufferSourcesV71.delete(nodeV422); } catch (e) {}
+                window.isStudioPlaying = false;
+                if (window._studioClockV74_1) { window._studioClockV74_1.active = false; window._studioClockV74_1.lastKnownSec = durE; }
+                if (window._horizonSliceTimerV71) { clearTimeout(window._horizonSliceTimerV71); window._horizonSliceTimerV71 = null; }
+                if (window._userPausedV75_2 || (window.currentPlayingTrack || '') !== boundTrackE) {
+                    if (typeof window.updateTrackListPlayIcons === 'function') window.updateTrackListPlayIcons();
+                    return;
+                }
+                if (typeof window.handleAutoTrackEndedV247 === 'function') window.handleAutoTrackEndedV247();
+                else if (typeof window.playNextTrack === 'function') window.playNextTrack();
+            };
+        }
         window.studioSourceNode.buffer = playBuf;
         window.studioSourceNode.playbackRate.value = nodeRate;
         window.studioSourceNode.connect(window.inputMixer);
@@ -840,7 +879,7 @@ window.engageHorizonRamEngineV71_5 = function(gearKey, isDraggingArc, fromSliceT
     if (badge) {
         const loadedCnt = window.studioBuffer._loadedCountV72 || 0;
         const totalCnt = window.studioBuffer._pieceMapV72 ? window.studioBuffer._pieceMapV72.length : 1;
-        const mapStr = window.studioBuffer._pieceMapV72 ? ` [${loadedCnt}/${totalCnt}]` : '';
+        const mapStr = window.studioBuffer._pieceMapV72 ? ` [${loadedCnt}/${totalCnt}${window._hugePieceMsV422 ? ' ⏱' + (window._hugePieceMsV422 / 1000).toFixed(1) + 'с' : ''}]` : '';  // [FIX-HUGE-STALL-V422] + время распаковки последнего куска
         if (gearKey === 'jbuf-lock') {
             const c = window._hoseSplicerCacheV46 || {};
             badge.style.color = '#3fb950';
@@ -2351,6 +2390,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
             var dSec = Math.min(PIECE_SEC, dur - stSec);
             try {
                 var url = '/api/pcm_chunk_v71/' + encodeURIComponent(filename) + '?start=' + stSec + '&dur=' + dSec + '&sr=' + sr;
+                var tFetchV422 = performance.now();   // [FIX-HUGE-STALL-V422] замер: сколько ждём один кусок
                 var res = await fetch(url);
                 if (!res.ok) { pieceMap[pIdx] = 0; return false; }
                 var ab = await res.arrayBuffer();
@@ -2367,6 +2407,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     }
                 }
                 pieceMap[pIdx] = 2;
+                window._hugePieceMsV422 = Math.round(performance.now() - tFetchV422);
                 audioBuf._loadedCountV72++;
                 invalidateDeckAHoseCacheV370();
                 if (audioBuf._loadedCountV72 === 1 && window.appConfig && window.appConfig.opt_autoRms) {
@@ -2439,22 +2480,43 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                 if (wantResume) window._resumingFromUserPlayV232 = prevFlag;
             }
         };
+        // [FIX-HUGE-STALL-V422] Общий шаг «кусок приехал». Причина правки: плеер ждал кусок, а продолжение запускалось
+        // только если приехал именно кусок «под курсором». Когда не хватало СЛЕДУЮЩЕГО куска (перемотка в последние
+        // секунды куска или отрезок доиграл раньше, чем успела распаковка), признак ожидания снимался раньше времени
+        // и продолжать было некому. Теперь после любого приехавшего куска: если плеер стоит и ждёт — пробуем
+        // продолжить; движок сам проверит, всего ли хватает, и начнёт с того же отсчёта.
+        var afterPieceArrivedV422 = function(isCursorPiece) {
+            if (window.currentPlayingTrack !== filename || myWorkerGen !== window._hugeTrackWorkerGenV264) return;
+            window.studioBuffer = audioBuf;
+            if (window.isStudioPlaying || window._userPausedV75_2 || typeof window.syncMasterPlaybackEngineV59 !== 'function') return;
+            if (typeof window._WaitingForRamPieceAtSecV264 === 'number' || window._resumeWhenRamPieceReadyV420 || isCursorPiece) {
+                if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
+                resumeSyncAfterPieceV420();
+            }
+        };
         window.triggerUrgentDeckAPieceAtSecV264 = async function(targetSec) {
             if (window.currentPlayingTrack !== filename || myWorkerGen !== window._hugeTrackWorkerGenV264 || !audioBuf) return;
-            var uPiece = Math.max(0, Math.min(numPieces - 1, Math.floor(Math.max(0, Number(targetSec) || 0) / PIECE_SEC)));
-            if (pieceMap[uPiece] === 0) {
-                var okUrgent = await fetchPiece(uPiece);
-                if (okUrgent && window.currentPlayingTrack === filename && myWorkerGen === window._hugeTrackWorkerGenV264) {
-                    window._WaitingForRamPieceAtSecV264 = null;
-                    window.studioBuffer = audioBuf;
-                    if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
-                    if (!window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
-                        resumeSyncAfterPieceV420();
-                    }
+            var tSecV422 = Math.max(0, Number(targetSec) || 0);
+            var uPiece = Math.max(0, Math.min(numPieces - 1, Math.floor(tSecV422 / PIECE_SEC)));
+            // Срочно нужны сразу два куска: под курсором и следующий (плееру для старта нужно 6 секунд вперёд,
+            // а для игры без пауз — чтобы продолжение было готово заранее). Качаем оба одновременно.
+            var jobsV422 = [];
+            [uPiece, uPiece + 1].forEach(function(pU) {
+                if (pU < numPieces && pieceMap[pU] === 0) {
+                    jobsV422.push(fetchPiece(pU).then(function(okU) {
+                        if (okU) afterPieceArrivedV422(pU === uPiece);
+                        return okU;
+                    }));
                 }
-            } else if (pieceMap[uPiece] === 2) {
-                window._WaitingForRamPieceAtSecV264 = null;
+            });
+            if (!jobsV422.length) {
+                // Ничего качать не надо. Ожидание снимаем, только если звука действительно хватает для старта.
+                if (pieceMap[uPiece] === 2 && window.isRamRangeReadyV72 && window.isRamRangeReadyV72(audioBuf, tSecV422, 6.0, false, dur)) {
+                    window._WaitingForRamPieceAtSecV264 = null;
+                }
+                return;
             }
+            await Promise.all(jobsV422);
         };
 
         var isVeryLongSlidingTrack = (dur > 600);
@@ -2564,11 +2626,7 @@ window.toggleDnaDirect1xModeV76 = function(ev) {
                     // следующий кусок; он приезжал, но продолжение не запускалось, потому что проверялся только
                     // кусок «под курсором». Теперь, если плеер ждёт (_WaitingForRamPieceAtSecV264), пробуем
                     // продолжить после любого приехавшего куска — движок сам проверит, всё ли готово.
-                    if ((pick === curPAfter || pick2V421 === curPAfter || (typeof window._WaitingForRamPieceAtSecV264 === 'number')) && (window._WaitingForRamPieceAtSecV264 !== null || !window.isStudioPlaying) && !window._userPausedV75_2 && typeof window.syncMasterPlaybackEngineV59 === 'function') {
-                        window._WaitingForRamPieceAtSecV264 = null;
-                        if (typeof window.invalidateDeckAHoseCacheV370 === 'function') window.invalidateDeckAHoseCacheV370();
-                        resumeSyncAfterPieceV420();
-                    }
+                    afterPieceArrivedV422(pick === curPAfter || pick2V421 === curPAfter);   // [FIX-HUGE-STALL-V422] см. пояснение у функции
                     await new Promise(function(r) { setTimeout(r, 40); });
                 }
             }
