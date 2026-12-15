@@ -1536,3 +1536,65 @@ input[type="checkbox"]:checked::before { background: var(--accent-green) !import
 body.jenny-any-modal-open-v360 #bottomPlayerDock {
     z-index: 2147482500 !important;
 }
+
+/* ============================================================================
+ * [FIX-DECK-ROW-WIDTHS-V425] Ширина кнопок нижнего ряда Деки А и ряда Деки Б.
+ * Причина: правила раскладки этих рядов жили в файлах deck_a_isolated.css и
+ * deck_b_isolated.css, которые были убраны в сборке #361 вместе с подключением;
+ * в style.css их не перенесли. Без них кнопка громкости (её обёртка одна имеет
+ * flex: 1) растягивалась на всё свободное место, а остальные кнопки были шириной
+ * «по значку» — все разные.
+ * Теперь (решение пользователя, 15.12.2026):
+ *   - все кнопки ряда, включая громкость, одинаковой ширины;
+ *   - «предыдущий» и «следующий» трек — на 30% шире обычной кнопки;
+ *   - Play/Pause только в нижнем ряду (Дека А) — на 15% шире и чуть выше (38 px
+ *     вместо 34), растёт вниз и не меняет высоту ряда.
+ * Цвета и вид кнопок здесь не трогаются — только размеры.
+ * Исключение :not(.jenny-ref-btn-vacating-v235) — чтобы не ломать анимацию ухода
+ * кнопки «обновить» к строке поиска (её правило в ui_styles.js).
+ * ============================================================================ */
+#mainTransportBar.jenny-deck-ctrl-row-v216,
+#deckBControlsRowV216.jenny-deck-ctrl-row-v216 {
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    gap: 4px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+}
+#mainTransportBar.jenny-deck-ctrl-row-v216 {
+    display: flex !important;
+}
+#mainTransportBar.jenny-deck-ctrl-row-v216 > .jenny-sq-btn-v216:not(.jenny-ref-btn-vacating-v235),
+#deckBControlsRowV216.jenny-deck-ctrl-row-v216 > .jenny-sq-btn-v216:not(.jenny-ref-btn-vacating-v235),
+#mainTransportBar.jenny-deck-ctrl-row-v216 > #volUIWrapper,
+#deckBControlsRowV216.jenny-deck-ctrl-row-v216 > #volUIWrapperDeckBV216 {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    width: auto !important;
+    height: 34px !important;
+    box-sizing: border-box !important;
+}
+#mainTransportBar.jenny-deck-ctrl-row-v216 > .jenny-sq-btn-v216:not(.jenny-ref-btn-vacating-v235),
+#deckBControlsRowV216.jenny-deck-ctrl-row-v216 > .jenny-sq-btn-v216:not(.jenny-ref-btn-vacating-v235),
+#volUIWrapper > #volIconTrigger,
+#volUIWrapperDeckBV216 > #volIconTriggerDeckBV216 {
+    padding: 0 2px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 2px !important;
+    overflow: hidden !important;
+}
+/* «Предыдущий» и «следующий»: +30% к ширине обычной кнопки */
+#mainTransportBar.jenny-deck-ctrl-row-v216 > #btnPrev,
+#mainTransportBar.jenny-deck-ctrl-row-v216 > #btnNext,
+#deckBControlsRowV216.jenny-deck-ctrl-row-v216 > #btnPrevDeckBV216,
+#deckBControlsRowV216.jenny-deck-ctrl-row-v216 > #btnNextDeckBV216 {
+    flex: 1.3 1 0 !important;
+}
+/* Play/Pause нижнего ряда: +15% к ширине, на 4 px выше, растёт вниз */
+#mainTransportBar.jenny-deck-ctrl-row-v216 > #playPauseBtn {
+    flex: 1.15 1 0 !important;
+    height: 38px !important;
+    margin-bottom: -4px !important;
+}
