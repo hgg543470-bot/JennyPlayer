@@ -41,7 +41,15 @@ window._hoseScopeStateV49 = {
 // Алгоритм V49:
 // 1) Сшивает волну по полному профилю дуги (24 точки + басовая фаза) и варьирует шаг (16..22 мс), полностью убивая 83 Гц гул!
 // 2) Меняет высоту амплитуды плавной огибающей по целым дугам, НЕ сплющивая верхушки синусоид (0% хрипа на вокале и гитарах!).
-window.buildElasticHoseBufferV46 = function(srcBuffer, speed, tensionPct) {
+// [FIX-HUGE-HOSE-HANDOVER-V421] Четвёртый параметр handoverV421 (необязательный; его передаёт только движок длинных
+// треков engageHorizonRamEngineV71_5). Причина: длинный трек играется отрезками, и каждый отрезок растягивался
+// сам по себе: в конце отрезка хвост «дожимался» грубо, громкость следующего начиналась заново с 1.0 — на стыке
+// отрезков получался скачок волны (щелчок) при скорости не 1.0. С handoverV421 функция: начинает с громкости
+// startGain, грубый хвост не делает, а обрезает результат на последнем чистом месте и сообщает, на каком отсчёте
+// исходника остановилась (srcEndFrame) и с какой громкостью (endGain) — следующий отрезок продолжит ровно оттуда.
+// keepTail: true — последний отрезок трека: громкость принять, но хвост доиграть по-старому (резать нечем продолжать).
+// Без четвёртого параметра функция работает в точности как раньше.
+window.buildElasticHoseBufferV46 = function(srcBuffer, speed, tensionPct, handoverV421) {
     if (!srcBuffer || !window.audioCtx) return srcBuffer;
     const spd = Math.max(0.1, Math.min(100.0, parseFloat(speed) || 1.0));
     const tension = Math.max(0.2, Math.min(2.0, (parseFloat(tensionPct) || 100) / 100));
@@ -57,7 +65,7 @@ window.buildElasticHoseBufferV46 = function(srcBuffer, speed, tensionPct) {
     }
 
     const cache = window._hoseSplicerCacheV46;
-    if (cache.srcBuffer === srcBuffer && Math.abs(cache.speed - spd) < 0.002 && Math.abs(cache.tension - tension) < 0.02 && cache.splicedBuffer) {
+    if (!handoverV421 && cache.srcBuffer === srcBuffer && Math.abs(cache.speed - spd) < 0.002 && Math.abs(cache.tension - tension) < 0.02 && cache.splicedBuffer) {
         return cache.splicedBuffer;
     }
 
@@ -95,11 +103,12 @@ window.buildElasticHoseBufferV46 = function(srcBuffer, speed, tensionPct) {
     const in0 = chIn[0];
     const in1 = numCh > 1 ? chIn[1] : in0;
 
+    const startGainV421 = (handoverV421 && isFinite(handoverV421.startGain) && handoverV421.startGain > 0) ? handoverV421.startGain : 1.0;
     const initCopy = Math.min(baseStep, outLen, inLen);
     for (let c = 0; c < numCh; c++) {
         const inp = chIn[c];
         const out = chOut[c];
-        for (let i = 0; i < initCopy; i++) out[i] = inp[i];
+        for (let i = 0; i < initCopy; i++) out[i] = inp[i] * startGainV421;
     }
 
     let outPos = initCopy;
@@ -111,7 +120,7 @@ window.buildElasticHoseBufferV46 = function(srcBuffer, speed, tensionPct) {
     const isFast = spd > 1.0;
     const speedDelta = Math.abs(spd - 1.0);
     const vertFactor = Math.min(0.48, Math.max(0.08, speedDelta) * tension * 0.42);
-    let smoothGain = 1.0;
+    let smoothGain = startGainV421;
 
     while (outPos + baseStep + filletLen + 256 < outLen) {
         // Слегка варьируем длину шага (±15%), чтобы швы никогда не образовывали гудящую ноту!
@@ -244,6 +253,20 @@ window.buildElasticHoseBufferV46 = function(srcBuffer, speed, tensionPct) {
 
         outPos += stepOut;
         inCursor = bestP2 + stepOut;
+    }
+
+    // [FIX-HUGE-HOSE-HANDOVER-V421] Передача эстафеты следующему отрезку: результат обрезается здесь, без грубого хвоста.
+    if (handoverV421 && !handoverV421.keepTail && seamCount > 0 && outPos >= 1024 && outPos <= outLen) {
+        const cutBufV421 = window.audioCtx.createBuffer(numCh, outPos, sr);
+        for (let c = 0; c < numCh; c++) cutBufV421.getChannelData(c).set(chOut[c].subarray(0, outPos));
+        handoverV421.srcEndFrame = Math.round(inCursor);
+        handoverV421.endGain = smoothGain;
+        // для осциллографа: то же, что функция запоминает в обычном режиме
+        cache.srcBuffer = srcBuffer; cache.speed = spd; cache.tension = tension;
+        cache.splicedBuffer = cutBufV421; cache.seamPointsOut = seamPoints;
+        cache.lastBuildMs = Math.round(performance.now() - t0);
+        cache.avgSeamErrMv = totalSeamDiff / seamCount;
+        return cutBufV421;
     }
 
     while (outPos < outLen && Math.round(inCursor) < inLen) {
