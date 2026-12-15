@@ -247,6 +247,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_shade_v243.js',       # Шторка, поздняя часть (V243–V244): итоговое уведомление, отметка касаний, безопасные отступы
     'ui_deck_a_guard.js',     # Дека А: защита паузы (V370)
     'ui_island_overlay.js',   # [FIX-ISLAND-OVERLAY] Полноразмерный кастомный оверлей Dynamic Island (V245)
+    'ui_hints_v422.js',       # [FIX-TOAST-V422] Подсказки в верхней зоне экрана; [FIX-WEBGEAR-BOUNCE-V422] отскок 3-й/4-й передачи на 1-ю
 ]
 
 
