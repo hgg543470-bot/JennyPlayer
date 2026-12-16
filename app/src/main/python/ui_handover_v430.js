@@ -1,0 +1,639 @@
+/* [JENNY-FILE-INFO] ui_handover_v430.js
+ * Что здесь: [FIX-SEAMLESS-HANDOVER-V430] Передача эстафеты «штатный проигрыватель → игра из памяти» без рывка.
+ * Загрузка:  последний модуль в JENNY_BUNDLE_PLAYER (player.py).
+ *
+ * Причина (сообщение пользователя 16.12.2026: «играет несжатый, потом дёрг, и потом дальше поёт»):
+ *   MP3/FLAC/OGG и другие обычные форматы сначала звучат через штатный проигрыватель <audio> (он стартует сразу),
+ *   а когда трек распакован в память, звук переключается на память. Переключение делалось так:
+ *     1) место старта бралось из player.currentTime — это число грубое и запаздывает на десятки миллисекунд;
+ *     2) пока движок готовил буфер, <audio> продолжал играть, и взятое место успевало устареть;
+ *     3) «сторож одного источника» (начало ui_reverse.js) глушил <audio> мгновенно, без плавности.
+ *   В сумме — повтор или пропуск кусочка звука и щелчок.
+ * Как теперь:
+ *   — в момент запуска звука из памяти берётся то, что РЕАЛЬНО звучит из <audio> прямо сейчас (последние ~170 мс),
+ *     и это место отыскивается в распакованном треке с точностью до отсчёта;
+ *   — память включается чуть в будущем (через 35 мс) ровно с того отсчёта, до которого <audio> доиграет к этому
+ *     мгновению, и в то же мгновение <audio> плавно уводится в ноль, а память плавно входит (12 мс);
+ *   — если место найти не удалось (тишина, скорость не 1.0, реверс) — берётся свежая оценка и более длинный
+ *     перелив (45 мс), чтобы стык не щёлкал.
+ * Ничего не следит постоянно: вся работа происходит один раз, в момент запуска звука из памяти.
+ * Карта всех файлов: FILES.md в корне репозитория.
+ */
+;(function installSeamlessHandoverV430() {
+    if (window._handoverV430Installed) return;
+    window._handoverV430Installed = true;
+
+    var LEAD_SEC = 0.035;       // на сколько вперёд планируется переключение
+    var XF_EXACT = 0.012;       // перелив, когда место найдено точно
+    var XF_LOOSE = 0.045;       // перелив, когда место оценено приблизительно
+    var PATTERN = 4096;         // сколько последних отсчётов <audio> ищем в треке
+    var SEARCH_SEC = 0.7;       // на сколько секунд в обе стороны от оценки ищем
+
+    var gate = null;            // состояние «крана» штатного проигрывателя
+    var analyser = null;
+    var inflight = null;        // идущая сейчас передача эстафеты
+    window._handoverLastV430 = null;
+
+    function getPlayer() { return document.getElementById('audioPlayer'); }
+    function stubAudible() {
+        var p = getPlayer();
+        return Boolean(p && !p.paused && !p.ended && p.currentSrc && p.readyState >= 2);
+    }
+
+    // ---------- «кран» штатного проигрывателя (htmlGain) ----------
+    // Старый код глушит <audio> записью htmlGain.gain.value = 0 в десятках мест и всегда ДО запуска памяти.
+    // Здесь такая запись задерживается до конца текущего шага программы: если следом запускается память —
+    // глушение выполняется по расписанию, одновременно с её началом; если нет — выполняется как обычно.
+    function installGate() {
+        var hg = window.htmlGain, ctx = window.audioCtx;
+        if (!hg || !hg.gain || !ctx) return;
+        if (gate && gate.param === hg.gain) return;
+        var param = hg.gain;
+        var desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(param), 'value');
+        if (!desc || !desc.set || !desc.get) return;
+        var st = { param: param, desc: desc, logical: desc.get.call(param), pending: false, until: 0 };
+        try {
+            Object.defineProperty(param, 'value', {
+                configurable: true,
+                get: function() { return st.logical; },
+                set: function(v) {
+                    v = Number(v);
+                    var c = window.audioCtx;
+                    if (v < 0.5) {
+                        if (c && c.currentTime < st.until) { st.logical = v; return; }       // уже запланировано
+                        if (st.logical >= 0.5 && stubAudible()) {
+                            st.logical = v;
+                            st.pending = true;
+                            setTimeout(flushPendingMute, 0);
+                            return;
+                        }
+                    } else {
+                        st.until = 0;
+                        inflight = null;
+                    }
+                    st.logical = v;
+                    st.pending = false;
+                    try { param.cancelScheduledValues(0); } catch (e) {}
+                    desc.set.call(param, v);
+                }
+            });
+        } catch (e) { return; }
+        gate = st;
+        // [FIX-HANDOVER-MIDTRACK-V431] при смене передачи движок пересобирает звуковую цепь и отцепляет от «крана»
+        // всё подряд, в том числе анализатор и датчик этого модуля — после чего они слушали тишину. Возвращаем их.
+        try {
+            var hgDisc = hg.disconnect;
+            hg.disconnect = function() {
+                var r = hgDisc.apply(this, arguments);
+                if (arguments.length === 0) {
+                    try { if (analyser) hg.connect(analyser); } catch (e) {}
+                    try { if (tapNode) hg.connect(tapNode); } catch (e) {}
+                }
+                return r;
+            };
+        } catch (e) {}
+        try {
+            analyser = ctx.createAnalyser();
+            analyser.fftSize = 8192;
+            analyser.smoothingTimeConstant = 0;
+            hg.connect(analyser);
+        } catch (e) { analyser = null; }
+    }
+    function flushPendingMute() {
+        if (!gate || !gate.pending) return;
+        gate.pending = false;
+        setTap(false);
+        var c = window.audioCtx;
+        try {
+            gate.param.cancelScheduledValues(0);
+            if (c) {
+                gate.param.setValueAtTime(gate.desc.get.call(gate.param), c.currentTime);
+                gate.param.linearRampToValueAtTime(0, c.currentTime + 0.006);
+            } else {
+                gate.desc.set.call(gate.param, 0);
+            }
+        } catch (e) { try { gate.desc.set.call(gate.param, 0); } catch (e2) {} }
+    }
+
+    // ---------- «датчик»: последние отсчёты <audio> с точной меткой времени ----------
+    // Маленький обработчик в звуковом потоке. Включается ТОЛЬКО на время, пока трек звучит через штатный
+    // проигрыватель в ожидании памяти (от старта трека до передачи эстафеты), и сам выключается после неё.
+    var tapNode = null, tapSnap = null, tapOn = false, tapOffTimer = null, tapLoading = false;
+    var TAP_SRC = "class JennyTapV430 extends AudioWorkletProcessor{constructor(){super();this.on=false;this.buf=new Float32Array(8192);this.w=0;this.n=0;" +
+        "this.fresh=0;this.port.onmessage=e=>{this.on=!!(e.data&&e.data.on);this.fresh=0;this.n=0;};}" +
+        "process(inputs){if(!this.on)return true;const inp=inputs[0];const L=inp&&inp[0];if(!L)return true;const R=inp[1]||L;const b=this.buf;let w=this.w;" +
+        "for(let i=0;i<L.length;i++){b[w]=(L[i]+R[i])*0.5;w=(w+1)&8191;}this.w=w;this.n+=L.length;this.fresh+=L.length;" +
+        "if(this.n>=1024&&this.fresh>=4096){this.n=0;const out=new Float32Array(4096);let r=(w-4096)&8191;for(let i=0;i<4096;i++){out[i]=b[r];r=(r+1)&8191;}" +
+        "this.port.postMessage({end:currentFrame+L.length,d:out},[out.buffer]);}return true;}}registerProcessor('jenny-tap-v430',JennyTapV430);";
+    function ensureTap() {
+        var ctx = window.audioCtx, hg = window.htmlGain;
+        if (tapNode || tapLoading || !ctx || !hg || !ctx.audioWorklet || typeof AudioWorkletNode !== 'function') return;
+        tapLoading = true;
+        try {
+            var url = URL.createObjectURL(new Blob([TAP_SRC], { type: 'application/javascript' }));
+            ctx.audioWorklet.addModule(url).then(function() {
+                try {
+                    var n = new AudioWorkletNode(ctx, 'jenny-tap-v430', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 2, channelCountMode: 'explicit' });
+                    n.port.onmessage = function(e) { if (tapOn && e.data) tapSnap = { endFrame: e.data.end, data: e.data.d }; };
+                    hg.connect(n);
+                    n.connect(ctx.destination);      // выход датчика пустой (тишина); подключение нужно, чтобы он работал
+                    tapNode = n;
+                    if (tapOn) n.port.postMessage({ on: true });
+                } catch (e) {}
+                tapLoading = false;
+            }, function() { tapLoading = false; });
+        } catch (e) { tapLoading = false; }
+    }
+    function setTap(on, autoOffMs) {
+        tapOn = Boolean(on);
+        if (!tapOn) tapSnap = null;
+        if (tapOffTimer) { clearTimeout(tapOffTimer); tapOffTimer = null; }
+        if (tapOn) {
+            ensureTap();
+            tapOffTimer = setTimeout(function() { setTap(false); }, autoOffMs || 90000);
+        }
+        if (tapNode) { try { tapNode.port.postMessage({ on: tapOn }); } catch (e) {} }
+    }
+    function isRamGearNow() {
+        var g = (window.appConfig && window.appConfig.gearKeyV66) || 'jbuf-lock';
+        return g === 'jbuf-lock' || g === 'jbuf-shift' || g === 'vinyl-shift';
+    }
+    // Событие «штатный проигрыватель заиграл»: если включена передача с игрой из памяти — впереди эстафета.
+    function onStubPlaying() {
+        try {
+            installGate();
+            if (gate && isRamGearNow() && stubAudible() && gate.logical >= 0.5) setTap(true);
+        } catch (e) {}
+    }
+    function bindPlayerEvents() {
+        var p = getPlayer();
+        if (!p || p._tapBoundV430) return;
+        p._tapBoundV430 = true;
+        p.addEventListener('playing', onStubPlaying);
+        p.addEventListener('pause', function() { setTap(false); });
+        p.addEventListener('ended', function() { setTap(false); });
+    }
+    window.jennyHandoverArmV430 = onStubPlaying;   // зовётся и при смене передачи (см. ui_hints_v422.js)
+
+    // ---------- поиск места: что звучит из <audio> прямо сейчас ----------
+    function locate(buf, guessSec) {
+        var ctx = window.audioCtx;
+        if (!analyser || !ctx || !buf) return null;
+        var sr = buf.sampleRate;
+        // [FIX-SEAMLESS-HANDOVER-V430] Образец с точной меткой времени — от «датчика» в звуковом потоке (см. ниже).
+        // Проверено на стенде: снимок обычного анализатора иногда отстаёт от часов на пакет звуковой карты
+        // (на стенде ровно 504 отсчёта = 11 мс), и стык уезжал на эту величину. Анализатор оставлен запасным.
+        var pat, tRef, exactRef = false;
+        if (tapSnap && tapSnap.data && tapSnap.data.length >= PATTERN && (ctx.currentTime - tapSnap.endFrame / sr) < 0.3
+            && (ctx.currentTime - tapSnap.endFrame / sr) > -0.05) {
+            pat = tapSnap.data.subarray(tapSnap.data.length - PATTERN);
+            tRef = tapSnap.endFrame / ctx.sampleRate;
+            exactRef = true;
+        } else {
+            var data = new Float32Array(analyser.fftSize);
+            tRef = ctx.currentTime;
+            analyser.getFloatTimeDomainData(data);
+            pat = data.subarray(data.length - PATTERN);
+        }
+        var eP = 0, i;
+        for (i = 0; i < PATTERN; i++) eP += pat[i] * pat[i];
+        if (eP / PATTERN < 1e-5) return null;                        // тишина — искать нечего
+
+        var span = Math.floor(SEARCH_SEC * sr);
+        var guess = Math.floor(guessSec * sr);
+        var r0 = Math.max(0, guess - span - PATTERN);
+        var r1 = Math.min(buf.length, guess + span);
+        var rl = r1 - r0;
+        if (rl < PATTERN + 64) return null;
+        // анализатор сводит стерео в моно как (Л+П)/2 — сравниваем с таким же сведением трека
+        var reg = new Float32Array(rl);
+        var nCh = Math.min(2, buf.numberOfChannels);
+        for (var c = 0; c < nCh; c++) {
+            var ch = buf.getChannelData(c).subarray(r0, r1);
+            for (i = 0; i < rl; i++) reg[i] += ch[i] / nCh;
+        }
+        // грубо: каждый 4-й отсчёт (усреднённый); запоминаем три лучших места, затем каждое проверяем точно —
+        // так одиночный ложный пик на грубом шаге не уводит стык в сторону.
+        var D = 4, pl = PATTERN / D, rd = Math.floor(rl / D);
+        var pd = new Float32Array(pl), regd = new Float32Array(rd), k, s;
+        for (i = 0; i < pl; i++) { s = 0; for (k = 0; k < D; k++) s += pat[i * D + k]; pd[i] = s / D; }
+        for (i = 0; i < rd; i++) { s = 0; for (k = 0; k < D; k++) s += reg[i * D + k]; regd[i] = s / D; }
+        var tops = [], lag, e, cc;
+        var eRun = 0;
+        for (i = 0; i < pl; i++) eRun += regd[i] * regd[i];
+        for (lag = 0; lag + pl <= rd; lag++) {
+            if (lag > 0) eRun += regd[lag + pl - 1] * regd[lag + pl - 1] - regd[lag - 1] * regd[lag - 1];
+            s = 0;
+            for (i = 0; i < pl; i++) s += pd[i] * regd[lag + i];
+            cc = s / Math.sqrt(Math.max(1e-12, eRun));
+            if (tops.length < 3 || cc > tops[tops.length - 1].c) {
+                var near = -1;
+                for (k = 0; k < tops.length; k++) if (Math.abs(tops[k].l - lag) <= 6) near = k;
+                if (near >= 0) { if (cc > tops[near].c) tops[near] = { l: lag, c: cc }; }
+                else tops.push({ l: lag, c: cc });
+                tops.sort(function(x, y) { return y.c - x.c; });
+                if (tops.length > 3) tops.length = 3;
+            }
+        }
+        var fineBest = -Infinity, fineL = 0;
+        for (k = 0; k < tops.length; k++) {
+            var lo = Math.max(0, tops[k].l * D - 3 * D), hi = Math.min(rl - PATTERN, tops[k].l * D + 3 * D);
+            for (lag = lo; lag <= hi; lag++) {
+                s = 0; e = 0;
+                for (i = 0; i < PATTERN; i++) { s += pat[i] * reg[lag + i]; e += reg[lag + i] * reg[lag + i]; }
+                cc = s / Math.sqrt(Math.max(1e-12, e * eP));
+                if (cc > fineBest) { fineBest = cc; fineL = lag; }
+            }
+        }
+        // конец образца соответствует моменту tRef звуковых часов
+        return { posSec: (r0 + fineL + PATTERN) / sr, tRef: tRef, conf: fineBest, exactRef: exactRef };
+    }
+
+    // ---------- план передачи эстафеты для запускаемого источника ----------
+    function makePlan(node, when, offset) {
+        var ctx = window.audioCtx;
+        var now = ctx.currentTime;
+        // Вторая подряд команда «старт», пока первая передача ещё идёт: продолжаем по тому же расписанию.
+        if (inflight && now < inflight.startWhen + inflight.xf && inflight.buf === node.buffer) {
+            var sw2 = Math.max(now + 0.004, inflight.startWhen);
+            return {
+                startWhen: sw2, xf: inflight.xf, aligned: inflight.aligned, conf: inflight.conf, cont: true,
+                offset: inflight.override ? (inflight.offset + (sw2 - inflight.startWhen)) : offset, override: inflight.override
+            };
+        }
+        if (!gate) return null;
+        var realVal = gate.desc.get.call(gate.param);
+        var audible = stubAudible() && (gate.pending || (gate.logical >= 0.5 && realVal >= 0.5));
+        if (!audible) return null;
+
+        var p = getPlayer();
+        var startWhen = Math.max(Number(when) || 0, now) + LEAD_SEC;
+        var plan = { startWhen: startWhen, xf: XF_LOOSE, aligned: false, conf: 0, offset: offset, override: false };
+        var sb = window.studioBuffer, nb = node.buffer;
+        var isRev = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
+        var rate = (node.playbackRate && node.playbackRate.value) || 1;
+        var sameTrackBuf = Boolean(sb && nb && nb.sampleRate === sb.sampleRate && Math.abs(nb.length - sb.length) <= 64 && nb.duration > 2);
+        if (!isRev && sameTrackBuf && Math.abs(rate - 1) < 1e-6 && Math.abs((p.playbackRate || 1) - 1) < 1e-6) {
+            var m = null;
+            try { m = locate(nb, p.currentTime); } catch (e) { m = null; }
+            // [FIX-HANDOVER-LATE-START-V431] Поиск места сам занимает время (на стенде 10–35 мс, на телефоне может
+            // быть больше). Раньше момент переключения назначался ДО поиска и к запуску успевал пройти — память
+            // стартовала с опозданием на эту величину (стенд: 504–1529 отсчётов). Назначаем его заново, после поиска.
+            now = ctx.currentTime;
+            startWhen = Math.max(Number(when) || 0, now) + LEAD_SEC;
+            plan.startWhen = startWhen;
+            if (m && m.conf >= 0.85) {
+                plan.offset = m.posSec + (startWhen - m.tRef);
+                plan.aligned = true;
+                plan.xf = XF_EXACT;
+                plan.conf = m.conf;
+                plan.override = true;
+                plan.exactRef = Boolean(m.exactRef);
+            } else {
+                // место не найдено: хотя бы свежая оценка вместо устаревшей
+                var est = p.currentTime + (startWhen - now);
+                if (isFinite(est) && Math.abs(est - (Number(offset) || 0)) < 3) { plan.offset = est; plan.override = true; }
+                plan.conf = m ? m.conf : 0;
+            }
+            plan.offset = Math.max(0, Math.min(nb.duration - 0.05, plan.offset));
+        }
+        // [FIX-HANDOVER-NO-LEAD-V431] Если место запуска оставлено движку (скорость не 1.0, задом наперёд, длинный
+        // трек, играющий «окнами»), то и момент запуска не сдвигаем: движок сам планирует следующие окна встык
+        // по звуковым часам, и сдвиг первого окна на 35 мс дал бы наложение на второе. Перелив при этом остаётся.
+        if (!plan.override) plan.startWhen = Math.max(Number(when) || 0, ctx.currentTime);
+        return plan;
+    }
+
+    // ---------- [FIX-HANDOVER-MIDTRACK-V431] эстафета посреди песни (Web API → J-Buf), когда «датчик» выключен ----------
+    // Причина (стенд 16.12.2026): при переключении с Web API на J-Buf посреди трека датчик не работает (он
+    // включается только на старте трека), стыковка шла по запасному анализатору и промахивалась на ~57 мс.
+    // Теперь в этом случае запуск памяти откладывается на мгновение (обычно 60–120 мс, предел 300 мс): датчик
+    // включается, штатный проигрыватель всё это время продолжает звучать, и как только датчик дал свежий образец —
+    // память стартует ровно в стык. Датчик после этого снова выключается. Ничего постоянно не работает.
+    function tapFresh() {
+        var ctx = window.audioCtx;
+        if (!tapSnap || !tapSnap.data || !ctx) return false;
+        var age = ctx.currentTime - tapSnap.endFrame / ctx.sampleRate;
+        return age < 0.12 && age > -0.05;
+    }
+    function shouldDefer(node) {
+        var ctx = window.audioCtx;
+        if (!gate || !ctx || !ctx.audioWorklet || typeof AudioWorkletNode !== 'function' || node._deferDoneV431 || node._deferV431) return false;
+        if (inflight && ctx.currentTime < inflight.startWhen + inflight.xf) return false;
+        if (tapFresh()) return false;
+        var realVal = gate.desc.get.call(gate.param);
+        if (!(stubAudible() && (gate.pending || (gate.logical >= 0.5 && realVal >= 0.5)))) return false;
+        var p = getPlayer();
+        return wholeTrackNode(node) && Math.abs((p.playbackRate || 1) - 1) < 1e-6;
+    }
+    function deferStart(node, when, offset, dur) {
+        var ctx = window.audioCtx, t0 = ctx.currentTime, tries = 0;
+        var d = { cancelled: false };
+        node._deferV431 = d;
+        gate.pending = false;                 // глушение штатного проигрывателя придержано до стыка
+        gate.until = t0 + 0.5;
+        setTap(true);
+        var prevStop = node.stop;
+        node.stop = function() {              // движок передумал (пауза, перемотка, другая передача) раньше стыка
+            if (node._deferV431 === d && !d.cancelled) {
+                d.cancelled = true;
+                node._deferV431 = null;
+                setTap(false);
+                gate.until = 0;
+                if (gate.logical < 0.5) { try { gate.param.cancelScheduledValues(0); gate.desc.set.call(gate.param, 0); } catch (e) {} }
+                return;
+            }
+            return prevStop.apply(this, arguments);
+        };
+        (function wait() {
+            if (d.cancelled) return;
+            tries++;
+            if (!tapFresh() && tries < 15) { setTimeout(wait, 20); return; }
+            node._deferV431 = null;
+            node._deferDoneV431 = true;
+            node.stop = prevStop;
+            gate.until = 0;
+            if (window.studioSourceNode !== node || !window.isStudioPlaying) {      // за это время заиграло что-то другое
+                setTap(false);
+                if (gate.logical < 0.5 && window.isStudioPlaying) { try { gate.param.cancelScheduledValues(0); gate.desc.set.call(gate.param, 0); } catch (e) {} }
+                return;
+            }
+            gate.pending = true;              // «штатный ещё звучит, глушить в момент стыка»
+            var off2 = (Number(offset) || 0) + (ctx.currentTime - t0);
+            try {
+                if (dur !== undefined) node.start(0, off2, dur); else node.start(0, off2);
+            } catch (e) { flushPendingMute(); }
+        })();
+    }
+
+    // ---------- [FIX-SEAMLESS-RESTART-V431] перезапуск «память → память» (смена передачи) без скачка ----------
+    // Причина (стенд 16.12.2026): при смене передачи движок останавливает играющий источник и запускает новый
+    // с места «по часам», а реальный запуск происходит на несколько десятков миллисекунд позже/раньше —
+    // место прыгало на 30–60 мс. Здесь запоминается, когда и с какого отсчёта стартовал играющий источник;
+    // если новый запускается почти с того же места (значит, это не перемотка, а перезапуск), он начинает ровно
+    // с продолжения старого, в тот же миг старый плавно уходит (перелив 15 мс).
+    // Работает только на скорости 1.0, вперёд и когда оба источника — весь трек целиком; иначе всё по-старому.
+    var lastStart = null;      // { node, startWhen, offset, len, track }
+    var RESTART_XF = 0.015;
+    var SOFT_STOP = 0.03;
+    function wholeTrackNode(node) {
+        var sb = window.studioBuffer, nb = node.buffer;
+        var rate = (node.playbackRate && node.playbackRate.value) || 1;
+        var isRev = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
+        return Boolean(!isRev && sb && nb && nb.sampleRate === sb.sampleRate && Math.abs(nb.length - sb.length) <= 64
+            && nb.duration > 2 && Math.abs(rate - 1) < 1e-6 && !node._isHorizonWindowV71);
+    }
+    function makeRestartPlan(node, when, offset) {
+        var ctx = window.audioCtx, ls = lastStart;
+        window._restartWhyV431 = 'нет играющего источника';
+        if (!ls || !ls.node || ls.node === node || ls.ended) return null;
+        window._restartWhyV431 = 'старый уже остановлен';
+        var softAlive = ls.softUntil && ctx.currentTime < ls.softUntil - 0.004;                                // старый ещё затухает
+        if (!softAlive && (ls.softUntil || !window._activeBufferSourcesV71 || !window._activeBufferSourcesV71.has(ls.node))) return null;   // старый уже остановлен
+        window._restartWhyV431 = 'другой трек / не целый трек / скорость не 1';
+        if (ls.track !== (window.currentPlayingTrack || '') || !wholeTrackNode(node)) return null;
+        if (Math.abs(node.buffer.length - ls.len) > 64) return null;
+        var now = ctx.currentTime;
+        var startWhen = Math.max(Number(when) || 0, now) + (softAlive ? 0.006 : 0.025);
+        var predicted = ls.offset + (startWhen - ls.startWhen);
+        window._restartWhyV431 = 'перемотка: ' + predicted.toFixed(4) + ' против ' + offset;
+        if (!isFinite(predicted) || Math.abs(predicted - (Number(offset) || 0)) > 0.06) return null;          // это перемотка
+        window._restartWhyV431 = '';
+        if (predicted >= node.buffer.duration - 0.1) return null;
+        return { startWhen: startWhen, offset: predicted, oldNode: ls.node };
+    }
+
+    // Плавный вход источника: между ним и его точкой подключения ставится регулятор громкости 0 → 1.
+    function attachFadeGain(node, ctx, now, startWhen, xf, origConnect) {
+        try {
+            if (!node._destV430) return;
+            var g = ctx.createGain();
+            if (xf > 0) {
+                g.gain.setValueAtTime(0, now);
+                g.gain.setValueAtTime(0, startWhen);
+                g.gain.linearRampToValueAtTime(1, startWhen + xf);
+            }
+            try { node.disconnect(node._destV430); } catch (e) { try { node.disconnect(); } catch (e2) {} }
+            origConnect.call(node, g);
+            g.connect(node._destV430);
+            node._fadeGainV431 = g;
+        } catch (e) {}
+    }
+    // короткий журнал последних запусков (30 строк) — только для разбора на стенде/в отладчике
+    function logStart(kind, when, offset) {
+        try {
+            var L = window._startLogV431 || (window._startLogV431 = []);
+            L.push([Math.round(window.audioCtx.currentTime * 44100), kind, Math.round(when * 44100), Math.round(offset * 44100)]);
+            if (L.length > 30) L.shift();
+        } catch (e) {}
+    }
+    function rememberStart(node, startWhen, offset) {
+        logStart(node._startKindV431 || 'обычный', startWhen, offset);
+        var rec = { node: node, startWhen: startWhen, offset: offset, len: node.buffer ? node.buffer.length : 0, track: window.currentPlayingTrack || '', ended: false };
+        lastStart = rec;
+        // [FIX-SOFT-STOP-V431] «чуть затухания»: когда движок обрывает играющий источник (пауза, перемотка, смена
+        // передачи), звук не рубится в ту же секунду, а уходит за 30 мс. Если следом тут же стартует продолжение
+        // (смена передачи) — makeRestartPlan переделывает это затухание в ровный перелив.
+        // Движок перед stop() всегда снимает onended, так что запоздавшая на 35 мс остановка ничего не запускает.
+        try {
+            if (node._fadeGainV431 && !node._rawStopV431) {
+                var rawStop = node.stop;
+                node._rawStopV431 = rawStop;
+                node.stop = function(t) {
+                    var cx = window.audioCtx;
+                    try {
+                        if (!(Number(t) > 0) && cx && !rec.ended && !rec.softUntil && lastStart === rec && cx.currentTime > rec.startWhen + 0.02 && cx.state === 'running') {
+                            var nw = cx.currentTime, gp = this._fadeGainV431.gain;
+                            gp.cancelScheduledValues(0);
+                            gp.setValueAtTime(1, nw);
+                            gp.linearRampToValueAtTime(0, nw + SOFT_STOP);
+                            rec.softUntil = nw + SOFT_STOP;
+                            return rawStop.call(this, nw + SOFT_STOP + 0.005);
+                        }
+                    } catch (e) {}
+                    return rawStop.apply(this, arguments);
+                };
+                // после stop() движок местами сразу отцепляет источник — тогда затухание обрывалось бы тишиной;
+                // пока звук уходит, отцепление откладывается до его конца
+                var rawDisc = node.disconnect;
+                node.disconnect = function() {
+                    var cx = window.audioCtx, self = this, args = arguments;
+                    if (cx && rec.softUntil && cx.currentTime < rec.softUntil) {
+                        setTimeout(function() { try { rawDisc.apply(self, args); } catch (e) {} }, Math.ceil((rec.softUntil - cx.currentTime) * 1000) + 25);
+                        return;
+                    }
+                    return rawDisc.apply(this, arguments);
+                };
+            }
+        } catch (e) {}
+        try { node.addEventListener('ended', function() { rec.ended = true; }); } catch (e) {}
+    }
+    // часы трека — на точное место (движок выставляет их по своей приблизительной оценке сразу после start)
+    function fixClockLater(nodeRef, sw, off) {
+        setTimeout(function() {
+            var clk = window._studioClockV74_1;
+            if (clk && window.studioSourceNode === nodeRef) {
+                clk.startCtxTime = sw;
+                clk.startTrackSec = off;
+                clk.lastKnownSec = off;
+            }
+        }, 0);
+    }
+
+    function patchContext() {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC || AC.prototype._jennyHandoverV430) return;
+        // «сторож одного источника» из ui_reverse.js должен быть уже установлен — оборачиваем его, а не наоборот
+        if (!AC.prototype._jennyGuardedV71) return;
+        AC.prototype._jennyHandoverV430 = true;
+        var prevCreate = AC.prototype.createBufferSource;
+        AC.prototype.createBufferSource = function() {
+            var ctxRef = this;
+            var node = prevCreate.apply(this, arguments);
+            var guardedStart = node.start;
+            var origConnect = node.connect;
+            node.connect = function(dest) {
+                if (!node._destV430 && dest && arguments.length === 1) node._destV430 = dest;
+                return origConnect.apply(this, arguments);
+            };
+            node.start = function(when, offset, dur) {
+                var plan = null;
+                try {
+                    if (ctxRef === window.audioCtx && !(window.videoDeckV131 && ctxRef === window.videoDeckV131.ctx)) {
+                        installGate();
+                        if (shouldDefer(node)) { deferStart(node, when, offset, dur); return; }   // [FIX-HANDOVER-MIDTRACK-V431]
+                        plan = makePlan(node, when, offset);
+                    }
+                } catch (e) { plan = null; }
+                if (!plan) {
+                    // [FIX-SEAMLESS-RESTART-V431] не эстафета от <audio>; может быть, перезапуск «память → память»
+                    var rp = null;
+                    try {
+                        if (ctxRef === window.audioCtx && !(window.videoDeckV131 && ctxRef === window.videoDeckV131.ctx)) rp = makeRestartPlan(node, when, offset);
+                    } catch (e) { rp = null; }
+                    if (rp) {
+                        var cx = ctxRef, nw = cx.currentTime, old = rp.oldNode;
+                        try {
+                            // старый источник: вынимаем из-под «сторожа» (он оборвал бы его сразу) и плавно уводим сами
+                            window._activeBufferSourcesV71.delete(old);
+                            old.onended = null;
+                            if (lastStart && lastStart.node === old) lastStart.softUntil = rp.startWhen + RESTART_XF;
+                            if (old._fadeGainV431) {
+                                old._fadeGainV431.gain.cancelScheduledValues(0);
+                                old._fadeGainV431.gain.setValueAtTime(1, nw);
+                                old._fadeGainV431.gain.setValueAtTime(1, rp.startWhen);
+                                old._fadeGainV431.gain.linearRampToValueAtTime(0, rp.startWhen + RESTART_XF);
+                                (old._rawStopV431 || old.stop).call(old, rp.startWhen + RESTART_XF + 0.005);
+                            } else {
+                                (old._rawStopV431 || old.stop).call(old, rp.startWhen);
+                            }
+                            setTimeout(function() { try { old.disconnect(); } catch (e) {} }, 400);   // к этому времени старый уже отзвучал
+                        } catch (e) {}
+                        attachFadeGain(node, cx, nw, rp.startWhen, RESTART_XF, origConnect);
+                        window._handoverLastV430 = { restart: true, at: Math.round(rp.startWhen * 1000) / 1000, offset: Math.round(rp.offset * 100000) / 100000, engineOffset: offset };
+                        node._startKindV431 = 'перезапуск';
+                        var r2 = (dur !== undefined) ? guardedStart.call(this, rp.startWhen, rp.offset, dur) : guardedStart.call(this, rp.startWhen, rp.offset);
+                        rememberStart(node, rp.startWhen, rp.offset);
+                        fixClockLater(node, rp.startWhen, rp.offset);
+                        return r2;
+                    }
+                    try {
+                        // обычный запуск целого трека из памяти: ставим регулятор (сразу на полную), чтобы потом уметь мягко увести
+                        if (ctxRef === window.audioCtx && wholeTrackNode(node)) attachFadeGain(node, ctxRef, ctxRef.currentTime, ctxRef.currentTime, 0, origConnect);
+                    } catch (e) {}
+                    var r0 = guardedStart.apply(this, arguments);
+                    try {
+                        if (ctxRef === window.audioCtx && wholeTrackNode(node)) {
+                            rememberStart(node, Math.max(Number(when) || 0, ctxRef.currentTime), Number(offset) || 0);
+                        }
+                    } catch (e) {}
+                    return r0;
+                }
+
+                var ctx = ctxRef, now = ctx.currentTime;
+                try {
+                    gate.pending = false;
+                    gate.logical = 0;
+                    gate.until = plan.startWhen + plan.xf + 0.05;
+                    // <audio>: звучит до самого момента переключения, затем плавно в ноль
+                    gate.param.cancelScheduledValues(0);
+                    gate.param.setValueAtTime(1, now);
+                    gate.param.setValueAtTime(1, plan.startWhen);
+                    gate.param.linearRampToValueAtTime(0, plan.startWhen + plan.xf);
+                    // память: плавно входит в то же мгновение
+                    attachFadeGain(node, ctx, now, plan.startWhen, plan.xf, origConnect);
+                } catch (e) {}
+                setTap(false);        // эстафета передана — датчик больше не нужен
+                inflight = {
+                    startWhen: plan.startWhen, xf: plan.xf, aligned: plan.aligned, conf: plan.conf,
+                    offset: plan.offset, override: plan.override, buf: node.buffer
+                };
+                window._handoverLastV430 = {
+                    aligned: plan.aligned, conf: Math.round(plan.conf * 1000) / 1000, at: Math.round(plan.startWhen * 1000) / 1000,
+                    offset: Math.round(plan.offset * 100000) / 100000, engineOffset: offset, exactRef: Boolean(plan.exactRef), cont: Boolean(plan.cont), xfMs: plan.xf * 1000, stubSec: Math.round(getPlayer().currentTime * 1000) / 1000
+                };
+                node._startKindV431 = (plan.cont ? 'эстафета-повтор' : 'эстафета') + (plan.aligned ? (plan.exactRef ? '/датчик' : '/анализатор') : '/оценка');
+                var res = (dur !== undefined)
+                    ? guardedStart.call(this, plan.startWhen, plan.offset, dur)
+                    : guardedStart.call(this, plan.startWhen, plan.offset);
+                if (plan.override) fixClockLater(node, plan.startWhen, plan.offset);
+                try { if (wholeTrackNode(node)) rememberStart(node, plan.startWhen, Number(plan.offset) || 0); } catch (e) {}
+                return res;
+            };
+            return node;
+        };
+    }
+
+    // ---------- [FIX-WEB-TO-JBUF-POS-V431] возврат с Web API на игру из памяти посреди песни ----------
+    // Причина (стенд 16.12.2026, воспроизводится и без этого модуля): пока трек играет штатный проигрыватель
+    // (3-я/4-я передача), «часы памяти» стоят на месте, где память играла в последний раз. При возврате на 1-ю/2-ю/R
+    // движок брал место с этих стоящих часов — звук отскакивал назад на столько секунд, сколько играл Web API.
+    // Перед сменой передачи часы подводятся к настоящему месту штатного проигрывателя. Заодно включается датчик,
+    // чтобы стык получился точным. Работает один раз в момент смены передачи.
+    var prevSetGearH = window.setGearboxStateV66;
+    if (typeof prevSetGearH === 'function' && !prevSetGearH._v431Pos) {
+        var gearWrapH = function(gearKey) {
+            try {
+                var isRevH = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
+                if ((gearKey === 'jbuf-lock' || gearKey === 'jbuf-shift' || gearKey === 'vinyl-shift') && stubAudible() && !window.isStudioPlaying && !isRevH) {
+                    var pH = getPlayer(), clkH = window._studioClockV74_1;
+                    if (clkH && isFinite(pH.currentTime)) {
+                        clkH.lastKnownSec = pH.currentTime;
+                        clkH.startTrackSec = pH.currentTime;
+                        clkH.startCtxTime = window.audioCtx ? window.audioCtx.currentTime : 0;
+                        clkH.trackName = window.currentPlayingTrack || '';
+                    }
+                    installGate();
+                    if (gate && gate.logical >= 0.5) setTap(true);
+                }
+            } catch (e) {}
+            return prevSetGearH.apply(this, arguments);
+        };
+        try { Object.keys(prevSetGearH).forEach(function(k) { gearWrapH[k] = prevSetGearH[k]; }); } catch (e) {}
+        gearWrapH._v431Pos = true;
+        window.setGearboxStateV66 = gearWrapH;
+    }
+
+    patchContext();
+    [150, 600, 2000].forEach(function(ms) { setTimeout(patchContext, ms); });
+    // «Кран» должен стоять ДО первого запуска трека (иначе первое глушение пройдёт по-старому). Звуковая цепь
+    // создаётся при первом касании/запуске, поэтому пробуем несколько раз и прекращаем, как только получилось.
+    var gateTries = 0;
+    var gateTimer = setInterval(function() {
+        gateTries++;
+        try { installGate(); patchContext(); bindPlayerEvents(); } catch (e) {}
+        if (gate || gateTries > 600) { clearInterval(gateTimer); try { onStubPlaying(); } catch (e) {} }
+    }, 200);
+    // и сразу в момент создания цепи, если это возможно
+    var prevInitAudio = window.initAudio;
+    if (typeof prevInitAudio === 'function' && !prevInitAudio._v430) {
+        var wrappedInit = function() {
+            var r = prevInitAudio.apply(this, arguments);
+            try { installGate(); } catch (e) {}
+            return r;
+        };
+        try { Object.keys(prevInitAudio).forEach(function(k) { wrappedInit[k] = prevInitAudio[k]; }); } catch (e) {}
+        wrappedInit._v430 = true;
+        window.initAudio = wrappedInit;
+    }
+})();

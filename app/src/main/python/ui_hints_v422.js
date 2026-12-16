@@ -226,7 +226,7 @@
     function isWebGear(g) { return g === 'web-lock' || g === 'web-shift'; }
     function tr(ru, en) { return (typeof window.tr === 'function') ? window.tr(ru, en) : ru; }
 
-    function doBounce(trackName, fromGear) {
+    function doBounce(trackName, fromGear, soft) {
         var ext = (String(trackName || '').match(/\.([a-z0-9]+)$/i) || ['', ''])[1].toUpperCase();
         var num = (fromGear === 'web-shift') ? '4' : '3';
         // [FIX-WEBGEAR-RESUME-V429] Замечание пользователя (16.12.2026): после отскока музыка замолкала, и это
@@ -238,6 +238,11 @@
         var canResume = Boolean(snap && snap.playing && snap.track === String(window.currentPlayingTrack || '') && !window._userPausedV75_2);
         var prevFlag = window._resumingFromUserPlayV232;
         if (canResume) window._resumingFromUserPlayV232 = true;
+        // [FIX-GEAR-FADE-V431] просьба пользователя (16.12.2026): «чуть затухания и нарастания, чтоб не дёргано
+        // переключался». Звук после отскока входит плавно (0,18 с), а не включается сразу на полную.
+        try { if (soft && canResume && typeof window.jennyOutputDipV431 === 'function') window.jennyOutputDipV431(0.004, 0.04, 0.18); } catch (e) {}
+        // [FIX-PREFER-WEBAPI-V431] метка «передачу сменил не человек, а плеер» — см. блок в конце файла
+        window._autoGearChangeV431 = true;
         try {
             if (typeof window.setGearboxStateV66 === 'function') window.setGearboxStateV66('jbuf-lock');
             if (snap && snap.track === String(window.currentPlayingTrack || '') && isFinite(snap.sec)) {
@@ -246,13 +251,15 @@
             }
         } catch (e) {
         } finally {
+            window._autoGearChangeV431 = false;
             if (canResume) window._resumingFromUserPlayV232 = prevFlag;
         }
         try { if (typeof navigator.vibrate === 'function') navigator.vibrate([18, 40, 18]); } catch (e) {}
         if (typeof window.showToast === 'function') {
+            var prefer = (typeof window.isPreferWebApiV431 === 'function') && window.isPreferWebApiV431();   // [FIX-PREFER-WEBAPI-V431]
             window.showToast(tr(
-                '↩️ ' + num + '-я передача (Web API) не работает с форматом .' + ext + ' — включена 1-я',
-                '↩️ Gear ' + num + ' (Web API) does not work with .' + ext + ' files — switched to 1st'
+                '↩️ ' + num + '-я передача (Web API) не работает с форматом .' + ext + (prefer ? ' — временно включена 1-я, Web API вернётся на подходящем треке' : ' — включена 1-я'),
+                '↩️ Gear ' + num + ' (Web API) does not work with .' + ext + ' files — ' + (prefer ? '1st gear for now, Web API returns on a supported track' : 'switched to 1st')
             ));
         }
     }
@@ -272,7 +279,7 @@
             pendingTimer = null;
             var gNow = curGear();
             var nameNow = String(window.currentPlayingTrack || name);
-            if (isWebGear(gNow) && UNSUPPORTED_RX.test(nameNow)) doBounce(nameNow, gNow);
+            if (isWebGear(gNow) && UNSUPPORTED_RX.test(nameNow)) doBounce(nameNow, gNow, true);
         }, delayMs);
         return true;
     };
@@ -280,8 +287,27 @@
     // 1) Пользователь включил 3-ю/4-ю на таком треке
     var prevSetGear = window.setGearboxStateV66;
     if (typeof prevSetGear === 'function') {
+        var gearCallSeq = 0;
         window.setGearboxStateV66 = function(gearKey) {
+            var seq = ++gearCallSeq, self = this, args = arguments;
             try { if (isWebGear(gearKey)) takeResumeSnap(); } catch (e) {}   // [FIX-WEBGEAR-RESUME-V429] до остановки звука
+            // [FIX-GEAR-FADE-V431] Человек включил 3-ю/4-ю на треке, который Web API не играет: звук сейчас оборвётся.
+            // Чтобы он не обрывался рывком, сначала за 0,04 с уводим громкость, и только потом переключаем передачу.
+            // Если за эти 0,045 с придёт другая команда смены передачи — отложенная отменяется (выигрывает последняя).
+            var softCut = false;
+            try {
+                softCut = !window._autoGearChangeV431 && isWebGear(gearKey) && !isWebGear(curGear()) && resumeSnap && resumeSnap.playing
+                    && resumeSnap.track === String(window.currentPlayingTrack || '') && typeof window.jennyOutputDipV431 === 'function'
+                    && window.jennyOutputDipV431(0.04, 0.03, 0.03);
+            } catch (e) { softCut = false; }
+            if (softCut) {
+                setTimeout(function() {
+                    if (seq !== gearCallSeq) return;
+                    try { prevSetGear.apply(self, args); } catch (e) {}
+                    try { window.bounceWebGearIfUnsupportedV422(null, 480); } catch (e) {}
+                }, 45);
+                return;
+            }
             var res = prevSetGear.apply(this, arguments);
             try { if (isWebGear(gearKey)) window.bounceWebGearIfUnsupportedV422(null, 480); } catch (e) {}
             return res;
@@ -303,3 +329,129 @@
     setTimeout(function() { try { window.bounceWebGearIfUnsupportedV422(null, 0); } catch (e) {} }, 2500);
 })();
 /* ================= END [FIX-WEBGEAR-BOUNCE-V422] ================= */
+
+
+/* ================= BEGIN [FIX-PREFER-WEBAPI-V431] ГАЛОЧКА «ПРЕДПОЧИТАТЬ WEB API» =================
+ * Просьба пользователя (16.12.2026). Человек сам поставил 3-ю или 4-ю передачу (Web API). Попадается трек,
+ * который Web API не играет (.xflac, .wv, .ape, .alac) — плеер ставит 1-ю передачу (это делает блок выше).
+ *   Галочка ВЫКЛЮЧЕНА (по умолчанию): 1-я передача остаётся насовсем. Ничего не запоминается и не проверяется.
+ *   Галочка ВКЛЮЧЕНА: плеер помнит, какую передачу Web API выбрал человек, и перед запуском следующего трека,
+ *     который Web API играть умеет, ставит её обратно. Проверка — одна строка в момент запуска трека; таймеров
+ *     и постоянного слежения нет. Если человек сам переключил передачу рукой — его выбор главнее, память стирается.
+ * Хранится в localStorage: jenny_prefer_webapi_v431 ('1'/'0') и jenny_prefer_webapi_state_v431 (только при включённой). */
+;(function() {
+    if (window._jennyPreferWebV431Installed) return;
+    window._jennyPreferWebV431Installed = true;
+
+    var KEY = 'jenny_prefer_webapi_v431', STATE_KEY = 'jenny_prefer_webapi_state_v431';
+    var UNSUPPORTED_RX = /\.(xflac|wv|ape|alac)$/i;
+    var st = { wanted: '', parked: false };     // wanted — выбранная человеком передача Web API; parked — «временно стоим на 1-й»
+
+    function isWebGear(g) { return g === 'web-lock' || g === 'web-shift'; }
+    function curGear() { return (window.appConfig && window.appConfig.gearKeyV66) || 'jbuf-lock'; }
+    function tr(ru, en) { return (typeof window.tr === 'function') ? window.tr(ru, en) : ru; }
+    function prefOn() { try { return localStorage.getItem(KEY) === '1'; } catch (e) { return false; } }
+    function save() {
+        try {
+            if (prefOn()) localStorage.setItem(STATE_KEY, JSON.stringify(st));
+            else localStorage.removeItem(STATE_KEY);
+        } catch (e) {}
+    }
+    function inheritMarks(wrapper, prev) {
+        try { Object.keys(prev).forEach(function(k) { wrapper[k] = prev[k]; }); } catch (e) {}
+        return wrapper;
+    }
+    window.isPreferWebApiV431 = prefOn;
+    window._preferWebStateV431 = function() { return { on: prefOn(), wanted: st.wanted, parked: st.parked }; };   // для проверки в отладчике
+
+    try {
+        if (prefOn()) {
+            var saved = JSON.parse(localStorage.getItem(STATE_KEY) || 'null');
+            if (saved && isWebGear(saved.wanted)) { st.wanted = saved.wanted; st.parked = Boolean(saved.parked); }
+        }
+    } catch (e) {}
+
+    // 1) Смена передачи: рукой — запоминаем/стираем выбор; плеером на 1-ю — помечаем «временно».
+    var prevSetGear = window.setGearboxStateV66;
+    if (typeof prevSetGear === 'function') {
+        window.setGearboxStateV66 = function(gearKey) {
+            try {
+                if (prefOn()) {
+                    if (!window._autoGearChangeV431) {
+                        st.wanted = isWebGear(gearKey) ? gearKey : '';
+                        st.parked = false;
+                        save();
+                    } else if (gearKey === 'jbuf-lock') {
+                        if (!st.wanted && isWebGear(curGear())) st.wanted = curGear();
+                        if (st.wanted) { st.parked = true; save(); }
+                    }
+                }
+            } catch (e) {}
+            return prevSetGear.apply(this, arguments);
+        };
+        inheritMarks(window.setGearboxStateV66, prevSetGear);
+    }
+
+    // 2) Запуск трека: если стоим на 1-й «временно», а этот трек Web API играть умеет — возвращаем Web API до запуска.
+    var prevPlayTrack = window.playTrack;
+    if (typeof prevPlayTrack === 'function') {
+        window.playTrack = function(filename) {
+            try {
+                if (st.parked && st.wanted && prefOn() && filename && !UNSUPPORTED_RX.test(String(filename))) {
+                    var back = st.wanted;
+                    st.parked = false;
+                    save();
+                    if (curGear() === 'jbuf-lock' && typeof window.setGearboxStateV66 === 'function') {
+                        window._autoGearChangeV431 = true;
+                        try { window.setGearboxStateV66(back); } finally { window._autoGearChangeV431 = false; }
+                        if (typeof window.showToast === 'function') {
+                            var num = (back === 'web-shift') ? '4' : '3';
+                            window.showToast(tr('↪️ Этот трек Web API играет — возвращена ' + num + '-я передача',
+                                                'ℹ️ Web API can play this track — gear ' + num + ' is back'));
+                        }
+                    }
+                }
+            } catch (e) { window._autoGearChangeV431 = false; }
+            return prevPlayTrack.apply(this, arguments);
+        };
+        inheritMarks(window.playTrack, prevPlayTrack);
+    }
+
+    // 3) Галочка в настройках
+    window.onTogglePreferWebApiV431 = function(checked, ev) {
+        var on = Boolean(checked);
+        try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}
+        st.wanted = (on && isWebGear(curGear())) ? curGear() : '';
+        st.parked = false;
+        save();
+        if (typeof window.showToast === 'function') {
+            window.showToast(on
+                ? tr('🌐 Web API в приоритете: на неподходящем формате временно включится 1-я передача, потом Web API вернётся сам',
+                     '🌐 Web API preferred: unsupported formats use gear 1 temporarily, then Web API comes back')
+                : tr('🌐 Приоритет Web API выключен: на неподходящем формате включится 1-я передача и останется',
+                     '🌐 Web API preference off: an unsupported format switches to gear 1 for good'), ev);
+        }
+    };
+    function ensureRow() {
+        var cb = document.getElementById('cfg_preferWebApiV431');
+        if (cb) { if (cb.checked !== prefOn()) cb.checked = prefOn(); return true; }
+        var anchor = document.getElementById('row_showYtSlotBtnV427') || document.getElementById('row_enableSpacesPluginV264')
+            || document.getElementById('row_autoResumeDownloadsV264');
+        if (!anchor || !anchor.parentElement) return false;
+        var row = document.createElement('div');
+        row.className = 'setting-row';
+        row.id = 'row_preferWebApiV431';
+        row.style.cssText = 'border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #58a6ff;';
+        row.innerHTML = '<label class="toggle-label" style="color:#e6edf3; font-weight:bold;">' +
+            '<input type="checkbox" id="cfg_preferWebApiV431" onchange="if(window.onTogglePreferWebApiV431) window.onTogglePreferWebApiV431(this.checked, event)"> ' +
+            '🌐 Предпочитать Web API (3-я/4-я передача): на форматах, которые он не играет, временно включать 1-ю и возвращать Web API обратно</label>';
+        anchor.style.marginBottom = '10px';
+        anchor.insertAdjacentElement('afterend', row);
+        row.querySelector('input').checked = prefOn();
+        return true;
+    }
+    // строка настроек создаётся другими модулями не сразу — пробуем несколько раз в первые секунды и перестаём
+    try { ensureRow(); } catch (e) {}
+    [700, 2200, 5200, 12500].forEach(function(ms) { setTimeout(function() { try { ensureRow(); } catch (e) {} }, ms); });
+})();
+/* ================= END [FIX-PREFER-WEBAPI-V431] ================= */

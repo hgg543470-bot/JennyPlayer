@@ -83,6 +83,27 @@
         }
     }
 
+    // [FIX-OUTPUT-DIP-V431] Короткий «нырок» общей громкости: плавно в ноль за outSec, пауза holdSec, плавно обратно
+    // за inSec. Нужен при принудительной смене передачи (ui_hints_v422.js), чтобы звук не обрывался и не
+    // включался рывком. Всё расписание задаётся сразу на звуковых часах — таймеров нет, «застрять» в тишине нельзя.
+    window.jennyOutputDipV431 = function(outSec, holdSec, inSec) {
+        var node = ensureMuteNode();
+        if (!node || !window.audioCtx) return false;
+        try {
+            var now = window.audioCtx.currentTime, g = node.gain;
+            var t1 = now + Math.max(0.002, outSec || 0), t2 = t1 + Math.max(0, holdSec || 0);
+            g.cancelScheduledValues(0);
+            g.setValueAtTime(g.value, now);
+            g.linearRampToValueAtTime(0.0, t1);
+            g.setValueAtTime(0.0, t2);
+            g.linearRampToValueAtTime(1.0, t2 + Math.max(0.005, inSec || 0));
+            return true;
+        } catch (e) {
+            try { node.gain.value = 1.0; } catch (e2) {}
+            return false;
+        }
+    };
+
     // ---------- Дека А ----------
     function deckAIsReverse() {
         return Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));

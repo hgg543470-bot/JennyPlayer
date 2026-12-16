@@ -251,6 +251,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_navbar_v423.js',      # [FIX-SYSTEM-ZONES-V423] Свой мини-бар: назад / домой / список открытых окон (кнопки рисует MainActivity.java)
     'ui_holdseek_v426.js',    # [FIX-HOLD-FAST-SEEK-V426] Зажатие 180 мс на островках времени: беззвучная перемотка, скорость по параболе
     'ui_header_v427.js',      # [FIX-KILL-ALL-GENERIC-V427] рубильник всех модулей; [FIX-SEARCH-FILL-V427] ширина поиска по событию; галочка кнопки YT
+    'ui_handover_v430.js',    # [FIX-SEAMLESS-HANDOVER-V430] эстафета «штатный проигрыватель → память» точно по отсчётам, без рывка
 ]
 
 
