@@ -35,6 +35,15 @@
     window._handoverLastV430 = null;
 
     function getPlayer() { return document.getElementById('audioPlayer'); }
+    // [FIX-HANDOVER-LEAD-V432] Запас по времени перед запланированным стартом. Сообщение с телефона (17.12.2026):
+    // mp3 на 1-й передаче всё ещё «дёргается», хотя на стенде стык ровный. Отличие телефона: звуковая карта
+    // забирает звук большими порциями (десятки–сотни мс), и звук просчитывается вперёд рывками. Если старт
+    // назначен ближе, чем длина такой порции, он может оказаться «в прошлом» — источник стартует с опозданием,
+    // и место уезжает на это опоздание. Поэтому запас теперь не меньше полутора порций (ctx.baseLatency).
+    function leadSec(minSec) {
+        var c = window.audioCtx, bl = (c && isFinite(c.baseLatency)) ? c.baseLatency : 0;
+        return Math.min(0.25, Math.max(minSec, bl * 1.5 + 0.01));
+    }
     function stubAudible() {
         var p = getPlayer();
         return Boolean(p && !p.paused && !p.ended && p.currentSrc && p.readyState >= 2);
@@ -267,7 +276,7 @@
         if (!audible) return null;
 
         var p = getPlayer();
-        var startWhen = Math.max(Number(when) || 0, now) + LEAD_SEC;
+        var startWhen = Math.max(Number(when) || 0, now) + leadSec(LEAD_SEC);
         var plan = { startWhen: startWhen, xf: XF_LOOSE, aligned: false, conf: 0, offset: offset, override: false };
         var sb = window.studioBuffer, nb = node.buffer;
         var isRev = Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));
@@ -275,12 +284,15 @@
         var sameTrackBuf = Boolean(sb && nb && nb.sampleRate === sb.sampleRate && Math.abs(nb.length - sb.length) <= 64 && nb.duration > 2);
         if (!isRev && sameTrackBuf && Math.abs(rate - 1) < 1e-6 && Math.abs((p.playbackRate || 1) - 1) < 1e-6) {
             var m = null;
+            var tLoc0 = (window.performance && performance.now) ? performance.now() : 0;
             try { m = locate(nb, p.currentTime); } catch (e) { m = null; }
+            plan.locMs = Math.round(((window.performance && performance.now) ? performance.now() : 0) - tLoc0);
+            plan.tapAgeMs = (m && m.exactRef) ? Math.round((ctx.currentTime - m.tRef) * 1000) : -1;
             // [FIX-HANDOVER-LATE-START-V431] Поиск места сам занимает время (на стенде 10–35 мс, на телефоне может
             // быть больше). Раньше момент переключения назначался ДО поиска и к запуску успевал пройти — память
             // стартовала с опозданием на эту величину (стенд: 504–1529 отсчётов). Назначаем его заново, после поиска.
             now = ctx.currentTime;
-            startWhen = Math.max(Number(when) || 0, now) + LEAD_SEC;
+            startWhen = Math.max(Number(when) || 0, now) + leadSec(LEAD_SEC);
             plan.startWhen = startWhen;
             if (m && m.conf >= 0.85) {
                 plan.offset = m.posSec + (startWhen - m.tRef);
@@ -394,7 +406,7 @@
         if (ls.track !== (window.currentPlayingTrack || '') || !wholeTrackNode(node)) return null;
         if (Math.abs(node.buffer.length - ls.len) > 64) return null;
         var now = ctx.currentTime;
-        var startWhen = Math.max(Number(when) || 0, now) + (softAlive ? 0.006 : 0.025);
+        var startWhen = Math.max(Number(when) || 0, now) + leadSec(softAlive ? 0.006 : 0.025);   // [FIX-HANDOVER-LEAD-V432]
         var predicted = ls.offset + (startWhen - ls.startWhen);
         window._restartWhyV431 = 'перемотка: ' + predicted.toFixed(4) + ' против ' + offset;
         if (!isFinite(predicted) || Math.abs(predicted - (Number(offset) || 0)) > 0.06) return null;          // это перемотка
@@ -402,6 +414,50 @@
         if (predicted >= node.buffer.duration - 0.1) return null;
         return { startWhen: startWhen, offset: predicted, oldNode: ls.node };
     }
+
+    // ---------- [FIX-HANDOVER-REPORT-V432] отчёт о стыке подсказкой на экране (для разбора на телефоне) ----------
+    // На стенде стык ровный, на телефоне — нет, а заглянуть внутрь телефона нельзя. Поэтому через 3 с после стыка
+    // показывается одна строка: чем найдено место, насколько уверенно, сколько длился поиск, какой был запас,
+    // частота и порция звуковой карты, сколько раз движок перезапускал звук за эти 3 с.
+    // Включается галочкой в настройках «Отчёт о стыке» (jenny_handover_report_v432); сейчас по умолчанию включена.
+    var REPORT_KEY = 'jenny_handover_report_v432';
+    function reportOn() { try { return localStorage.getItem(REPORT_KEY) !== '0'; } catch (e) { return false; } }
+    var reportTimer = null;
+    function scheduleReport() {
+        if (!reportOn() || reportTimer) return;
+        var startsBefore = startCount, trackAt = window.currentPlayingTrack || '';
+        reportTimer = setTimeout(function() {
+            reportTimer = null;
+            try {
+                var h = window._handoverLastV430, c = window.audioCtx;
+                if (!h || !c || h.restart || trackAt !== (window.currentPlayingTrack || '') || typeof window.showToast !== 'function') return;
+                var kind = h.aligned ? (h.exactRef ? 'датчик' : 'анализатор') : 'оценка';
+                window.showToast('🔧 стык: ' + kind + ' ' + h.conf + ' | поиск ' + h.locMs + 'мс | возраст ' + h.tapAgeMs + 'мс | запас ' + h.marginMs +
+                    'мс | ' + c.sampleRate + 'Гц порция ' + Math.round((c.baseLatency || 0) * 1000) + 'мс выход ' + Math.round((c.outputLatency || 0) * 1000) +
+                    'мс | запусков ' + (startCount - startsBefore) + ' | сдвиг ' + Math.round((h.offset - h.engineOffset) * 1000) + 'мс');
+            } catch (e) {}
+        }, 3000);
+    }
+    window.onToggleHandoverReportV432 = function(checked) {
+        try { localStorage.setItem(REPORT_KEY, checked ? '1' : '0'); } catch (e) {}
+    };
+    function ensureReportRow() {
+        var cb = document.getElementById('cfg_handoverReportV432');
+        if (cb) { cb.checked = reportOn(); return; }
+        var anchor = document.getElementById('row_preferWebApiV431') || document.getElementById('row_showYtSlotBtnV427') || document.getElementById('row_enableSpacesPluginV264');
+        if (!anchor || !anchor.parentElement) return;
+        var row = document.createElement('div');
+        row.className = 'setting-row';
+        row.id = 'row_handoverReportV432';
+        row.style.cssText = 'border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #8b949e;';
+        row.innerHTML = '<label class="toggle-label" style="color:#e6edf3; font-weight:bold;">' +
+            '<input type="checkbox" id="cfg_handoverReportV432" onchange="if(window.onToggleHandoverReportV432) window.onToggleHandoverReportV432(this.checked)"> ' +
+            '🔧 Отчёт о стыке (для отладки): через 3 с после перехода на игру из памяти показывать строку с цифрами</label>';
+        anchor.style.marginBottom = '10px';
+        anchor.insertAdjacentElement('afterend', row);
+        row.querySelector('input').checked = reportOn();
+    }
+    [900, 2600, 5600, 13000].forEach(function(ms) { setTimeout(function() { try { ensureReportRow(); } catch (e) {} }, ms); });
 
     // Плавный вход источника: между ним и его точкой подключения ставится регулятор громкости 0 → 1.
     function attachFadeGain(node, ctx, now, startWhen, xf, origConnect) {
@@ -420,7 +476,9 @@
         } catch (e) {}
     }
     // короткий журнал последних запусков (30 строк) — только для разбора на стенде/в отладчике
+    var startCount = 0;
     function logStart(kind, when, offset) {
+        startCount++;
         try {
             var L = window._startLogV431 || (window._startLogV431 = []);
             L.push([Math.round(window.audioCtx.currentTime * 44100), kind, Math.round(when * 44100), Math.round(offset * 44100)]);
@@ -570,13 +628,15 @@
                 };
                 window._handoverLastV430 = {
                     aligned: plan.aligned, conf: Math.round(plan.conf * 1000) / 1000, at: Math.round(plan.startWhen * 1000) / 1000,
-                    offset: Math.round(plan.offset * 100000) / 100000, engineOffset: offset, exactRef: Boolean(plan.exactRef), cont: Boolean(plan.cont), xfMs: plan.xf * 1000, stubSec: Math.round(getPlayer().currentTime * 1000) / 1000
+                    offset: Math.round(plan.offset * 100000) / 100000, engineOffset: offset, exactRef: Boolean(plan.exactRef), cont: Boolean(plan.cont), xfMs: plan.xf * 1000, stubSec: Math.round(getPlayer().currentTime * 1000) / 1000,
+                    locMs: plan.locMs, tapAgeMs: plan.tapAgeMs, marginMs: Math.round((plan.startWhen - ctx.currentTime) * 1000)
                 };
                 node._startKindV431 = (plan.cont ? 'эстафета-повтор' : 'эстафета') + (plan.aligned ? (plan.exactRef ? '/датчик' : '/анализатор') : '/оценка');
                 var res = (dur !== undefined)
                     ? guardedStart.call(this, plan.startWhen, plan.offset, dur)
                     : guardedStart.call(this, plan.startWhen, plan.offset);
                 if (plan.override) fixClockLater(node, plan.startWhen, plan.offset);
+                try { if (!plan.cont) scheduleReport(); } catch (e) {}
                 try { if (wholeTrackNode(node)) rememberStart(node, plan.startWhen, Number(plan.offset) || 0); } catch (e) {}
                 return res;
             };
@@ -612,6 +672,35 @@
         try { Object.keys(prevSetGearH).forEach(function(k) { gearWrapH[k] = prevSetGearH[k]; }); } catch (e) {}
         gearWrapH._v431Pos = true;
         window.setGearboxStateV66 = gearWrapH;
+    }
+
+    // ---------- [FIX-WEBGEAR-TIMER-V432] таймер стоял на 3-й/4-й передаче ----------
+    // Сообщение пользователя (17.12.2026): на Web API после перемотки «таймер стоит». Воспроизведено на стенде, в том
+    // числе без этого модуля: если трек уже распакован в память (начинал играть на 1-й/2-й), то на 3-й/4-й функция
+    // «где мы сейчас» отдаёт не место штатного проигрывателя, а застывшие «часы памяти» (последнее место, где
+    // играла память, либо точку перемотки). Теперь на 3-й/4-й место берётся у штатного проигрывателя — он там
+    // и играет. Свежая перемотка (первые 0,45 с) и ожидание куска длинного трека обрабатываются по-старому.
+    var prevTrueTime = window.getTruePlaybackTimeV74_2;
+    if (typeof prevTrueTime === 'function' && !prevTrueTime._v432Web) {
+        var trueTimeWrap = function() {
+            try {
+                var g = window.appConfig && window.appConfig.gearKeyV66;
+                if ((g === 'web-lock' || g === 'web-shift') && !window.isStudioPlaying && !window._xflacPreviewNodeV264
+                    && typeof window._WaitingForRamPieceAtSecV264 !== 'number'
+                    && !(window._pendingSeekTargetV75 && (performance.now() - window._pendingSeekTargetV75.ts < 450))) {
+                    var p = getPlayer();
+                    if (p && p.currentSrc && p.readyState >= 1 && !p.seeking && isFinite(p.currentTime)) {
+                        var clk = window._studioClockV74_1;
+                        if (clk && !clk.active && clk.trackName === (window.currentPlayingTrack || '')) clk.lastKnownSec = p.currentTime;
+                        return p.currentTime;
+                    }
+                }
+            } catch (e) {}
+            return prevTrueTime.apply(this, arguments);
+        };
+        try { Object.keys(prevTrueTime).forEach(function(k) { trueTimeWrap[k] = prevTrueTime[k]; }); } catch (e) {}
+        trueTimeWrap._v432Web = true;
+        window.getTruePlaybackTimeV74_2 = trueTimeWrap;
     }
 
     patchContext();
