@@ -167,6 +167,13 @@
     var st = document.createElement('style');
     st.id = 'jennyStyleHeaderV427';
     st.textContent = [
+        // [FIX-SEARCH-FILL-V428] Проверено в настоящем браузере 16.12.2026: убежавшая кнопка языка остаётся в ряду
+        // невидимой (opacity 0), но занимает 67 px, потому что правило '#searchRightSlotV235 #mainLangToggleBtn
+        // { display: inline-flex !important }' (ui_styles.js) сильнее и обычного display:none, и простого класса.
+        // Поэтому селектор здесь нарочно «тяжёлый» (два id + класс) — он должен перевесить то правило.
+        '#searchRightSlotV235 #mainLangToggleBtn.jenny-phantom-collapsed-v427,',
+        '.jenny-search-wrap-v73 #searchRightSlotV235.jenny-phantom-collapsed-v427,',
+        '.jenny-search-wrap-v73 #searchRightSlotV235 .jenny-phantom-collapsed-v427,',
         '.jenny-phantom-collapsed-v427 { display: none !important; }',
         'body.jenny-yt-slot-off-v427 #jennyYtSearchSlotBtnV259,',
         'body.jenny-yt-slot-off-v427 #jennyYtDownloadsDropdownV259 { display: none !important; }'
