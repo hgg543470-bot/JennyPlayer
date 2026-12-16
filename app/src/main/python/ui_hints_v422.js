@@ -200,6 +200,20 @@
 
     var UNSUPPORTED_RX = /\.(xflac|wv|ape|alac)$/i;
     var pendingTimer = null;
+    var resumeSnap = null;   // [FIX-WEBGEAR-RESUME-V429] { sec, playing, track } на момент включения 3-й/4-й
+
+    function takeResumeSnap() {
+        var name = String(window.currentPlayingTrack || '');
+        if (!name || !UNSUPPORTED_RX.test(name) || isWebGear(curGear())) return;   // снимок только с рабочей передачи
+        var sec = (typeof window.getTruePlaybackTimeV74_2 === 'function') ? window.getTruePlaybackTimeV74_2() : NaN;
+        resumeSnap = {
+            sec: sec,
+            track: name,
+            playing: !window._userPausedV75_2 && Boolean(
+                window.isStudioPlaying || typeof window._WaitingForRamPieceAtSecV264 === 'number' || window._resumeWhenRamPieceReadyV420
+            )
+        };
+    }
 
     // Старые модули по таймеру проверяют свои метки на функции (например playTrack._v245Hooked) и, не найдя,
     // оборачивают её повторно. Поэтому обёртка наследует все метки прежней функции.
@@ -215,9 +229,25 @@
     function doBounce(trackName, fromGear) {
         var ext = (String(trackName || '').match(/\.([a-z0-9]+)$/i) || ['', ''])[1].toUpperCase();
         var num = (fromGear === 'web-shift') ? '4' : '3';
+        // [FIX-WEBGEAR-RESUME-V429] Замечание пользователя (16.12.2026): после отскока музыка замолкала, и это
+        // выглядело как сбой, а не как задуманное поведение. Причина: 3-я/4-я останавливает игру из памяти, а при
+        // возврате на 1-ю движок видел «никто не играет» и сам не запускался. Теперь место и признак «играло»
+        // запоминаются в момент включения 3-й/4-й (resumeSnap), и после отскока трек продолжается с того же места.
+        var snap = resumeSnap;
+        resumeSnap = null;
+        var canResume = Boolean(snap && snap.playing && snap.track === String(window.currentPlayingTrack || '') && !window._userPausedV75_2);
+        var prevFlag = window._resumingFromUserPlayV232;
+        if (canResume) window._resumingFromUserPlayV232 = true;
         try {
             if (typeof window.setGearboxStateV66 === 'function') window.setGearboxStateV66('jbuf-lock');
-        } catch (e) {}
+            if (snap && snap.track === String(window.currentPlayingTrack || '') && isFinite(snap.sec)) {
+                if (typeof window.seekDeckAToExactSecondV371 === 'function') window.seekDeckAToExactSecondV371(snap.sec);
+                if (canResume && typeof window.syncMasterPlaybackEngineV59 === 'function') window.syncMasterPlaybackEngineV59(false);
+            }
+        } catch (e) {
+        } finally {
+            if (canResume) window._resumingFromUserPlayV232 = prevFlag;
+        }
         try { if (typeof navigator.vibrate === 'function') navigator.vibrate([18, 40, 18]); } catch (e) {}
         if (typeof window.showToast === 'function') {
             window.showToast(tr(
@@ -251,6 +281,7 @@
     var prevSetGear = window.setGearboxStateV66;
     if (typeof prevSetGear === 'function') {
         window.setGearboxStateV66 = function(gearKey) {
+            try { if (isWebGear(gearKey)) takeResumeSnap(); } catch (e) {}   // [FIX-WEBGEAR-RESUME-V429] до остановки звука
             var res = prevSetGear.apply(this, arguments);
             try { if (isWebGear(gearKey)) window.bounceWebGearIfUnsupportedV422(null, 480); } catch (e) {}
             return res;

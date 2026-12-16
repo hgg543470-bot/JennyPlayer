@@ -436,6 +436,22 @@ public class MainActivity extends AppCompatActivity {
         hintLp.setMargins(dpV423(8), dpV423(3), dpV423(8), dpV423(3));
         topHintBoxV423.addView(topHintTextV423, hintLp);
 
+        // [FIX-TOP-HINT-PAGES-V429] Новая карточка подсказки (старый topHintTextV423 оставлен как запасной).
+        // Просьба пользователя (16.12.2026): подсказка занимала около 40% ширины верхней зоны (её прижимало к одной
+        // стороне от выреза камеры) и половина текста не помещалась. Теперь карточка на всю ширину зоны, шрифт
+        // мельче, узкий и моноширинный, текст обтекает вырез камеры с двух сторон, а длинный текст делится на
+        // страницы: листать свайпом влево/вправо или тапом.
+        topHintPagesV429 = new PagedHintViewV429(this);
+        topHintPagesV429.setVisibility(View.INVISIBLE);
+        topHintPagesV429.onClose = () -> hideTopHintV423();
+        topHintPagesV429.onInteract = () -> rearmTopHintTimerV429();
+        topHintPagesV429.onPagesKnown = () -> rearmTopHintTimerV429();
+        android.widget.FrameLayout.LayoutParams pagesLp = new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+        pagesLp.setMargins(dpV423(5), dpV423(2), dpV423(5), dpV423(2));
+        topHintBoxV423.addView(topHintPagesV429, pagesLp);
+
         navBarV423 = new android.widget.LinearLayout(this);
         navBarV423.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         navBarV423.setBackgroundColor(0xFF000000);
@@ -537,6 +553,10 @@ public class MainActivity extends AppCompatActivity {
                 if ("ok".equals(kind)) color = 0xFF3FB950;
                 else if ("warn".equals(kind)) color = 0xFFF85149;
                 else if ("wait".equals(kind)) color = 0xFFE3B341;
+                if (topHintPagesV429 != null) {   // [FIX-TOP-HINT-PAGES-V429] новая карточка на всю ширину
+                    showTopHintPagedV429(text, color, ms);
+                    return;
+                }
                 android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(
                         android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                         new int[] { 0xFF202633, 0xFF10141B });
@@ -574,7 +594,287 @@ public class MainActivity extends AppCompatActivity {
         showTopHintV423(text, kind, ms);
     }
 
+    // === BEGIN [FIX-TOP-HINT-PAGES-V429] карточка подсказки на всю ширину верхней зоны, со страницами ===
+    private PagedHintViewV429 topHintPagesV429;
+    private int topHintBaseMsV429 = 6000;
+
+    // Вырезы камеры, попадающие в верхнюю зону (в координатах экрана).
+    private java.util.ArrayList<android.graphics.Rect> collectTopCutoutsV429() {
+        java.util.ArrayList<android.graphics.Rect> out = new java.util.ArrayList<>();
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return out;
+            android.view.WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
+            android.view.DisplayCutout dc = (wi != null) ? wi.getDisplayCutout() : null;
+            if (dc == null) return out;
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            for (android.graphics.Rect r : dc.getBoundingRects()) {
+                if (r.top > zoneTopPxV423 || r.width() >= screenW * 0.8f || r.width() <= 0) continue;
+                out.add(new android.graphics.Rect(r));
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private void showTopHintPagedV429(String text, int color, int ms) {
+        topHintBaseMsV429 = Math.max(3000, Math.min(15000, ms));
+        if (topHintTextV423 != null && topHintTextV423.getVisibility() == View.VISIBLE) {
+            topHintTextV423.setVisibility(View.GONE);
+        }
+        topHintPagesV429.setCutoutsV429(collectTopCutoutsV429());
+        topHintPagesV429.setHintV429(text == null ? "" : text, color);
+        topHintPagesV429.animate().cancel();
+        if (topHintPagesV429.getVisibility() != View.VISIBLE) {
+            topHintPagesV429.setAlpha(0f);
+            topHintPagesV429.setVisibility(View.VISIBLE);
+        }
+        topHintPagesV429.animate().alpha(1f).setDuration(200L).start();
+        rearmTopHintTimerV429();
+    }
+
+    // Время показа: обычное на каждую страницу (длинная подсказка висит дольше); листание продлевает показ.
+    private void rearmTopHintTimerV429() {
+        try {
+            if (topHintPagesV429 == null || topHintPagesV429.getVisibility() != View.VISIBLE) return;
+            topHintPagesV429.removeCallbacks(hideTopHintRunnableV423);
+            int pages = Math.max(1, Math.min(6, topHintPagesV429.getPageCountV429()));
+            topHintPagesV429.postDelayed(hideTopHintRunnableV423, Math.min(30000L, (long) topHintBaseMsV429 * pages));
+        } catch (Throwable ignored) {}
+    }
+
+    private static final class HintSegV429 {
+        float x, y; int line; String s;
+    }
+
+    private static class PagedHintViewV429 extends View {
+        Runnable onClose, onInteract, onPagesKnown;
+        private final android.text.TextPaint paint = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.text.TextPaint markPaint = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.drawable.GradientDrawable bg;
+        private final float d;
+        private String text = "";
+        private int accent = 0xFF7341BE;
+        private java.util.ArrayList<android.graphics.Rect> cutouts = new java.util.ArrayList<>();
+        private final java.util.ArrayList<java.util.ArrayList<HintSegV429>> pages = new java.util.ArrayList<>();
+        private int page = 0;
+        private float downX = 0f;
+        private boolean dirty = true;
+        private float lastBaseline = 0f;
+        private int knownPages = -1;
+
+        PagedHintViewV429(android.content.Context c) {
+            super(c);
+            d = c.getResources().getDisplayMetrics().density;
+            float sp = c.getResources().getDisplayMetrics().scaledDensity;
+            // Узкий моноширинный шрифт: системный моноширинный, сжатый по ширине (отдельный файл шрифта не нужен).
+            paint.setTypeface(android.graphics.Typeface.MONOSPACE);
+            paint.setTextSize(10.5f * sp);
+            paint.setTextScaleX(0.82f);
+            paint.setColor(0xFFE6EDF3);
+            markPaint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD));
+            markPaint.setTextSize(9.5f * sp);
+            markPaint.setTextScaleX(0.82f);
+            bg = new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[] { 0xFF202633, 0xFF10141B });
+            bg.setCornerRadius(9f * d);
+            bg.setStroke(Math.max(2, (int) (1.2f * d)), accent);
+            setBackground(bg);
+        }
+
+        void setCutoutsV429(java.util.ArrayList<android.graphics.Rect> list) {
+            cutouts = (list != null) ? list : new java.util.ArrayList<android.graphics.Rect>();
+            dirty = true;
+        }
+
+        void setHintV429(String t, int color) {
+            text = (t == null ? "" : t).replace('\n', ' ').trim();
+            accent = color;
+            bg.setStroke(Math.max(2, (int) (1.2f * d)), color);
+            page = 0;
+            dirty = true;
+            knownPages = -1;
+            if (getWidth() > 0 && getHeight() > 0) layoutPagesV429();
+            invalidate();
+        }
+
+        int getPageCountV429() {
+            return Math.max(1, pages.size());
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            dirty = true;
+            invalidate();
+        }
+
+        private void layoutPagesV429() {
+            dirty = false;
+            pages.clear();
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) { dirty = true; return; }
+            if (text.length() == 0) return;
+            android.graphics.Paint.FontMetrics fm = paint.getFontMetrics();
+            float lineH = (fm.descent - fm.ascent) * 1.06f;
+            float padY = 3f * d;
+            int maxLines = Math.max(1, (int) Math.floor((h - 2f * padY) / lineH));
+            fillV429(maxLines, 0f, fm, lineH);
+            if (pages.size() == 1) {
+                // Короткий текст: ставим его по центру высоты (занимаем только нужное число строк).
+                int used = 0;
+                for (HintSegV429 sg : pages.get(0)) used = Math.max(used, sg.line + 1);
+                if (used > 0 && used < maxLines) {
+                    java.util.ArrayList<java.util.ArrayList<HintSegV429>> keep = new java.util.ArrayList<>(pages);
+                    float keepBase = lastBaseline;
+                    fillV429(used, 0f, fm, lineH);
+                    if (pages.size() != 1) { pages.clear(); pages.addAll(keep); lastBaseline = keepBase; }
+                }
+            } else if (pages.size() > 1) {
+                // Несколько страниц: в конце последней строки оставляем место под отметку «2/5 ›».
+                fillV429(maxLines, markPaint.measureText(" 99/99 >") + 4f * d, fm, lineH);
+            }
+            if (page >= pages.size()) page = Math.max(0, pages.size() - 1);
+            if (knownPages != pages.size()) {
+                knownPages = pages.size();
+                if (onPagesKnown != null) post(onPagesKnown);
+            }
+        }
+
+        // Раскладывает текст по «ячейкам»: строка целиком или две половины по сторонам от выреза камеры.
+        private void fillV429(int lines, float reserveRight, android.graphics.Paint.FontMetrics fm, float lineH) {
+            pages.clear();
+            int w = getWidth(), h = getHeight();
+            float padX = 10f * d;
+            float minSeg = 36f * d;
+            int[] loc = new int[2];
+            try { getLocationOnScreen(loc); } catch (Throwable ignored) {}
+            java.util.ArrayList<float[]> slots = new java.util.ArrayList<>();   // {x0, x1, baseline, line}
+            float top0 = (h - lines * lineH) / 2f;
+            for (int i = 0; i < lines; i++) {
+                float top = top0 + i * lineH, bottom = top + lineH;
+                float base = top + (lineH - (fm.descent - fm.ascent)) / 2f - fm.ascent;
+                java.util.ArrayList<float[]> segs = new java.util.ArrayList<>();
+                segs.add(new float[] { padX, w - padX });
+                for (android.graphics.Rect c : cutouts) {
+                    float cx0 = c.left - loc[0] - 5f * d, cx1 = c.right - loc[0] + 5f * d;
+                    float cy0 = c.top - loc[1], cy1 = c.bottom - loc[1];
+                    if (cy1 <= top + 1f || cy0 >= bottom - 1f) continue;
+                    java.util.ArrayList<float[]> next = new java.util.ArrayList<>();
+                    for (float[] sg : segs) {
+                        if (cx1 <= sg[0] || cx0 >= sg[1]) { next.add(sg); continue; }
+                        if (cx0 - sg[0] >= minSeg) next.add(new float[] { sg[0], cx0 });
+                        if (sg[1] - cx1 >= minSeg) next.add(new float[] { cx1, sg[1] });
+                    }
+                    segs = next;
+                }
+                if (i == lines - 1 && reserveRight > 0f && !segs.isEmpty()) {
+                    float[] lastSg = segs.get(segs.size() - 1);
+                    if (lastSg[1] - reserveRight - lastSg[0] >= minSeg) lastSg[1] -= reserveRight;
+                }
+                for (float[] sg : segs) slots.add(new float[] { sg[0], sg[1], base, i });
+                if (i == lines - 1) lastBaseline = base;
+            }
+            if (slots.isEmpty()) {
+                // вырез закрыл всё — раскладываем как будто его нет (лучше частично под вырезом, чем пусто)
+                for (int i = 0; i < lines; i++) {
+                    float top = top0 + i * lineH;
+                    slots.add(new float[] { padX, w - padX, top + (lineH - (fm.descent - fm.ascent)) / 2f - fm.ascent, i });
+                }
+            }
+            String[] words = text.split("\\s+");
+            int idx = 0;
+            while (idx < words.length && pages.size() < 12) {
+                java.util.ArrayList<HintSegV429> pg = new java.util.ArrayList<>();
+                for (float[] sl : slots) {
+                    if (idx >= words.length) break;
+                    float slotW = sl[1] - sl[0];
+                    String cur = "";
+                    while (idx < words.length) {
+                        String cand = (cur.length() == 0) ? words[idx] : (cur + " " + words[idx]);
+                        if (paint.measureText(cand) <= slotW) {
+                            cur = cand;
+                            idx++;
+                        } else if (cur.length() == 0) {
+                            // слово длиннее ячейки — режем по буквам
+                            int n = paint.breakText(words[idx], true, slotW, null);
+                            if (n <= 0) n = 1;
+                            n = Math.min(n, words[idx].length());
+                            cur = words[idx].substring(0, n);
+                            words[idx] = words[idx].substring(n);
+                            if (words[idx].length() == 0) idx++;
+                            break;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (cur.length() > 0) {
+                        HintSegV429 sg = new HintSegV429();
+                        sg.x = sl[0]; sg.y = sl[2]; sg.line = (int) sl[3]; sg.s = cur;
+                        pg.add(sg);
+                    }
+                }
+                if (pg.isEmpty()) break;
+                pages.add(pg);
+            }
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            if (dirty) layoutPagesV429();
+            if (pages.isEmpty()) return;
+            if (page >= pages.size()) page = pages.size() - 1;
+            for (HintSegV429 sg : pages.get(page)) {
+                canvas.drawText(sg.s, sg.x, sg.y, paint);
+            }
+            if (pages.size() > 1) {
+                String m = (page + 1) + "/" + pages.size() + (page < pages.size() - 1 ? " >" : " <");
+                markPaint.setColor(accent);
+                canvas.drawText(m, getWidth() - 10f * d - markPaint.measureText(m), lastBaseline, markPaint);
+            }
+        }
+
+        private void goPageV429(int np) {
+            np = Math.max(0, Math.min(pages.size() - 1, np));
+            if (np != page) {
+                page = np;
+                setAlpha(0.35f);
+                animate().alpha(1f).setDuration(160L).start();
+                invalidate();
+            }
+            if (onInteract != null) onInteract.run();
+        }
+
+        @Override public boolean onTouchEvent(android.view.MotionEvent e) {
+            int act = e.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                downX = e.getX();
+                return true;
+            }
+            if (act == android.view.MotionEvent.ACTION_UP) {
+                float dx = e.getX() - downX;
+                if (Math.abs(dx) > 24f * d) {
+                    // свайп влево — следующая страница, вправо — предыдущая
+                    if (pages.size() > 1) goPageV429(page + (dx < 0 ? 1 : -1));
+                } else if (pages.size() > 1 && page < pages.size() - 1) {
+                    goPageV429(page + 1);          // тап: дальше; на последней странице тап закрывает
+                } else if (onClose != null) {
+                    onClose.run();
+                }
+                return true;
+            }
+            return true;
+        }
+    }
+    // === END [FIX-TOP-HINT-PAGES-V429] ===
+
     private void hideTopHintV423() {
+        try {
+            if (topHintPagesV429 != null && topHintPagesV429.getVisibility() == View.VISIBLE) {   // [FIX-TOP-HINT-PAGES-V429]
+                topHintPagesV429.removeCallbacks(hideTopHintRunnableV423);
+                topHintPagesV429.animate().cancel();
+                topHintPagesV429.animate().alpha(0f).setDuration(220L)
+                        .withEndAction(() -> topHintPagesV429.setVisibility(View.INVISIBLE)).start();
+            }
+        } catch (Throwable ignored) {}
         try {
             if (topHintTextV423 == null || topHintTextV423.getVisibility() != View.VISIBLE) return;
             topHintTextV423.removeCallbacks(hideTopHintRunnableV423);
