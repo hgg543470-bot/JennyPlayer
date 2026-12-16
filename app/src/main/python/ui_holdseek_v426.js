@@ -104,6 +104,25 @@
         }
     };
 
+    // [FIX-HANDOVER-LEVEL-V433] Плавный «въезд» громкости: общий выход сразу ставится на startGain и за sec секунд
+    // плавно возвращается к 1.0 (см. ui_transport.js, переход на распакованный трек). Расписание — на звуковых часах.
+    window.jennyOutputGlideV433 = function(startGain, sec) {
+        var node = ensureMuteNode();
+        if (!node || !window.audioCtx) return false;
+        try {
+            var g0 = Math.max(0.2, Math.min(5.0, Number(startGain) || 1.0));
+            if (Math.abs(g0 - 1.0) < 0.03) return false;          // разницы на слух нет — ничего не трогаем
+            var now = window.audioCtx.currentTime, g = node.gain;
+            g.cancelScheduledValues(0);
+            g.setValueAtTime(g0, now);
+            g.exponentialRampToValueAtTime(1.0, now + Math.max(0.05, sec || 1.0));
+            return true;
+        } catch (e) {
+            try { node.gain.value = 1.0; } catch (e2) {}
+            return false;
+        }
+    };
+
     // ---------- Дека А ----------
     function deckAIsReverse() {
         return Boolean(window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed));

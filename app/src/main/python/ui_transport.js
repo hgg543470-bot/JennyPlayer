@@ -1949,10 +1949,20 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 return;
             }
 
+            // [FIX-HANDOVER-SILENCE-V433] «Затык» при переходе с нераспакованного трека на распакованный (жалоба
+            // пользователя, 17.12.2026). Причина найдена замером на самом выходе звуковой цепи: вызов
+            // buildAudioGraph(false) в этом месте плавно глушит общий выход и снимает глушение таймером через 8 мс,
+            // но сразу за ним идёт тяжёлая работа (подготовка копии трека задом наперёд) — таймер не успевает
+            // сработать, и выход молчит до самого запуска памяти: 0,95 с на стенде, 11 с при процессоре, замедленном
+            // вчетверо. Вызова не было в стабильной stable-v1.2.0 — он появился в коммите cbf5423 (17.11.2026).
+            // К тому же здесь он пересобирал цепь под ПРОШЛЫЙ трек: window.studioBuffer ещё не заменён.
+            // Теперь пересборка делается ниже, сразу после назначения нового трека, без глушения выхода — так же,
+            // как в остальных версиях этой функции (строки рядом с «window.studioBuffer = decodedBuffer»).
+            var needGraphRebuildV433 = false, autoGainV433 = 1.0;
             if (window.appConfig && window.appConfig.opt_autoRms && typeof window.computeBufferAutoGain === 'function') {
-                window.computeBufferAutoGain(decodedBuffer, window.appConfig.val_autoRms);
+                autoGainV433 = window.computeBufferAutoGain(decodedBuffer, window.appConfig.val_autoRms);
                 if (typeof window.buildAudioGraph === 'function') {
-                    window.buildAudioGraph(false);
+                    needGraphRebuildV433 = true;      // было: window.buildAudioGraph(false);
                 }
             }
             if (typeof window.loadTrackReversibleDataV67 === 'function') {
@@ -1978,6 +1988,17 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             window.stopXflacPreviewNodeV264(true);
 
             window.studioBuffer = decodedBuffer;
+            if (needGraphRebuildV433 && !window._skipHandoverRebuildV433) {   // [FIX-HANDOVER-SILENCE-V433]
+                try { window.buildAudioGraph(true); } catch (eG) {}
+                // [FIX-HANDOVER-LEVEL-V433] Нераспакованный трек играет без авто-громкости, распакованный — с ней, и в
+                // момент перехода громкость менялась ступенькой (стенд: в 2,5 раза на тихом треке). Теперь общий выход на
+                // миг ставится на обратную величину и за 1,2 с плавно возвращается к норме: авто-громкость «въезжает».
+                try {
+                    if (typeof window.jennyOutputGlideV433 === 'function' && isFinite(autoGainV433) && autoGainV433 > 0) {
+                        window.jennyOutputGlideV433(1 / autoGainV433, 1.2);
+                    }
+                } catch (eGl) {}
+            }
             if (handoffSec >= decodedBuffer.duration) handoffSec = 0;
             window._studioClockV74_1 = {
                 active: true,
