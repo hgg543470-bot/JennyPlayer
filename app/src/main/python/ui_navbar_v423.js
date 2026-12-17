@@ -579,6 +579,14 @@
         reportCount();
     };
 
+    // [FIX-AUTOLOAD-PINNED-V445] Вход для ui_autoload_v445.js (автозагрузка прикреплённых модулей при запуске):
+    // отправить одно конкретное окно в фон тем же путём, что и кнопка «назад» (окно остаётся в списке).
+    // Раньше наружу был выведен только вход «свернуть всё» (home), а он прятал бы и окна, открытые человеком.
+    window.jennyNavSendToBackgroundV445 = function(el) {
+        try { if (el && el.isConnected && isShown(el)) backOutOfWindow(el); } catch (e) {}
+        reportCount();
+    };
+
     // Число на значке списка: обновляем нечасто и только когда оно изменилось
     setInterval(function() { ensureBackgroundButtons(); hideWindowCrosses(); dropSupersededHidden(); reportCount(); }, 1500);   // [FIX-NAV-SWIPE-CLOSE-V439]
 })();
