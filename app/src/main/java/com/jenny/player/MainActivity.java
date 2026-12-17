@@ -53,6 +53,11 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_OVERLAY_PERM = 44;
     // === BEGIN JENNY_V238_DIRECT_MEDIA_FIELDS ===
     private static final AtomicLong directMediaHitsV238 = new AtomicLong(0L);
+    // [FIX-DIRECT-MEDIA-SWITCH-V434] Выключатель «прямой отдачи с диска» (перехват /api/media/ ниже). На телефоне
+    // 3-я/4-я передача (Web API) молчит после перемотки, а opus не играет вовсе, хотя на стенде без этого
+    // перехватчика и Python-сервер, и страница работают исправно. Чтобы проверить перехватчик на устройстве,
+    // он теперь выключается галочкой в настройках: при false запросы уходят в Python-сервер, как на стенде.
+    private static volatile boolean directMediaEnabledV434 = true;
     private static volatile long cachedPresetMtimeV238 = -1L;
     private static volatile List<String> cachedLookupDirsV238 = null;
     private static final Object presetCacheLockV238 = new Object();
@@ -1763,6 +1768,12 @@ public class MainActivity extends AppCompatActivity {
         // Возвращает false, если верхней зоны сейчас нет (альбомная ориентация, оверлей) — тогда страница
         // показывает подсказку сама, по-старому.
         @JavascriptInterface
+        public boolean setDirectMediaEnabledV434(boolean enabled) {   // [FIX-DIRECT-MEDIA-SWITCH-V434]
+            directMediaEnabledV434 = enabled;
+            return true;
+        }
+
+        @JavascriptInterface
         public boolean showTopHintV423(String text, String kind, int ms) {
             if (!zoneHintAvailableV423) return false;
             showTopHintV423Bridge(text, kind, ms);
@@ -2805,6 +2816,9 @@ public class MainActivity extends AppCompatActivity {
             }
             String encPath = uri.getEncodedPath();
             if (encPath == null || !encPath.startsWith("/api/media/") || encPath.length() <= 11) {
+                return null;
+            }
+            if (!directMediaEnabledV434) {   // [FIX-DIRECT-MEDIA-SWITCH-V434] отдаёт Python-сервер
                 return null;
             }
             String method = request.getMethod();

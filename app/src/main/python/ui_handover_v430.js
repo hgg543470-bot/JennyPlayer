@@ -703,6 +703,89 @@
         window.getTruePlaybackTimeV74_2 = trueTimeWrap;
     }
 
+    // ---------- [FIX-DIRECT-MEDIA-SWITCH-V434] выключатель «прямой отдачи с диска» + отчёт о сбое Web API ----------
+    // Сообщение пользователя (17.12.2026): на 3-й/4-й передаче после перемотки тишина и стоит таймер, opus не
+    // играет вовсе. На стенде (страница + Python-сервер, без Java-перехватчика) всё это работает, в том числе
+    // перемотка пальцем. Единственный слой, которого на стенде нет, — перехват /api/media/ в MainActivity.java.
+    // 1) Галочка в настройках выключает перехват (jenny_direct_media_v434, по умолчанию включён, как было).
+    // 2) Если штатный проигрыватель выдал ошибку или после перемотки не заиграл за 3 с — одна строка-подсказка
+    //    с тем, что он сам сообщает о причине. Слушатели событий стоят на <audio> постоянно, но ничего не делают,
+    //    пока нет ошибки/перемотки; таймер заводится только на 3 с после перемотки.
+    var DIRECT_KEY = 'jenny_direct_media_v434';
+    function directOn() { try { return localStorage.getItem(DIRECT_KEY) !== '0'; } catch (e) { return true; } }
+    function applyDirect() {
+        try {
+            if (window.AndroidBridge && typeof window.AndroidBridge.setDirectMediaEnabledV434 === 'function') {
+                window.AndroidBridge.setDirectMediaEnabledV434(directOn());
+            }
+        } catch (e) {}
+    }
+    window.onToggleDirectMediaV434 = function(checked, ev) {
+        try { localStorage.setItem(DIRECT_KEY, checked ? '1' : '0'); } catch (e) {}
+        applyDirect();
+        if (typeof window.showToast === 'function') {
+            window.showToast(checked ? '💽 Звук проигрывателю отдаётся напрямую с диска (как было). Подействует со следующего трека'
+                                     : '💽 Звук проигрывателю отдаёт Python-сервер. Подействует со следующего трека', ev);
+        }
+    };
+    function ensureDirectRow() {
+        var cb = document.getElementById('cfg_directMediaV434');
+        if (cb) { cb.checked = directOn(); return; }
+        var anchor = document.getElementById('row_handoverReportV432') || document.getElementById('row_preferWebApiV431')
+            || document.getElementById('row_showYtSlotBtnV427') || document.getElementById('row_enableSpacesPluginV264');
+        if (!anchor || !anchor.parentElement) return;
+        var row = document.createElement('div');
+        row.className = 'setting-row';
+        row.id = 'row_directMediaV434';
+        row.style.cssText = 'border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #8b949e;';
+        row.innerHTML = '<label class="toggle-label" style="color:#e6edf3; font-weight:bold;">' +
+            '<input type="checkbox" id="cfg_directMediaV434" onchange="if(window.onToggleDirectMediaV434) window.onToggleDirectMediaV434(this.checked, event)"> ' +
+            '💽 Отдавать звук проигрывателю напрямую с диска (выключите для проверки Web API: тогда отдаёт Python-сервер)</label>';
+        anchor.style.marginBottom = '10px';
+        anchor.insertAdjacentElement('afterend', row);
+        row.querySelector('input').checked = directOn();
+    }
+    applyDirect();
+    [1000, 2800, 5800, 13200].forEach(function(ms) { setTimeout(function() { try { applyDirect(); ensureDirectRow(); } catch (e) {} }, ms); });
+
+    function rangesText(r) {
+        var out = [];
+        try { for (var i = 0; i < r.length && i < 3; i++) out.push(Math.round(r.start(i)) + '–' + Math.round(r.end(i))); } catch (e) {}
+        return out.join(',') || 'нет';
+    }
+    function webReport(why) {
+        try {
+            if (!reportOn() || typeof window.showToast !== 'function') return;
+            var p = getPlayer();
+            if (!p) return;
+            var err = p.error ? (p.error.code + ' ' + String(p.error.message || '').slice(0, 90)) : 'нет';
+            var ext = String(window.currentPlayingTrack || '').split('.').pop();
+            window.showToast('🔧 WebAPI ' + why + ' .' + ext + ' | ошибка: ' + err + ' | готов ' + p.readyState + ' сеть ' + p.networkState +
+                ' | место ' + Math.round(p.currentTime) + ' из ' + Math.round(p.duration || 0) + ' | можно мотать: ' + rangesText(p.seekable) +
+                ' | загружено: ' + rangesText(p.buffered) + ' | пауза ' + (p.paused ? 'да' : 'нет') + ' | диск ' + (directOn() ? 'да' : 'нет') +
+                ' | ' + String(p.currentSrc || '').slice(0, 12));
+        } catch (e) {}
+    }
+    var seekWatch = null;
+    function bindWebReport() {
+        var p = getPlayer();
+        if (!p || p._webReportV434) return;
+        p._webReportV434 = true;
+        p.addEventListener('error', function() { webReport('ошибка'); });
+        p.addEventListener('seeking', function() {
+            if (seekWatch) clearTimeout(seekWatch);
+            var g = window.appConfig && window.appConfig.gearKeyV66;
+            if (g !== 'web-lock' && g !== 'web-shift') return;
+            var t0 = p.currentTime;
+            seekWatch = setTimeout(function() {
+                seekWatch = null;
+                if (!p.paused && !p.ended && (p.seeking || p.readyState < 3 || Math.abs(p.currentTime - t0) < 0.3)) webReport('перемотка зависла');
+            }, 3000);
+        });
+    }
+    try { bindWebReport(); } catch (e) {}
+    [1200, 4000].forEach(function(ms) { setTimeout(function() { try { bindWebReport(); } catch (e) {} }, ms); });
+
     patchContext();
     [150, 600, 2000].forEach(function(ms) { setTimeout(patchContext, ms); });
     // «Кран» должен стоять ДО первого запуска трека (иначе первое глушение пройдёт по-старому). Звуковая цепь
