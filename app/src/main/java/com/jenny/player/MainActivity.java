@@ -1831,6 +1831,17 @@ public class MainActivity extends AppCompatActivity {
         }
         // === END [FIX-SYSTEM-ZONES-V423] ===
 
+        // [FIX-NAV-RAM-V439] Сколько памяти занимает само приложение (вместе с встроенным Python), в килобайтах.
+        // Показывается в шапке списка окон мини-бара (ui_navbar_v423.js), запрашивается раз в 10 секунд.
+        @JavascriptInterface
+        public long getAppMemoryKbV439() {
+            try {
+                return android.os.Debug.getPss();
+            } catch (Throwable e) {
+                return 0L;
+            }
+        }
+
         // === BEGIN JENNY_V238_JNI_BRIDGE_METHODS ===
         @JavascriptInterface
         public String getFoldersFastJson() {
