@@ -835,4 +835,143 @@
         wrappedInit._v430 = true;
         window.initAudio = wrappedInit;
     }
+
+    // ---------- [FIX-GEAR-LOAD-RAM-V438] с 3-й/4-й на 1-ю/2-ю/R: трек догружается в память сразу ----------
+    // Сообщение пользователя (17.12.2026): «не переключает мгновенно. если с 3й воткнуть 1 и вкл обратное воспр
+    // ничего не происходит, так как буфера нет и не будет, пока не щёлкнешь след. песню».
+    // Причина: трек, запущенный на 3-й/4-й, в память не распаковывается вообще (playTrack выходит сразу после
+    // запуска штатного проигрывателя), а функция «догрузить по требованию» ensureStudioBufferLoadedV61
+    // (ui_hose.js) позже перекрыта пустышкой в ui_reverse.js. Поэтому после включения 1-й/2-й/R играть из памяти
+    // было нечего до следующей песни. Здесь при включении такой передачи трек распаковывается тем же способом,
+    // что и при обычном запуске (те же шаги, что в playTrack в ui_transport.js), и штатный проигрыватель
+    // бесшовно передаёт эстафету памяти. Счётчик прослушиваний при этом не трогается, песня не перезапускается.
+    // Очень длинные треки (больше 15 минут или 95 МБ) и .xflac/.wv/.ape/.alac грузятся кусками только через
+    // playTrack — для них трек перезапускается и возвращается на то же место.
+    var gearLoadBusyV438 = null;     // имя трека, который сейчас догружается
+    function isRamGearNowV438() { return Boolean(!window.appConfig || window.appConfig.studioMode !== false); }
+    function titleSetV438(txt) { try { var t = document.getElementById('nowPlaying'); if (t) t.innerText = txt; } catch (e) {} }
+
+    function gearLoadFallbackV438(name, pos) {
+        // перезапуск через штатный playTrack с возвратом на место
+        var p = getPlayer();
+        if (!p || p.paused || window._userPausedV75_2) return;      // на паузе не трогаем: запуск включил бы звук
+        try { if (typeof window.jennyOutputDipV431 === 'function') window.jennyOutputDipV431(0.02, 0.05, 0.2); } catch (e) {}
+        try { window.playTrack(name); } catch (e) { return; }
+        var t0 = Date.now();
+        var timer = setInterval(function() {
+            if (String(window.currentPlayingTrack || '') !== name || Date.now() - t0 > 25000) { clearInterval(timer); return; }
+            if (!window.studioBuffer) return;
+            clearInterval(timer);
+            try {
+                var want = pos + (Date.now() - t0) / 1000 * (Number(p.playbackRate) || 1);
+                if (typeof window.seekDeckAToExactSecondV371 === 'function' && want < (window.studioBuffer.duration || 0) - 1) {
+                    window.seekDeckAToExactSecondV371(want);
+                }
+            } catch (e) {}
+        }, 120);
+    }
+
+    async function gearLoadRamV438() {
+        var name = String(window.currentPlayingTrack || '');
+        var p = getPlayer();
+        if (!name || !p || !window.audioCtx) return;
+        if (!isRamGearNowV438() || window.studioBuffer) return;
+        if (window._trackActivelyLoadingToRamV237) return;           // playTrack сам сейчас грузит
+        if (gearLoadBusyV438 === name) return;
+        if (window.isVideoFileNameV130 && window.isVideoFileNameV130(name)) return;
+        if (window._isYoutubeDeckAActiveV253) return;
+        var src = String(p.currentSrc || p.src || '');
+        if (src.indexOf('/api/media/') < 0) return;                  // играет не файл из библиотеки (радио, поток…)
+        var seq = window._audioTrackLoadSeqV216;
+        var same = function() { return seq === window._audioTrackLoadSeqV216 && String(window.currentPlayingTrack || '') === name; };
+        var special = /\.(xflac|wv|ape|alac)$/i.test(name);
+        gearLoadBusyV438 = name;
+        var abortCtrl = new AbortController();
+        window._audioRamAbortCtrlV216 = abortCtrl;                   // следующая песня оборвёт загрузку, как обычно
+        var buf = null, blobUrl = null;
+        try {
+            var meta = { size: 0, duration: 0 };
+            if (!special) {
+                try {
+                    var mr = await fetch('/api/pcm_meta_v71/' + encodeURIComponent(name), { signal: abortCtrl.signal });
+                    if (mr.ok) meta = await mr.json();
+                } catch (e) {}
+            }
+            if (!same() || !isRamGearNowV438() || window.studioBuffer) return;
+            var durKnown = Number(meta.duration || 0) || (isFinite(p.duration) ? p.duration : 0);
+            if (special || Number(meta.size || 0) > 95 * 1024 * 1024 || durKnown > 900) {
+                gearLoadBusyV438 = null;
+                gearLoadFallbackV438(name, Number(p.currentTime) || 0);
+                return;
+            }
+            titleSetV438('⏳ RAM (пока играет сжатый...): ' + name);
+            var resp = await fetch('/api/media/' + encodeURIComponent(name), { signal: abortCtrl.signal });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            var ab = await resp.arrayBuffer();
+            if (!same()) return;
+            try { blobUrl = URL.createObjectURL(new Blob([ab], { type: resp.headers.get('Content-Type') || 'audio/mpeg' })); } catch (e) {}
+            buf = await window.audioCtx.decodeAudioData(ab);
+            if (!buf || !same() || window.studioBuffer) return;
+            if (typeof window.loadTrackReversibleDataV67 === 'function') window.loadTrackReversibleDataV67(name, buf);
+            if (buf.duration <= 900 && !window.reversedStudioBuffer && typeof window.cloneAndReverseBuffer === 'function') {
+                window.reversedStudioBuffer = await window.cloneAndReverseBuffer(buf);
+            }
+            if (!same() || window.studioBuffer) return;
+            window._ramTrackHistoryV71 = [{ name: name, buf: buf, blobUrl: blobUrl }];
+            blobUrl = null;
+            var ramNow = isRamGearNowV438();
+            var pos = (isFinite(p.currentTime) && p.currentTime > 0) ? p.currentTime : 0;
+            if (pos >= buf.duration) pos = 0;
+            if (ramNow) { try { installGate(); if (gate && gate.logical >= 0.5) setTap(true); } catch (e) {} }
+            window.studioBuffer = buf;
+            // авто-громкость — тем же плавным способом, что и при обычной эстафете ([FIX-SOFT-AUTOGAIN-V437])
+            if (window.appConfig && window.appConfig.opt_autoRms && typeof window.computeBufferAutoGain === 'function') {
+                var soft = false, ag = 1.0;
+                try { ag = window.computeBufferAutoGain(buf, window.appConfig.val_autoRms); } catch (e) {}
+                try { if (typeof window.jennySoftApplyAutoGainV437 === 'function') soft = Boolean(window.jennySoftApplyAutoGainV437(buf, 1.2)); } catch (e) {}
+                if (!soft && typeof window.buildAudioGraph === 'function') {
+                    try { window.buildAudioGraph(true); } catch (e) {}
+                    try { if (typeof window.jennyOutputGlideV433 === 'function' && isFinite(ag) && ag > 0) window.jennyOutputGlideV433(1 / ag, 1.2); } catch (e) {}
+                }
+            }
+            if (!ramNow) { titleSetV438('🎵 ' + name); return; }   // успели вернуться на 3-ю/4-ю: память готова, играет Web API
+            window._studioClockV74_1 = {
+                active: true,
+                startCtxTime: window.audioCtx.currentTime,
+                startTrackSec: pos,
+                lastKnownSec: pos,
+                trackName: name,
+                speed: Number(p.playbackRate) || 1
+            };
+            window._pendingSeekTargetV75 = { sec: pos, ts: performance.now() };
+            if (!window._userPausedV75_2 && !p.paused && typeof window.syncMasterPlaybackEngineV59 === 'function') {
+                window.syncMasterPlaybackEngineV59(false);
+            }
+            if (typeof window.ensureStudioMasterUiTickerV264 === 'function') window.ensureStudioMasterUiTickerV264();
+            titleSetV438('RAM 🚀: ' + name);
+            if (typeof window.updateTrackListPlayIcons === 'function') window.updateTrackListPlayIcons();
+        } catch (err) {
+            if (same()) titleSetV438((p.paused ? '🎵 ⏸ ' : '🎵 ') + name);
+        } finally {
+            if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }
+            if (gearLoadBusyV438 === name) gearLoadBusyV438 = null;
+        }
+    }
+    window.jennyGearLoadRamV438 = gearLoadRamV438;
+
+    var prevSetGearL = window.setGearboxStateV66;
+    if (typeof prevSetGearL === 'function' && !prevSetGearL._v438Load) {
+        var gearWrapL = function(gearKey) {
+            var r = prevSetGearL.apply(this, arguments);
+            try {
+                if (gearKey === 'jbuf-lock' || gearKey === 'jbuf-shift' || gearKey === 'vinyl-shift') {
+                    setTimeout(function() { gearLoadRamV438(); }, 0);
+                }
+            } catch (e) {}
+            return r;
+        };
+        try { Object.keys(prevSetGearL).forEach(function(k) { gearWrapL[k] = prevSetGearL[k]; }); } catch (e) {}
+        gearWrapL._v438Load = true;
+        window.setGearboxStateV66 = gearWrapL;
+    }
 })();
