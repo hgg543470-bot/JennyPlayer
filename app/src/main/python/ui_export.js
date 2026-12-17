@@ -506,7 +506,7 @@ window.ensureExportModalV69 = function() {
                     <button type="button" data-br="128k" onclick="window.selectExportBitrateV79('128k')" style="padding:5px 2px;font-size:10px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#8b949e;">💎 128k</button>
                     <button type="button" data-br="192k" onclick="window.selectExportBitrateV79('192k')" style="padding:5px 2px;font-size:10px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#8b949e;">🔥 192k</button>
                     <button type="button" data-br="256k" onclick="window.selectExportBitrateV79('256k')" style="padding:5px 2px;font-size:10px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#8b949e;">👑 256k</button>
-                    <button type="button" data-br="orig" onclick="window.selectExportBitrateV79('orig')" style="padding:5px 2px;font-size:10px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#8b949e;font-weight:bold;" title="Кодировать в .opus с битрейтом исходника">🎯 OPUS Авто</button>
+                    <button type="button" data-br="orig" onclick="window.selectExportBitrateV79('orig')" style="padding:5px 2px;font-size:10px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#8b949e;font-weight:bold;" title="Сохранить в том же формате, что у исходного файла (mp3 → mp3, ogg → ogg…), с битрейтом исходника">🎯 Авто = исходник</button>
                     <button type="button" data-br="xflac_ultra" onclick="window.selectExportBitrateV79('xflac_ultra')" style="padding:6px 2px;font-size:9.5px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#ff7b72;font-weight:bold;">🔥 XFLAC 15 (~26%)</button>
                     <button type="button" data-br="xflac_psycho" onclick="window.selectExportBitrateV79('xflac_psycho')" style="padding:6px 2px;font-size:9.5px;border-radius:6px;border:1px solid #3fb950;background:rgba(63,185,80,0.24);color:#fff;font-weight:bold;">🧬 XFLAC 25 (~32%)</button>
                     <button type="button" data-br="xflac_hifi" onclick="window.selectExportBitrateV79('xflac_hifi')" style="padding:6px 2px;font-size:9.5px;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#d2a8ff;font-weight:bold;">✨ XFLAC 45 (~38%)</button>
@@ -686,7 +686,7 @@ window.selectExportBitrateV79 = function(br) {
         '128k': '128k (Студийный)',
         '192k': '192k (Мастер)',
         '256k': '256k (Ультра)',
-        'orig': '🎯 OPUS Авто (Сжатие в .opus под битрейт исходника)',
+        'orig': '🎯 Авто (формат и битрейт как у исходника)',   // [FIX-EXPORT-AUTO-SOURCE-FORMAT-V455] было «OPUS Авто»: сервер теперь сохраняет в формат исходника
         'xflac_ultra': '🔥 XFLAC Ultra (Gate 15 • ~8-9% от WAV)',
         'xflac_psycho': '🧬 XFLAC Psycho (Gate 25 + Soft Shaping • ~12% от WAV)',
         'xflac_hifi': '✨ XFLAC Hi-Fi (Gate 45 • ~15-16% от WAV)',

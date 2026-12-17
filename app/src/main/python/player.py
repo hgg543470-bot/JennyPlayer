@@ -259,6 +259,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_listtree_v446.js',    # [FIX-LIST-TREE-V446] кнопка справа от поиска и окно «Списки»: списки и подсписки деревом (корни Аудио и Видео)
     'ui_guidelock_v448.js',   # [FIX-GUIDE-LOCK-V448] из стартового гида нельзя уйти, пока он не пройден и не выданы файлы, уведомления, фон
     'ui_soundsnap_v452.js',   # [FIX-SOUND-SNAPSHOT-V452] ВРЕМЕННО: нажатие на логотип — 3-секундный замер звука и отчёт (поиск причины треска)
+    'ui_swipeguard_v454.js',  # [FIX-SWIPE-NOT-TAP-V454] свайп по ползункам (.hz-slider) и кнопкам частоты/разрядности экспорта не считается нажатием
 ]
 
 
@@ -1694,6 +1695,63 @@ def stretch_track():
                 pass
 
 
+# [FIX-EXPORT-AUTO-SOURCE-FORMAT-V455] Режим «Авто» в экспорте раньше всегда сохранял .opus (с битрейтом исходника),
+# хотя называется «авто». Теперь «Авто» = тот же формат, что у исходного файла: mp3 -> mp3, ogg -> ogg,
+# m4a -> m4a, flac -> flac, wv -> wv, wav -> wav, xflac -> xflac, opus -> opus. Для форматов, в которые
+# сохранить нельзя (ape, видео и т.п.), и при сбое кодировщика остаётся прежнее поведение — .opus.
+def _auto_export_target_v455(src_ext, ffmpeg_bin, orig_path):
+    """Возвращает (расширение, вид кодировщика) для режима «Авто» или None (тогда прежний .opus)."""
+    info = ''
+    try:
+        if orig_path and os.path.isfile(orig_path):
+            pr = subprocess.run([ffmpeg_bin, '-hide_banner', '-i', orig_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=4)
+            info = "\n".join(ln for ln in ((pr.stderr or '') + (pr.stdout or '')).splitlines() if "Audio:" in ln).lower()
+    except Exception:
+        info = ''
+    if src_ext == '.mp3':
+        return ('.mp3', 'mp3')
+    if src_ext == '.ogg':
+        if 'audio: opus' in info:
+            return ('.ogg', 'ogg_opus')
+        if 'audio: flac' in info:
+            return ('.ogg', 'ogg_flac')
+        return ('.ogg', 'vorbis')
+    if src_ext == '.m4a':
+        return ('.m4a', 'alac' if 'audio: alac' in info else 'aac')
+    if src_ext == '.aac':
+        return ('.aac', 'aac')
+    if src_ext == '.flac':
+        return ('.flac', 'flac')
+    if src_ext == '.wv':
+        return ('.wv', 'wavpack')
+    return None
+
+
+def _auto_export_cmd_v455(kind, ffmpeg_bin, src_wav, dst, kbps_num):
+    head = [ffmpeg_bin, '-y', '-i', src_wav, '-vn']
+    if kind == 'mp3':
+        return head + ['-c:a', 'libmp3lame', '-b:a', f"{max(32, min(320, kbps_num))}k", dst]
+    if kind == 'vorbis':
+        return head + ['-c:a', 'libvorbis', '-b:a', f"{max(64, min(480, kbps_num))}k", dst]
+    if kind == 'vorbis_q':
+        # запасной путь: на высоких частотах (96 кГц и выше) Vorbis не принимает точный битрейт, только «качество» 0..10
+        q_num = 0 if kbps_num < 80 else (2 if kbps_num < 112 else (4 if kbps_num < 144 else (5 if kbps_num < 176 else (6 if kbps_num < 208 else (7 if kbps_num < 240 else (8 if kbps_num < 288 else 9))))))
+        return head + ['-c:a', 'libvorbis', '-q:a', str(q_num), dst]
+    if kind == 'ogg_opus':
+        return head + ['-c:a', 'libopus', '-b:a', f"{max(12, min(510, kbps_num))}k", '-vbr', 'on', '-compression_level', '10', '-f', 'ogg', dst]
+    if kind == 'ogg_flac':
+        return head + ['-c:a', 'flac', '-compression_level', '8', '-f', 'ogg', dst]
+    if kind == 'aac':
+        return head + ['-c:a', 'aac', '-b:a', f"{max(32, min(320, kbps_num))}k", dst]
+    if kind == 'alac':
+        return head + ['-c:a', 'alac', dst]
+    if kind == 'flac':
+        return head + ['-c:a', 'flac', '-compression_level', '8', dst]
+    if kind == 'wavpack':
+        return head + ['-c:a', 'wavpack', dst]
+    return None
+
+
 @post('/api/export')
 def export_track():
     temp_wav = None
@@ -1731,6 +1789,20 @@ def export_track():
         direct_clean = (request.forms.get('direct_clean_source', 'false') == 'true')
         orig_path = resolve_track_full_path_v71(original_name)
 
+        # [FIX-EXPORT-AUTO-SOURCE-FORMAT-V455] «Авто» = формат исходника (см. пояснение над функцией)
+        auto_target_v455 = None
+        if raw_mode_br == 'orig':
+            auto_src_ext_v455 = os.path.splitext(orig_path or original_name)[1].lower()
+            if auto_src_ext_v455 == '.xflac':
+                raw_mode_br = 'xflac_ultra'
+            elif auto_src_ext_v455 == '.wav':
+                raw_mode_br = 'wav_pcm'
+            else:
+                try:
+                    auto_target_v455 = _auto_export_target_v455(auto_src_ext_v455, find_ffmpeg_binary(), orig_path)
+                except Exception:
+                    auto_target_v455 = None
+
         xflac_modes_map = {
             'xflac_lossless': (0, '_bitperfect.xflac'),
             'xflac_psycho':   (25, '_psycho.xflac'),
@@ -1747,6 +1819,8 @@ def export_track():
             new_filename = f"{base_name}{speed_suffix}{rev_suffix}_restored.wav"
         else:
             new_filename = f"{base_name}{speed_suffix}{rev_suffix}{slow_fast}{pitch_suffix}.opus"
+            if auto_target_v455:
+                new_filename = f"{base_name}{speed_suffix}{rev_suffix}{slow_fast}{pitch_suffix}{auto_target_v455[0]}"
 
         temp_wav = os.path.join(MUSIC_DIR, f"temp_final_{os.getpid()}.wav")
         final_opus = os.path.join(MUSIC_DIR, new_filename)
@@ -1851,6 +1925,31 @@ def export_track():
                 xof.write(xfc_out_bytes)
             encoded_ok = (os.path.exists(final_opus) and os.path.getsize(final_opus) > 25)
         else:
+            # [FIX-EXPORT-AUTO-SOURCE-FORMAT-V455] сначала пробуем сохранить в формат исходника;
+            # не получилось — имя меняется на .opus и работает прежний путь
+            auto_done_v455 = False
+            if auto_target_v455:
+                try:
+                    cmd_a = _auto_export_cmd_v455(auto_target_v455[1], ffmpeg_bin, temp_wav, final_opus, kbps_num)
+                    r_a = subprocess.run(cmd_a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) if cmd_a else None
+                    auto_done_v455 = bool(r_a and r_a.returncode == 0 and os.path.exists(final_opus) and os.path.getsize(final_opus) > 100)
+                    if not auto_done_v455 and auto_target_v455[1] == 'vorbis':
+                        r_a = subprocess.run(_auto_export_cmd_v455('vorbis_q', ffmpeg_bin, temp_wav, final_opus, kbps_num), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                        auto_done_v455 = bool(r_a.returncode == 0 and os.path.exists(final_opus) and os.path.getsize(final_opus) > 100)
+                except Exception:
+                    auto_done_v455 = False
+                if not auto_done_v455:
+                    try:
+                        if os.path.exists(final_opus):
+                            os.remove(final_opus)
+                    except Exception:
+                        pass
+                    new_filename = os.path.splitext(new_filename)[0] + '.opus'
+                    final_opus = os.path.join(MUSIC_DIR, new_filename)
+        if use_xflac_mode < 0 and not is_wav_unpack and auto_target_v455 and auto_done_v455:
+            encoded_ok = True
+            r1 = r_a
+        elif use_xflac_mode < 0 and not is_wav_unpack:
             cmd1 = [ffmpeg_bin, '-y', '-i', temp_wav, '-c:a', 'libopus', '-b:a', target_br, '-vbr', 'on', '-compression_level', '10', '-frame_duration', frame_dur, final_opus]
             r1 = subprocess.run(cmd1, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             encoded_ok = (r1.returncode == 0 and os.path.exists(final_opus) and os.path.getsize(final_opus) > 100)
