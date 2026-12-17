@@ -2780,6 +2780,23 @@ public class MainActivity extends AppCompatActivity {
             return n;
         }
 
+        // [FIX-DIRECT-MEDIA-RANGE-V436] WebView сам спрашивает у потока, сколько в нём байт, и сам пропускает
+        // начало при запросе «с середины файла» — для этого потоку нужны available() и быстрый skip().
+        @Override
+        public int available() throws IOException {
+            if (closed || remaining <= 0L) return 0;
+            return (int) Math.min(remaining, (long) Integer.MAX_VALUE);
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            if (closed || n <= 0L || remaining <= 0L) return 0L;
+            long k = Math.min(n, remaining);
+            raf.seek(raf.getFilePointer() + k);
+            remaining -= k;
+            return k;
+        }
+
         @Override
         public void close() throws IOException {
             if (!closed) {
@@ -2966,7 +2983,16 @@ public class MainActivity extends AppCompatActivity {
                         long chunkLen = (endB - startB) + 1L;
                         String cRange = "bytes " + startB + "-" + endB + "/" + totalLen;
                         Map<String, String> partH = buildCorsMediaHeadersV238(chunkLen, cRange, true);
-                        BoundedRandomAccessStreamV238 stream = new BoundedRandomAccessStreamV238(matched, startB, chunkLen);
+                        // [FIX-DIRECT-MEDIA-RANGE-V436] Сбой на телефоне (17.12.2026): на 3-й/4-й передаче opus/ogg не
+                        // запускались вовсе («готов 0, сеть 2», ошибки нет), а mp3 молчал после перемотки. Общее: ломался
+                        // любой запрос «с середины файла» (opus делает его сразу — читает конец файла ради длительности;
+                        // mp3 — при перемотке). Причина: при таком запросе WebView САМ пропускает в выданном потоке
+                        // первые startB байт. Здесь же поток уже начинался с startB — выходило двойное смещение: либо
+                        // данные не с того места (тишина), либо пропуск упирался в конец потока (вечное ожидание).
+                        // Теперь поток выдаётся с начала файла и до конца запрошенного куска; смещение делает WebView.
+                        // Запрос «с нуля» (обычный старт трека) от этого не меняется. Было:
+                        //   new BoundedRandomAccessStreamV238(matched, startB, chunkLen)
+                        BoundedRandomAccessStreamV238 stream = new BoundedRandomAccessStreamV238(matched, 0L, endB + 1L);
                         directMediaHitsV238.incrementAndGet();
                         return new WebResourceResponse(
                             mime,
