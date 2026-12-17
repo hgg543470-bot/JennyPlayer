@@ -763,15 +763,42 @@
             window.showToast('🔧 WebAPI ' + why + ' .' + ext + ' | ошибка: ' + err + ' | готов ' + p.readyState + ' сеть ' + p.networkState +
                 ' | место ' + Math.round(p.currentTime) + ' из ' + Math.round(p.duration || 0) + ' | можно мотать: ' + rangesText(p.seekable) +
                 ' | загружено: ' + rangesText(p.buffered) + ' | пауза ' + (p.paused ? 'да' : 'нет') + ' | диск ' + (directOn() ? 'да' : 'нет') +
+                ' | звук на входе: ' + inputLevelText() + ' | кран ' + (gate ? gate.logical : '?') +
+                ' | умеет opus: «' + p.canPlayType('audio/ogg; codecs=opus') + '» mp3: «' + p.canPlayType('audio/mpeg') + '»' +
                 ' | ' + String(p.currentSrc || '').slice(0, 12));
         } catch (e) {}
     }
-    var seekWatch = null;
+    // громкость того, что штатный проигрыватель отдаёт в звуковую цепь (по анализатору на «кране»)
+    function inputLevelText() {
+        try {
+            if (!analyser) return '?';
+            var a = new Float32Array(2048), e = 0;
+            analyser.getFloatTimeDomainData(a);
+            for (var i = 0; i < a.length; i++) e += a[i] * a[i];
+            var rms = Math.sqrt(e / a.length);
+            return rms < 1e-5 ? 'НЕТ' : ('есть ' + rms.toFixed(3));
+        } catch (e2) { return '?'; }
+    }
+    var seekWatch = null, startWatch = null;
     function bindWebReport() {
         var p = getPlayer();
         if (!p || p._webReportV434) return;
         p._webReportV434 = true;
         p.addEventListener('error', function() { webReport('ошибка'); });
+        // [FIX-HINT-COPY-V435] трек на 3-й/4-й не запустился за 5 с или идёт без звука — тоже отчёт
+        p.addEventListener('loadstart', function() {
+            if (startWatch) clearTimeout(startWatch);
+            var g = window.appConfig && window.appConfig.gearKeyV66;
+            if (g !== 'web-lock' && g !== 'web-shift') return;
+            var trk = window.currentPlayingTrack || '';
+            startWatch = setTimeout(function() {
+                startWatch = null;
+                var g2 = window.appConfig && window.appConfig.gearKeyV66;
+                if (trk !== (window.currentPlayingTrack || '') || (g2 !== 'web-lock' && g2 !== 'web-shift') || window._userPausedV75_2) return;
+                if (p.paused || p.readyState < 3 || p.currentTime < 0.5) webReport('не запустился');
+                else if (inputLevelText() === 'НЕТ') webReport('идёт без звука');
+            }, 5000);
+        });
         p.addEventListener('seeking', function() {
             if (seekWatch) clearTimeout(seekWatch);
             var g = window.appConfig && window.appConfig.gearKeyV66;

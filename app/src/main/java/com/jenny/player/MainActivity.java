@@ -665,6 +665,14 @@ public class MainActivity extends AppCompatActivity {
         private boolean dirty = true;
         private float lastBaseline = 0f;
         private int knownPages = -1;
+        // [FIX-HINT-COPY-V435] Просьба пользователя (17.12.2026): отладочную строку (начинается с «🔧») неудобно
+        // переписывать руками. У таких подсказок самая правая зона шириной 150 точек экрана — кнопка «КОПИЯ»:
+        // касание кладёт весь текст подсказки в буфер обмена. Текст в эту зону не заходит.
+        private boolean copyModeV435 = false;
+        private boolean copiedV435 = false;
+        private float copyZoneV435() {
+            return copyModeV435 ? Math.min(150f, getWidth() / 3f) : 0f;
+        }
 
         PagedHintViewV429(android.content.Context c) {
             super(c);
@@ -693,6 +701,8 @@ public class MainActivity extends AppCompatActivity {
 
         void setHintV429(String t, int color) {
             text = (t == null ? "" : t).replace('\n', ' ').trim();
+            copyModeV435 = text.startsWith("\uD83D\uDD27");   // 🔧
+            copiedV435 = false;
             accent = color;
             bg.setStroke(Math.max(2, (int) (1.2f * d)), color);
             page = 0;
@@ -758,7 +768,7 @@ public class MainActivity extends AppCompatActivity {
                 float top = top0 + i * lineH, bottom = top + lineH;
                 float base = top + (lineH - (fm.descent - fm.ascent)) / 2f - fm.ascent;
                 java.util.ArrayList<float[]> segs = new java.util.ArrayList<>();
-                segs.add(new float[] { padX, w - padX });
+                segs.add(new float[] { padX, w - padX - copyZoneV435() });
                 for (android.graphics.Rect c : cutouts) {
                     float cx0 = c.left - loc[0] - 5f * d, cx1 = c.right - loc[0] + 5f * d;
                     float cy0 = c.top - loc[1], cy1 = c.bottom - loc[1];
@@ -782,7 +792,7 @@ public class MainActivity extends AppCompatActivity {
                 // вырез закрыл всё — раскладываем как будто его нет (лучше частично под вырезом, чем пусто)
                 for (int i = 0; i < lines; i++) {
                     float top = top0 + i * lineH;
-                    slots.add(new float[] { padX, w - padX, top + (lineH - (fm.descent - fm.ascent)) / 2f - fm.ascent, i });
+                    slots.add(new float[] { padX, w - padX - copyZoneV435(), top + (lineH - (fm.descent - fm.ascent)) / 2f - fm.ascent, i });
                 }
             }
             String[] words = text.split("\\s+");
@@ -833,7 +843,19 @@ public class MainActivity extends AppCompatActivity {
             if (pages.size() > 1) {
                 String m = (page + 1) + "/" + pages.size() + (page < pages.size() - 1 ? " >" : " <");
                 markPaint.setColor(accent);
-                canvas.drawText(m, getWidth() - 10f * d - markPaint.measureText(m), lastBaseline, markPaint);
+                canvas.drawText(m, getWidth() - 10f * d - markPaint.measureText(m) - copyZoneV435(), lastBaseline, markPaint);
+            }
+            if (copyModeV435) {   // [FIX-HINT-COPY-V435] кнопка «КОПИЯ» в правой зоне
+                float cz = copyZoneV435();
+                float x0 = getWidth() - cz + 3f * d, x1 = getWidth() - 4f * d, y0 = 4f * d, y1 = getHeight() - 4f * d;
+                markPaint.setColor(accent);
+                markPaint.setStyle(android.graphics.Paint.Style.STROKE);
+                markPaint.setStrokeWidth(Math.max(2f, 1.2f * d));
+                canvas.drawRoundRect(x0, y0, x1, y1, 6f * d, 6f * d, markPaint);
+                markPaint.setStyle(android.graphics.Paint.Style.FILL);
+                String lbl = copiedV435 ? "ГОТОВО" : "КОПИЯ";
+                android.graphics.Paint.FontMetrics mf = markPaint.getFontMetrics();
+                canvas.drawText(lbl, (x0 + x1) / 2f - markPaint.measureText(lbl) / 2f, (y0 + y1) / 2f - (mf.ascent + mf.descent) / 2f, markPaint);
             }
         }
 
@@ -856,6 +878,20 @@ public class MainActivity extends AppCompatActivity {
             }
             if (act == android.view.MotionEvent.ACTION_UP) {
                 float dx = e.getX() - downX;
+                if (copyModeV435 && Math.abs(dx) <= 24f * d && e.getX() >= getWidth() - copyZoneV435()) {
+                    // [FIX-HINT-COPY-V435] касание кнопки «КОПИЯ»: текст в буфер обмена, подсказка остаётся на экране
+                    try {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                getContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("JennyPlayer", text));
+                            copiedV435 = true;
+                        }
+                    } catch (Throwable ignored) {}
+                    invalidate();
+                    if (onInteract != null) onInteract.run();
+                    return true;
+                }
                 if (Math.abs(dx) > 24f * d) {
                     // свайп влево — следующая страница, вправо — предыдущая
                     if (pages.size() > 1) goPageV429(page + (dx < 0 ? 1 : -1));
