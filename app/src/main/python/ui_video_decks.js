@@ -3926,11 +3926,15 @@
             try { vid.volume = (pct === 0) ? 0.0 : Math.max(0.0, Math.min(1.0, gainVal)); } catch (e) {}
         }
         if (vd) {
+            // [FIX-VOLUME-NO-CLICK-V441] громкость видео-деки тоже меняется плавно (было: .gain.value = …)
+            var rampV441 = window.jennyRampGainV441;
             if (vd.gainNode && vd.gainNode.gain) {
-                vd.gainNode.gain.value = gainVal;
+                if (typeof rampV441 === 'function') rampV441(vd.gainNode.gain, gainVal, 0.04);
+                else vd.gainNode.gain.value = gainVal;
             }
             if (vd.directBypassGain && vd.directBypassGain.gain) {
-                vd.directBypassGain.gain.value = st.dspBypass ? gainVal : 0.0;
+                if (typeof rampV441 === 'function') rampV441(vd.directBypassGain.gain, st.dspBypass ? gainVal : 0.0, 0.04);
+                else vd.directBypassGain.gain.value = st.dspBypass ? gainVal : 0.0;
             }
             if (vd.htmlGain && vd.htmlGain.gain && st.videoStreamModeV217 !== 'v_only') {
                 var ramPlayingNow = Boolean(vd.isStudioPlaying && vd.sourceNode);

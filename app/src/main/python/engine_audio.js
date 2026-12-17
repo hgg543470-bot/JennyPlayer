@@ -833,3 +833,32 @@ window.jennySoftApplyAutoGainV437 = function(buf, rampSec) {
     }
 };
 /* ================= END [FIX-SOFT-AUTOGAIN-V437] ================= */
+
+/* ================= [FIX-VOLUME-NO-CLICK-V441] плавная смена громкости ================= */
+/* Сообщение пользователя (17.12.2026): щелчки при смене внутрипрограммной громкости; «в андроиде же громкость
+ * меняется плавно без щелчков», «цепь пересобирать не надо — это как распиливать и сваривать конструкцию
+ * заново при смене покраски».
+ * Причин было две (см. changeVolume в ui_settings.js):
+ *   1) каждое движение ползунка звало initAudioBoost() → buildAudioGraph(): общий выход глушился и вся звуковая
+ *      цепь пересобиралась заново;
+ *   2) сам регулятор громкости ставился на новое значение мгновенно — у волны получалась «ступенька».
+ * Теперь регулятор доводится до нового значения плавно (по умолчанию за 40 мс), цепь не трогается. */
+window.jennyRampGainV441 = function(param, target, sec) {
+    try {
+        if (!param) return false;
+        var ctx = window.audioCtx;
+        target = Number(target);
+        if (!isFinite(target)) return false;
+        if (!ctx || ctx.state !== 'running' || typeof param.linearRampToValueAtTime !== 'function') { param.value = target; return true; }
+        var now = ctx.currentTime, dur = Math.max(0.005, Number(sec) || 0.04);
+        var from = param.value;
+        param.cancelScheduledValues(now);
+        param.setValueAtTime(from, now);
+        param.linearRampToValueAtTime(target, now + dur);
+        return true;
+    } catch (e) {
+        try { param.value = target; } catch (e2) {}
+        return false;
+    }
+};
+/* ================= END [FIX-VOLUME-NO-CLICK-V441] ================= */

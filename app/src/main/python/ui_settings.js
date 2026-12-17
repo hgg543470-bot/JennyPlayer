@@ -1444,7 +1444,12 @@ window.addNewFormatSlotV85 = function(ev) {
     // Громкость Деки А (Аудио) с учётом Овердрайва Деки А (boosterEnabled + boosterPower)
     window.changeVolume = function() {
         window.ensureMuteButtonsInVolumePopupsV219();
-        if (typeof window.initAudioBoost === 'function') window.initAudioBoost();
+        // [FIX-VOLUME-NO-CLICK-V441] Раньше здесь при каждом движении ползунка вызывался initAudioBoost(), а он
+        // пересобирает всю звуковую цепь с глушением выхода — отсюда щелчки при смене громкости. Цепь создаётся
+        // только если её ещё нет; готовую не трогаем (объяснение — в конце engine_audio.js).
+        // было: if (typeof window.initAudioBoost === 'function') window.initAudioBoost();
+        if (typeof window.initAudioBoost === 'function' && (!window.audioCtx || !window.gainNode)) window.initAudioBoost();
+        else if (window.audioCtx && window.audioCtx.state === 'suspended') { try { window.audioCtx.resume(); } catch (eR) {} }
         var cfgA = window._musicConfigRefV131 || window.appConfig || {};
         var volBar = document.getElementById('volumeBar');
         var volIconTxt = document.getElementById('volIconText');
@@ -1466,11 +1471,20 @@ window.addNewFormatSlotV85 = function(ev) {
 
         var gainLinear = val / 10.0;
         if (window.gainNode && window.gainNode.gain) {
-            window.gainNode.gain.value = gainLinear;
+            // [FIX-VOLUME-NO-CLICK-V441] было: window.gainNode.gain.value = gainLinear;  (мгновенно → щелчок)
+            if (typeof window.jennyRampGainV441 === 'function') window.jennyRampGainV441(window.gainNode.gain, gainLinear, 0.04);
+            else window.gainNode.gain.value = gainLinear;
         }
         var aEl = document.getElementById('audioPlayer');
         if (aEl) {
-            try { aEl.volume = (val <= 0) ? 0.0 : 1.0; } catch (e) {}
+            // [FIX-VOLUME-NO-CLICK-V441] выключение штатного проигрывателя в ноль — после плавного спада, не до него
+            if (val <= 0) {
+                setTimeout(function() {
+                    try { var vb = document.getElementById('volumeBar'); if (vb && parseFloat(vb.value) <= 0) aEl.volume = 0.0; } catch (e) {}
+                }, 60);
+            } else {
+                try { aEl.volume = 1.0; } catch (e) {}
+            }
         }
 
         var pct = Math.round(gainLinear * 100);
