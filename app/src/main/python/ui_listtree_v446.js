@@ -174,6 +174,7 @@
         return !prop || !window[prop];
     }
 
+    var STICKY_H = 38;      // [FIX-LIST-TREE-STICKY-V453] высота прилипшей строки каталога, px
     function rowHtml(node, depth, path) {
         var pad = 4 + depth * 16;
         if (node.more !== undefined) {
@@ -185,7 +186,7 @@
         }
         var open = Boolean(openMap[node.key]);
         var html = '<div class="jlt-row-v446' + (isCurrent(node) ? ' jlt-cur-v446' : '') + (node.root ? ' jlt-root-v446' : '') + (open ? ' jlt-open-v446' : '') +
-            '" style="padding-left:' + pad + 'px;" data-path="' + path + '">' +
+            '" style="padding-left:' + pad + 'px;' + (open ? 'top:' + (depth * STICKY_H) + 'px;' : '') + '" data-depth="' + depth + '" data-path="' + path + '">' +
             '<span class="jlt-go-v446" data-act="go" title="' + esc(tr('Открыть этот список в плеере', 'Open this list in the player')) + '">&gt;&gt;&gt;</span>' +
             '<span class="jlt-name-v446" data-act="toggle"><span class="jlt-icon-v446">' + node.icon + '</span>' + esc(node.name) + '</span>' +
             '<span class="jlt-cnt-v446" data-act="toggle">' + node.n + '</span></div>';
@@ -193,6 +194,9 @@
             var kids = node.kids();
             if (!kids.length) html += '<div class="jlt-empty-v446" style="padding-left:' + (pad + 62) + 'px;">' + tr('пусто', 'empty') + '</div>';
             for (var i = 0; i < kids.length; i++) html += rowHtml(kids[i], depth + 1, path + '.' + i);
+            // [FIX-LIST-TREE-STICKY-V453] раскрытая строка и её содержимое — в одной обёртке: строка «прилипает»
+            // к верху окна только пока листается её собственное содержимое, и уезжает вместе с ним
+            html = '<div class="jlt-grp-v453">' + html + '</div>';
         }
         return html;
     }
@@ -229,7 +233,12 @@
             '#' + MODAL_ID + ' .jlt-track-v446{min-height:32px;font-size:12.5px;color:#9da7b3;cursor:pointer;}' +
             '#' + MODAL_ID + ' .jlt-track-v446 .jlt-name-v446{padding:6px 8px 6px 0;}' +
             '#' + MODAL_ID + ' .jlt-track-v446:active{background:rgba(88,166,255,0.14);}' +
-            '#' + MODAL_ID + ' .jlt-empty-v446{color:#6e7681;font-size:12px;padding-top:4px;padding-bottom:6px;}';
+            '#' + MODAL_ID + ' .jlt-empty-v446{color:#6e7681;font-size:12px;padding-top:4px;padding-bottom:6px;}' +
+            // [FIX-LIST-TREE-STICKY-V453] раскрытый каталог остаётся вверху окна, пока листаются его треки
+            // (иначе, чтобы свернуть список на 1500 треков, приходилось листать назад до его названия)
+            '#' + MODAL_ID + ' .jlt-body-v446{padding-top:0;position:relative;}' +
+            '#' + MODAL_ID + ' .jlt-open-v446{position:sticky;z-index:3;height:' + STICKY_H + 'px;min-height:' + STICKY_H + 'px;margin-top:0;box-sizing:border-box;background:#080b10;border-radius:0;box-shadow:0 1px 0 rgba(115,65,190,0.55);}' +
+            '#' + MODAL_ID + ' .jlt-open-v446.jlt-cur-v446{background:linear-gradient(rgba(88,166,255,0.16),rgba(88,166,255,0.16)),#080b10;outline-offset:-1px;}';
         document.head.appendChild(st);
     }
     function ensureModal() {
@@ -261,6 +270,19 @@
             openMap[node.key] = !openMap[node.key];
             saveOpen();
             render();
+            // [FIX-LIST-TREE-STICKY-V453] после сворачивания прилипшего каталога показать его строку,
+            // а не оставлять окно где-то в конце списка
+            if (!openMap[node.key]) {
+                try {
+                    var bodyEl = document.getElementById('jennyListTreeBodyV446');
+                    var again = bodyEl.querySelector('.jlt-row-v446[data-path="' + row.getAttribute('data-path') + '"]');
+                    if (again) {
+                        var lim = bodyEl.getBoundingClientRect().top + Number(again.getAttribute('data-depth') || 0) * STICKY_H;
+                        var top = again.getBoundingClientRect().top;
+                        if (top < lim) bodyEl.scrollTop -= (lim - top);
+                    }
+                } catch (e) {}
+            }
         });
         document.body.appendChild(m);
         return m;
@@ -327,6 +349,66 @@
             if (typeof window.handleTrackPlayBtn === 'function') window.handleTrackPlayBtn(fn, 'main', null);
         } catch (e) {}
     }
+    // [FIX-LIST-TREE-PLAY-NOW-V453] На телефоне (сборка #481) трек из дерева сам не запускался, хотя на стенде
+    // запускался: там запуск шёл с задержкой, через «нажатие» на кнопку в строке списка, когда список дорисуется.
+    // Теперь запуск идёт сразу, в момент нажатия пальцем, напрямую тем же обработчиком, что и кнопка «играть»
+    // в строке; через 2.5 с проверка — если плеер так и не взял этот трек, одна повторная попытка.
+    // Что произошло, пишется в память страницы (jenny_listtree_trace_v453, последние 8 записей) — чтобы можно
+    // было разобраться, если на устройстве опять не заиграет.
+    var TRACE_KEY = 'jenny_listtree_trace_v453';
+    function playState() {
+        var pl = document.getElementById('audioPlayer'), o = {};
+        try {
+            o.cur = String(window.currentPlayingTrack || '');
+            o.userPaused = Boolean(window._userPausedV75_2);
+            o.studio = Boolean(window.isStudioPlaying);
+            o.paused = pl ? Boolean(pl.paused) : null;
+            o.ready = pl ? pl.readyState : null;
+            o.err = (pl && pl.error) ? pl.error.code : 0;
+            o.ctx = window.audioCtx ? window.audioCtx.state : 'нет';
+            o.tab = String(window.activePlaylistTabV71 || '');
+        } catch (e) {}
+        return o;
+    }
+    function traceSave(rec) {
+        try {
+            var arr = JSON.parse(localStorage.getItem(TRACE_KEY) || '[]');
+            if (!Array.isArray(arr)) arr = [];
+            var at = -1;
+            for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === rec.id) at = i;
+            if (at >= 0) arr[at] = rec; else arr.push(rec);
+            localStorage.setItem(TRACE_KEY, JSON.stringify(arr.slice(-8)));
+        } catch (e) {}
+    }
+    window._jennyListTreeTraceV453 = function() { try { return JSON.parse(localStorage.getItem(TRACE_KEY) || '[]'); } catch (e) { return []; } };
+    function startNowV453(fn) {
+        var rec = { id: Date.now(), t: new Date().toTimeString().slice(0, 8), fn: fn, before: playState() };
+        var gen = locateGen;
+        try {
+            if (isPlayingNow(fn)) { rec.how = 'уже играет'; traceSave(rec); return true; }
+            if (typeof window.handleTrackPlayBtn !== 'function') { rec.how = 'нет обработчика'; traceSave(rec); return false; }
+            var row = null, lt = 'main';
+            try { row = (typeof window.findTrackRowElementInListV235 === 'function') ? window.findTrackRowElementInListV235(fn) : null; } catch (e) {}
+            if (row && row.id) { var mm = /^track-([A-Za-z0-9_]+)-/.exec(row.id); if (mm) lt = mm[1]; }
+            rec.row = Boolean(row); rec.lt = lt; rec.how = 'сразу';
+            window.handleTrackPlayBtn(fn, lt, null);
+        } catch (e) { rec.how = 'ошибка'; rec.e = String(e && e.message || e); traceSave(rec); return false; }
+        rec.after = playState();
+        traceSave(rec);
+        locateTimers.push(setTimeout(function() {
+            rec.later = playState();
+            try {
+                // плеер вообще не взял этот трек (и человек за это время не выбрал другой) — одна повторная попытка
+                if (gen === locateGen && !isVideo(fn) && !isPlayingNow(fn) && !window._userPausedV75_2 &&
+                    String(window.currentPlayingTrack || '').trim() !== String(fn).trim()) {
+                    rec.retry = true;
+                    window.handleTrackPlayBtn(fn, rec.lt || 'main', null);
+                }
+            } catch (e) { rec.e2 = String(e && e.message || e); }
+            traceSave(rec);
+        }, 2500));
+        return true;
+    }
     function pickTrack(node) {
         cancelLocate();                      // прошлая подсветка и её таймеры снимаются сразу
         var gen = locateGen, fn = node.track;
@@ -336,6 +418,7 @@
         } catch (e) {}
         pick(node.parent);
         hide();
+        var started = startNowV453(fn);       // [FIX-LIST-TREE-PLAY-NOW-V453] запуск сразу, в самом нажатии
         var tries = 0;
         var attempt = function() {
             if (gen !== locateGen) return;
@@ -343,10 +426,10 @@
             try { row = (typeof window.findTrackRowElementInListV235 === 'function') ? window.findTrackRowElementInListV235(fn) : null; } catch (e) {}
             if (!row) {
                 if (++tries < 12) locateTimers.push(setTimeout(attempt, 120));      // список рисуется не мгновенно
-                else startTrack(fn, null);                                          // строки нет (например, скрыта слотами форматов) — запускаем напрямую
+                else if (!started) startTrack(fn, null);                            // строки нет (например, скрыта слотами форматов) — запускаем напрямую
                 return;
             }
-            startTrack(fn, row);
+            if (!started) startTrack(fn, row);
             var cls = isVideo(fn) ? LOCATE_CLASSES[1] : LOCATE_CLASSES[0];
             row.classList.add(cls);
             try { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { try { row.scrollIntoView(); } catch (e2) {} }
