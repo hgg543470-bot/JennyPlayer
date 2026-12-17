@@ -1988,7 +1988,14 @@ return _origHandleTrackPlayV130.apply(this, arguments);
             window.stopXflacPreviewNodeV264(true);
 
             window.studioBuffer = decodedBuffer;
-            if (needGraphRebuildV433 && !window._skipHandoverRebuildV433) {   // [FIX-HANDOVER-SILENCE-V433]
+            // [FIX-SOFT-AUTOGAIN-V437] Сначала пробуем применить авто-громкость без пересборки цепи (плавно, за 1,2 с):
+            // пересборка в этот момент давала короткий обрыв звука — «микрохруст». Если нельзя — по-старому.
+            var softGainDoneV437 = false;
+            if (needGraphRebuildV433 && !window._skipHandoverRebuildV433 && !window._forceHandoverRebuildV437
+                && typeof window.jennySoftApplyAutoGainV437 === 'function') {
+                try { softGainDoneV437 = Boolean(window.jennySoftApplyAutoGainV437(decodedBuffer, 1.2)); } catch (eS) { softGainDoneV437 = false; }
+            }
+            if (needGraphRebuildV433 && !window._skipHandoverRebuildV433 && !softGainDoneV437) {   // [FIX-HANDOVER-SILENCE-V433]
                 try { window.buildAudioGraph(true); } catch (eG) {}
                 // [FIX-HANDOVER-LEVEL-V433] Нераспакованный трек играет без авто-громкости, распакованный — с ней, и в
                 // момент перехода громкость менялась ступенькой (стенд: в 2,5 раза на тихом треке). Теперь общий выход на

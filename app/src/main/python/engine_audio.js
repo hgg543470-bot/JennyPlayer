@@ -300,6 +300,7 @@ window.insertProStudioPreChain = function(ctx, inputNode, cfg, bucket, sourceBuf
         let fullGain = buf ? window.computeBufferAutoGain(buf, cfg.val_autoRms) : 1.0;
         let preGain = reg(ctx.createGain());
         preGain.gain.value = Math.pow(fullGain, 0.65);
+        if (ctx === window.audioCtx && !sourceBuf) window._autoRmsPreGainV437 = preGain;   // [FIX-SOFT-AUTOGAIN-V437] см. конец файла
         cur.connect(preGain);
         cur = preGain;
     }
@@ -361,6 +362,7 @@ window.insertProStudioPostChain = function(ctx, inputNode, cfg, bucket, sourceBu
         let fullGain = buf ? window.computeBufferAutoGain(buf, cfg.val_autoRms) : 1.0;
         let postRms = reg(ctx.createGain());
         postRms.gain.value = Math.pow(fullGain, 0.35);
+        if (ctx === window.audioCtx && !sourceBuf) window._autoRmsPostGainV437 = postRms;   // [FIX-SOFT-AUTOGAIN-V437]
         cur.connect(postRms);
         cur = postRms;
     }
@@ -784,3 +786,50 @@ window._getJennyEngineRefsV45 = function() {
         masterGain: (typeof masterGain !== 'undefined' ? masterGain : (typeof gainNode !== 'undefined' ? gainNode : window.masterGain))
     };
 };
+
+
+/* ================= BEGIN [FIX-SOFT-AUTOGAIN-V437] АВТО-ГРОМКОСТЬ БЕЗ ПЕРЕСБОРКИ ЦЕПИ =================
+ * Жалоба пользователя (17.12.2026): на некоторых mp3 в момент перехода с нераспакованного трека на распакованный
+ * слышен очень короткий хруст. Замер на стенде (самый выход, шаг 2 мс): пересборка звуковой цепи в этот момент
+ * даёт 4 мс чистого нуля на выходе — звук обрывается и включается снова. Бывает не каждый раз: зависит от того,
+ * успевает ли пересборка между двумя порциями звука (на телефоне пауза может быть длиннее).
+ * Пересборка нужна там только затем, чтобы применить авто-громкость под новый трек, а от трека в цепи зависят
+ * всего три регулятора: «до обработки» (усиление^0.65), «после обработки» (усиление^0.35) и общий запас
+ * (calculateAutoMasterPadDb). Эта функция плавно доводит их до тех же значений, которые поставила бы
+ * пересборка, — цепь не рвётся. Возвращает false, если так сделать нельзя (тогда вызывающий пересобирает
+ * по-старому). Любая последующая пересборка выставит ровно те же значения. */
+window.jennySoftApplyAutoGainV437 = function(buf, rampSec) {
+    try {
+        var ctx = window.audioCtx, cfg = window.appConfig || {};
+        var pre = window._autoRmsPreGainV437, post = window._autoRmsPostGainV437;
+        if (!ctx || !buf || !cfg.opt_autoRms || !pre || !post || typeof window.computeBufferAutoGain !== 'function') return false;
+        // регуляторы должны принадлежать действующей цепи, а не оставшейся от прошлой пересборки
+        var live = window.activeDynamicNodes;
+        if (live && typeof live.indexOf === 'function' && (live.indexOf(pre) < 0 || live.indexOf(post) < 0)) return false;
+        if (live && typeof live.has === 'function' && (!live.has(pre) || !live.has(post))) return false;
+        var full = window.computeBufferAutoGain(buf, cfg.val_autoRms);
+        if (!isFinite(full) || full <= 0) return false;
+        var now = ctx.currentTime, sec = Math.max(0.05, rampSec || 1.0);
+        var glide = function(param, target) {
+            var from = param.value;
+            param.cancelScheduledValues(0);
+            param.setValueAtTime(from, now);
+            param.linearRampToValueAtTime(target, now + sec);
+        };
+        glide(pre.gain, Math.pow(full, 0.65));
+        glide(post.gain, Math.pow(full, 0.35));
+        var pad = window._liveAutoPadNode;
+        if (pad && pad.gain && typeof window.calculateAutoMasterPadDb === 'function') {
+            var padFrom = pad.gain.value;
+            window.calculateAutoMasterPadDb(cfg);            // считает запас уже с новым треком и ставит его сразу…
+            var padTo = pad.gain.value;
+            pad.gain.cancelScheduledValues(0);               // …а мы возвращаем прежнее значение и доводим плавно
+            pad.gain.setValueAtTime(padFrom, now);
+            pad.gain.linearRampToValueAtTime(padTo, now + sec);
+        }
+        return true;
+    } catch (e) {
+        return false;
+    }
+};
+/* ================= END [FIX-SOFT-AUTOGAIN-V437] ================= */
