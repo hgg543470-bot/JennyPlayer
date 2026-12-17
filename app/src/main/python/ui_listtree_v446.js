@@ -29,13 +29,20 @@
  *   выделен. Ну и перематывать список к выбранному треку, и трек пусть подсвечивается так же, как при
  *   удержании главной плей/паузы. Если человек успеет ткнуть на другой трек быстрее, чем закончится анимация
  *   прошлого, — та должна отменяться».
+ * [FIX-LIST-TREE-PLAY-V451] Уточнение пользователя (17.12.2026): «сделай, чтоб начинало играть»; «приведи окно к
+ *   виду и габаритам других модулей … чтоб видна была шапка с модулями и названием вверху, а внизу бар с
+ *   прогрессом и кнопками». Нажатие на трек теперь ещё и запускает его — нажатием на кнопку «играть» в его
+ *   строке главного списка (тот же путь, что и палец: handleTrackPlayBtn, годится и для видео). Если этот
+ *   трек уже играет, он не трогается (иначе та же кнопка поставила бы его на паузу). Окно стоит между шапкой
+ *   и нижней декой по тем же переменным --jenny-module-top / --jenny-module-bottom, что и окна торрента,
+ *   радио, YouTube и др. (правило «Единый размер всех окон модулей» в ui_styles.js).
  * Как пользоваться:
  *   - нажатие на строку списка разворачивает/сворачивает её (было: открывало список в плеере);
  *   - стрелка >>> слева открывает этот список на главном экране плеера (тем же входом, что и нажатие на
  *     вкладку под поиском: selectPlaylistTabV71; там же он и выделен) и прячет окно (было: ▸ разворачивала);
  *   - внутри каждого списка и подсписка видны его треки; нажатие на трек открывает в плеере его список,
  *     прокручивает к треку и подсвечивает его той же рамкой, что и удержание кнопки плей/пауза
- *     (классы jenny-hold-locate-audio-v235 / -video-v235). Воспроизведение при этом не запускается.
+ *     (классы jenny-hold-locate-audio-v235 / -video-v235) и запускает его.
  *     Новое нажатие отменяет прошлую подсветку и её таймеры сразу;
  *   - в одной ветке показывается не больше 1500 строк (дальше — строка «… ещё N»): страница с десятками
  *     тысяч строк на телефоне тормозит.
@@ -205,7 +212,10 @@
         st.id = 'jennyListTreeStyleV446';
         st.textContent =
             '#' + BTN_ID + '{flex:0 0 auto;width:34px;height:34px;margin-left:6px;padding:0;border-radius:9px;border:1px solid var(--border-uniform,#30363d);background:#161b22;color:#c9d1d9;font-size:16px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;}' +
-            '#' + MODAL_ID + ' .jlt-card-v446{width:100%;max-width:460px;height:100%;max-height:100%;background:#080b10;border:1.5px solid var(--border-uniform,#7341be);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;}' +
+            // [FIX-LIST-TREE-PLAY-V451] те же габариты, что у окон других модулей: между шапкой и нижней декой
+            // (было: общий вид .jenny-modal-backdrop-v71 — на весь экран, поверх шапки и деки)
+            '#' + MODAL_ID + '{z-index:2147483000 !important;position:fixed !important;top:var(--jenny-module-top,50px) !important;bottom:var(--jenny-module-bottom,96px) !important;left:0 !important;right:0 !important;inset:var(--jenny-module-top,50px) 0 var(--jenny-module-bottom,96px) 0 !important;width:auto !important;height:auto !important;padding:4px 6px !important;box-sizing:border-box !important;align-items:stretch !important;justify-content:center !important;}' +
+            '#' + MODAL_ID + ' .jlt-card-v446{width:100%;max-width:560px;height:100%;max-height:100%;margin:0 auto;box-sizing:border-box;background:#080b10;border:1.5px solid var(--border-uniform,#7341be);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;}' +
             '#' + MODAL_ID + ' .jlt-body-v446{flex:1;overflow-y:auto;padding:6px 6px 14px 6px;-webkit-overflow-scrolling:touch;}' +
             '#' + MODAL_ID + ' .jlt-row-v446{display:flex;align-items:center;min-height:38px;border-radius:8px;color:#c9d1d9;font-size:13.5px;}' +
             '#' + MODAL_ID + ' .jlt-root-v446{font-weight:900;font-size:14.5px;color:#e6edf3;margin-top:4px;}' +
@@ -297,6 +307,26 @@
             document.querySelectorAll('.' + LOCATE_CLASSES.join(', .')).forEach(function(el) { el.classList.remove(LOCATE_CLASSES[0], LOCATE_CLASSES[1]); });
         } catch (e) {}
     }
+    // [FIX-LIST-TREE-PLAY-V451] запуск трека тем же путём, что и нажатие пальцем на «играть» в строке списка
+    function isPlayingNow(fn) {
+        try {
+            if (isVideo(fn)) {
+                var vs = window._vidStateV130 || {};
+                return Boolean(vs.active && String(vs.currentTitle || '').trim() === String(fn).trim());
+            }
+            if (String(window.currentPlayingTrack || '').trim() !== String(fn).trim()) return false;
+            var pl = document.getElementById('audioPlayer');
+            return !window._userPausedV75_2 && Boolean(window.isStudioPlaying || (pl && !pl.paused));
+        } catch (e) { return false; }
+    }
+    function startTrack(fn, row) {
+        try {
+            if (isPlayingNow(fn)) return;            // уже играет — та же кнопка поставила бы на паузу
+            var hit = row ? row.querySelector('.track-play-hitbox') : null;
+            if (hit) { hit.click(); return; }
+            if (typeof window.handleTrackPlayBtn === 'function') window.handleTrackPlayBtn(fn, 'main', null);
+        } catch (e) {}
+    }
     function pickTrack(node) {
         cancelLocate();                      // прошлая подсветка и её таймеры снимаются сразу
         var gen = locateGen, fn = node.track;
@@ -313,8 +343,10 @@
             try { row = (typeof window.findTrackRowElementInListV235 === 'function') ? window.findTrackRowElementInListV235(fn) : null; } catch (e) {}
             if (!row) {
                 if (++tries < 12) locateTimers.push(setTimeout(attempt, 120));      // список рисуется не мгновенно
+                else startTrack(fn, null);                                          // строки нет (например, скрыта слотами форматов) — запускаем напрямую
                 return;
             }
+            startTrack(fn, row);
             var cls = isVideo(fn) ? LOCATE_CLASSES[1] : LOCATE_CLASSES[0];
             row.classList.add(cls);
             try { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { try { row.scrollIntoView(); } catch (e2) {} }
@@ -329,6 +361,7 @@
         try { navigator.vibrate(15); } catch (e) {}
         var m = ensureModal();
         render();
+        try { if (typeof window.syncAllSourceModalsBoundsV256 === 'function') window.syncAllSourceModalsBoundsV256(); } catch (e) {}   // свежие границы шапки и деки
         m.style.setProperty('display', 'flex', 'important');
     };
     window._jennyListTreeModelV446 = function() { return buildModel(); };      // для проверки в отладчике
