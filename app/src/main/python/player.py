@@ -260,6 +260,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_guidelock_v448.js',   # [FIX-GUIDE-LOCK-V448] из стартового гида нельзя уйти, пока он не пройден и не выданы файлы, уведомления, фон
     'ui_soundsnap_v452.js',   # [FIX-SOUND-SNAPSHOT-V452] ВРЕМЕННО: нажатие на логотип — 3-секундный замер звука и отчёт (поиск причины треска)
     'ui_swipeguard_v454.js',  # [FIX-SWIPE-NOT-TAP-V454] свайп по ползункам (.hz-slider) и кнопкам частоты/разрядности экспорта не считается нажатием
+    'ui_exportfmt_v456.js',   # [FIX-EXPORT-FORMAT-LIST-V456] окно экспорта: список «Формат файла» и выбор режима по типу трека (без потерь -> XFLAC, сжатый -> родной формат)
 ]
 
 
@@ -1749,7 +1750,37 @@ def _auto_export_cmd_v455(kind, ffmpeg_bin, src_wav, dst, kbps_num):
         return head + ['-c:a', 'flac', '-compression_level', '8', dst]
     if kind == 'wavpack':
         return head + ['-c:a', 'wavpack', dst]
+    # [FIX-EXPORT-FORMAT-LIST-V456] форматы из выпадающего списка «Формат файла»
+    if kind == 'opus':
+        return head + ['-c:a', 'libopus', '-b:a', f"{max(12, min(510, kbps_num))}k", '-vbr', 'on', '-compression_level', '10', dst]
+    if kind == 'ac3':
+        return head + ['-c:a', 'ac3', '-b:a', f"{max(96, min(640, kbps_num))}k", dst]
+    if kind == 'eac3':
+        return head + ['-c:a', 'eac3', '-b:a', f"{max(96, min(640, kbps_num))}k", dst]
+    if kind == 'mp2':
+        return head + ['-c:a', 'mp2', '-b:a', f"{max(64, min(384, kbps_num))}k", dst]
+    if kind == 'wma':
+        return head + ['-c:a', 'wmav2', '-ar', '44100', '-b:a', f"{max(48, min(320, kbps_num))}k", dst]   # WMA не принимает частоты выше 48 кГц
+    if kind == 'dts':
+        return head + ['-c:a', 'dca', '-strict', '-2', '-ar', '48000', '-b:a', '1411k', dst]
+    if kind == 'tta':
+        return head + ['-c:a', 'tta', dst]
+    if kind == 'aiff':
+        return head + ['-f', 'aiff', dst]
+    if kind == 'spx':
+        return head + ['-c:a', 'libspeex', '-ar', '32000', dst]
     return None
+
+
+# [FIX-EXPORT-FORMAT-LIST-V456] выпадающий список «Формат файла» в окне экспорта: значение -> (расширение, кодировщик)
+_EXPORT_FORMATS_V456 = {
+    'opus': ('.opus', 'opus'), 'mp3': ('.mp3', 'mp3'), 'ogg': ('.ogg', 'vorbis'), 'm4a': ('.m4a', 'aac'),
+    'aac': ('.aac', 'aac'), 'flac': ('.flac', 'flac'), 'wv': ('.wv', 'wavpack'), 'alac': ('.m4a', 'alac'),
+    'aiff': ('.aiff', 'aiff'), 'tta': ('.tta', 'tta'), 'ac3': ('.ac3', 'ac3'), 'eac3': ('.eac3', 'eac3'),
+    'mp2': ('.mp2', 'mp2'), 'wma': ('.wma', 'wma'), 'dts': ('.dts', 'dts'), 'spx': ('.spx', 'spx'),
+}
+# исходники «без потерь»: для них «Авто» сохраняет в XFLAC, а не в родной формат
+_LOSSLESS_EXT_V456 = ('.xflac', '.flac', '.wav', '.wv', '.ape', '.alac', '.aiff', '.aif', '.tta', '.dsf', '.dff')
 
 
 @post('/api/export')
@@ -1791,17 +1822,27 @@ def export_track():
 
         # [FIX-EXPORT-AUTO-SOURCE-FORMAT-V455] «Авто» = формат исходника (см. пояснение над функцией)
         auto_target_v455 = None
-        if raw_mode_br == 'orig':
+        # [FIX-EXPORT-FORMAT-LIST-V456] формат, выбранный в списке «Формат файла», главнее «Авто»;
+        # кнопки XFLAC и «чистый WAV» главнее списка (окно само сбрасывает список на «Авто» при их выборе)
+        fmt_v456 = (request.forms.get('export_format', 'auto') or 'auto').strip().lower()
+        explicit_fmt_v456 = (fmt_v456 != 'auto' and not raw_mode_br.startswith('xflac') and raw_mode_br != 'wav_pcm')
+        if explicit_fmt_v456 and fmt_v456 == 'wav':
+            raw_mode_br = 'wav_pcm'
+        elif explicit_fmt_v456 and fmt_v456 in _EXPORT_FORMATS_V456:
+            auto_target_v455 = _EXPORT_FORMATS_V456[fmt_v456]
+        elif raw_mode_br == 'orig':
             auto_src_ext_v455 = os.path.splitext(orig_path or original_name)[1].lower()
-            if auto_src_ext_v455 == '.xflac':
+            if auto_src_ext_v455 in _LOSSLESS_EXT_V456:
+                # [FIX-EXPORT-FORMAT-LIST-V456] исходник без потерь (flac, wav и подобные) в «Авто» идёт в XFLAC
                 raw_mode_br = 'xflac_ultra'
-            elif auto_src_ext_v455 == '.wav':
-                raw_mode_br = 'wav_pcm'
             else:
                 try:
                     auto_target_v455 = _auto_export_target_v455(auto_src_ext_v455, find_ffmpeg_binary(), orig_path)
                 except Exception:
                     auto_target_v455 = None
+                if auto_target_v455 and auto_target_v455[1] in ('alac', 'ogg_flac'):
+                    auto_target_v455 = None
+                    raw_mode_br = 'xflac_ultra'
 
         xflac_modes_map = {
             'xflac_lossless': (0, '_bitperfect.xflac'),

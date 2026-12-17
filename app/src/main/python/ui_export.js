@@ -95,6 +95,7 @@ window.executeTrackExportV69 = async function() {
             formData.append('engine_mode', engineMode);
             formData.append('gear_key', gearKey);
             formData.append('pocket_bitrate', brModeNow);
+            formData.append('export_format', (window.appConfig && window.appConfig.exportFormatV456) || 'auto');   // [FIX-EXPORT-FORMAT-LIST-V456] выбор из списка «Формат файла»
             formData.append('sample_rate_mode', srModeNow);
             formData.append('bit_depth_mode', bdModeNow);
             let res = await fetch('/api/export', { method: 'POST', body: formData });
@@ -356,6 +357,7 @@ window.executeTrackExportV69 = async function() {
         formData.append('engine_mode', engineMode);
         formData.append('gear_key', gearKey);
         formData.append('pocket_bitrate', (window.appConfig && window.appConfig.pocketBitrateV77) || '48k');
+        formData.append('export_format', (window.appConfig && window.appConfig.exportFormatV456) || 'auto');   // [FIX-EXPORT-FORMAT-LIST-V456]
         formData.append('sample_rate_mode', (window.appConfig && window.appConfig.exportSampleRateV86) || 'orig');
         formData.append('bit_depth_mode', (window.appConfig && window.appConfig.exportBitDepthV157) || 'orig');
         const kInp = document.getElementById('inpPocketKeyV78');

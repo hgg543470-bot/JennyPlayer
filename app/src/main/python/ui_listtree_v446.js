@@ -185,13 +185,22 @@
                 '<span class="jlt-name-v446"><span class="jlt-icon-v446">' + (isVideo(node.track) ? '🎬' : '♪') + '</span>' + esc(node.track) + '</span></div>';
         }
         var open = Boolean(openMap[node.key]);
-        var html = '<div class="jlt-row-v446' + (isCurrent(node) ? ' jlt-cur-v446' : '') + (node.root ? ' jlt-root-v446' : '') + (open ? ' jlt-open-v446' : '') +
-            '" style="padding-left:' + pad + 'px;' + (open ? 'top:' + (depth * STICKY_H) + 'px;' : '') + '" data-depth="' + depth + '" data-path="' + path + '">' +
+        // [FIX-LIST-TREE-STICKY-V457] прилипают только самый первый каталог (Аудио / Видео) и последний
+        // развёрнутый (тот, внутри которого больше ничего не раскрыто); промежуточные — нет
+        var kidsOpen = open ? node.kids() : [];
+        var hasOpenKid = false;
+        for (var k = 0; k < kidsOpen.length; k++) {
+            if (kidsOpen[k].track === undefined && kidsOpen[k].more === undefined && openMap[kidsOpen[k].key]) { hasOpenKid = true; break; }
+        }
+        var stick = open && (node.root || !hasOpenKid);
+        var stickTop = node.root ? 0 : STICKY_H;
+        var html = '<div class="jlt-row-v446' + (isCurrent(node) ? ' jlt-cur-v446' : '') + (node.root ? ' jlt-root-v446' : '') + (open ? ' jlt-open-v446' : '') + (stick ? ' jlt-stick-v457' : '') +
+            '" style="padding-left:' + pad + 'px;' + (stick ? 'top:' + stickTop + 'px;' : '') + '" data-stick="' + (stick ? stickTop : -1) + '" data-depth="' + depth + '" data-path="' + path + '">' +
             '<span class="jlt-go-v446" data-act="go" title="' + esc(tr('Открыть этот список в плеере', 'Open this list in the player')) + '">&gt;&gt;&gt;</span>' +
             '<span class="jlt-name-v446" data-act="toggle"><span class="jlt-icon-v446">' + node.icon + '</span>' + esc(node.name) + '</span>' +
             '<span class="jlt-cnt-v446" data-act="toggle">' + node.n + '</span></div>';
         if (open) {
-            var kids = node.kids();
+            var kids = kidsOpen;
             if (!kids.length) html += '<div class="jlt-empty-v446" style="padding-left:' + (pad + 62) + 'px;">' + tr('пусто', 'empty') + '</div>';
             for (var i = 0; i < kids.length; i++) html += rowHtml(kids[i], depth + 1, path + '.' + i);
             // [FIX-LIST-TREE-STICKY-V453] раскрытая строка и её содержимое — в одной обёртке: строка «прилипает»
@@ -237,8 +246,9 @@
             // [FIX-LIST-TREE-STICKY-V453] раскрытый каталог остаётся вверху окна, пока листаются его треки
             // (иначе, чтобы свернуть список на 1500 треков, приходилось листать назад до его названия)
             '#' + MODAL_ID + ' .jlt-body-v446{padding-top:0;position:relative;}' +
-            '#' + MODAL_ID + ' .jlt-open-v446{position:sticky;z-index:3;height:' + STICKY_H + 'px;min-height:' + STICKY_H + 'px;margin-top:0;box-sizing:border-box;background:#080b10;border-radius:0;box-shadow:0 1px 0 rgba(115,65,190,0.55);}' +
-            '#' + MODAL_ID + ' .jlt-open-v446.jlt-cur-v446{background:linear-gradient(rgba(88,166,255,0.16),rgba(88,166,255,0.16)),#080b10;outline-offset:-1px;}';
+            '#' + MODAL_ID + ' .jlt-stick-v457{position:sticky;z-index:3;height:' + STICKY_H + 'px;min-height:' + STICKY_H + 'px;margin-top:0;box-sizing:border-box;background:#080b10;border-radius:0;box-shadow:0 1px 0 rgba(115,65,190,0.55);}' +
+            '#' + MODAL_ID + ' .jlt-root-v446.jlt-stick-v457{z-index:4;}' +
+            '#' + MODAL_ID + ' .jlt-stick-v457.jlt-cur-v446{background:linear-gradient(rgba(88,166,255,0.16),rgba(88,166,255,0.16)),#080b10;outline-offset:-1px;}';
         document.head.appendChild(st);
     }
     function ensureModal() {
@@ -255,12 +265,47 @@
                 '<button type="button" id="btnListTreeCloseV446" style="padding:5px 11px;border-radius:7px;border:1px solid #30363d;background:#161b22;color:#c9d1d9;font-weight:bold;cursor:pointer;">✕</button></div>' +
                 '<div class="jlt-body-v446" id="jennyListTreeBodyV446"></div>' +
             '</div>';
+        // [FIX-LIST-TREE-SCROLL-TAP-V457] На телефоне при листании списка каталоги сами закрывались, когда
+        // треки проезжали под закреплёнными строками (на стенде не воспроизвелось). Защита: нажатием
+        // считается только касание, которое началось при стоящем списке, не сдвинулось, не сопровождалось
+        // прокруткой и закончилось на той же строке, которая реально видна под пальцем.
+        var tapSt = { scrollTs: 0, downTs: 0, x: 0, y: 0, scrollAtDown: 0, wasScrolling: false, moved: false };
+        m.addEventListener('scroll', function() { tapSt.scrollTs = Date.now(); }, true);
+        m.addEventListener('pointerdown', function(ev) {
+            var bodyEl = document.getElementById('jennyListTreeBodyV446');
+            tapSt.downTs = Date.now();
+            tapSt.x = ev.clientX; tapSt.y = ev.clientY;
+            tapSt.scrollAtDown = bodyEl ? bodyEl.scrollTop : 0;
+            tapSt.wasScrolling = (Date.now() - tapSt.scrollTs) < 180;      // палец остановил едущий список
+            tapSt.moved = false;
+        }, true);
+        m.addEventListener('pointermove', function(ev) {
+            if (Math.abs(ev.clientX - tapSt.x) > 10 || Math.abs(ev.clientY - tapSt.y) > 10) tapSt.moved = true;
+        }, true);
+        function isCleanTap(ev, rowEl) {
+            try {
+                if (!tapSt.downTs) return true;                              // нажатие без касания (клавиатура, тест)
+                var bodyEl = document.getElementById('jennyListTreeBodyV446');
+                if (tapSt.wasScrolling || tapSt.moved) return false;
+                if (bodyEl && Math.abs(bodyEl.scrollTop - tapSt.scrollAtDown) > 2) return false;
+                if (tapSt.scrollTs > tapSt.downTs) return false;
+                if (Math.abs(ev.clientX - tapSt.x) > 10 || Math.abs(ev.clientY - tapSt.y) > 10) return false;
+                if (rowEl && (ev.clientX || ev.clientY)) {
+                    var under = document.elementFromPoint(ev.clientX, ev.clientY);
+                    var underRow = (under && under.closest) ? under.closest('.jlt-row-v446') : null;
+                    if (underRow !== rowEl) return false;                    // под пальцем на самом деле другая строка
+                }
+            } catch (e) {}
+            return true;
+        }
+        window._jennyListTreeTapStateV457 = function() { return JSON.parse(JSON.stringify(tapSt)); };   // для проверки в отладчике
         m.addEventListener('click', function(ev) {
             var t = ev.target;
             if (t === m || (t.closest && t.closest('#btnListTreeCloseV446'))) { hide(); return; }
             var actEl = t.closest ? t.closest('[data-act]') : null;
             var row = t.closest ? t.closest('.jlt-row-v446') : null;
             if (!actEl || !row) return;
+            if (!isCleanTap(ev, row)) return;       // [FIX-LIST-TREE-SCROLL-TAP-V457]
             var node = nodeByPath(row.getAttribute('data-path'));
             if (!node) { render(); return; }
             var act = actEl.getAttribute('data-act');
@@ -277,7 +322,14 @@
                     var bodyEl = document.getElementById('jennyListTreeBodyV446');
                     var again = bodyEl.querySelector('.jlt-row-v446[data-path="' + row.getAttribute('data-path') + '"]');
                     if (again) {
-                        var lim = bodyEl.getBoundingClientRect().top + Number(again.getAttribute('data-depth') || 0) * STICKY_H;
+                        // сколько прилипших строк-родителей окажется над этой строкой (после сворачивания прилипать может начать её родитель)
+                        var stuckAbove = 0, g = again.parentElement;
+                        while (g && g !== bodyEl) {
+                            var head = g.firstElementChild;
+                            if (head && head !== again && head.classList && head.classList.contains('jlt-stick-v457')) stuckAbove++;
+                            g = g.parentElement;
+                        }
+                        var lim = bodyEl.getBoundingClientRect().top + stuckAbove * STICKY_H;
                         var top = again.getBoundingClientRect().top;
                         if (top < lim) bodyEl.scrollTop -= (lim - top);
                     }
