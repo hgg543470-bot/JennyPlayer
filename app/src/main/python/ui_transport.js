@@ -1540,8 +1540,29 @@ return _origHandleTrackPlayV130.apply(this, arguments);
         var useStudioRam = Boolean(!window.appConfig || window.appConfig.studioMode !== false);
         var deferHtmlSrcForXflacRam = Boolean(needPreviewStream && useStudioRam && !(cachedEntry && cachedEntry.buf));
 
+        // [FIX-REVERSE-NEXT-TRACK-V442] Сообщение пользователя (17.12.2026): включён режим «задом наперёд», переключаю
+        // на следующий трек (mp3/opus/ogg/m4a) — пока идёт распаковка, штатный проигрыватель играет его с начала
+        // вперёд, хотя режим не выключался. «Лучше подождать чуток, чем ловить диссонанс»; на .xflac так уже и было
+        // (пара секунд тишины, потом с конца назад). Теперь у обычных форматов так же: в режиме «задом наперёд»
+        // штатный проигрыватель на время распаковки идёт без звука, а память стартует с конца трека.
+        var revWaitV442 = Boolean(useStudioRam && !deferHtmlSrcForXflacRam && !(cachedEntry && cachedEntry.buf)
+            && (window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed)));
+        window._revWaitTrackV442 = revWaitV442 ? filename : null;
         if (window.htmlGain && window.htmlGain.gain) {
-            window.htmlGain.gain.value = deferHtmlSrcForXflacRam ? 0.0 : 1.0;
+            window.htmlGain.gain.value = (deferHtmlSrcForXflacRam || revWaitV442) ? 0.0 : 1.0;   // было: deferHtmlSrcForXflacRam ? 0.0 : 1.0
+        }
+        if (revWaitV442) {
+            // страховка: если память так и не заиграла (сбой распаковки, очень длинный файл) — через 12 с звук
+            // штатного проигрывателя возвращается, чтобы не остаться в тишине навсегда
+            setTimeout(function() {
+                try {
+                    if (window._revWaitTrackV442 !== filename || window.currentPlayingTrack !== filename) return;
+                    window._revWaitTrackV442 = null;
+                    if (!window.isStudioPlaying && window.htmlGain && window.htmlGain.gain && window.htmlGain.gain.value === 0) {
+                        window.htmlGain.gain.value = 1.0;
+                    }
+                } catch (eW) {}
+            }, 12000);
         }
 
         // Для обычных форматов (.mp3/.flac/.opus/.m4a/.wav) запускаем <audio> сразу на полный файл mediaUrl;
@@ -1986,6 +2007,12 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 handoffSec = player.currentTime;
             }
             window.stopXflacPreviewNodeV264(true);
+            // [FIX-REVERSE-NEXT-TRACK-V442] ждали распаковку в тишине в режиме «задом наперёд» — стартуем с конца
+            // трека (место 0 на «обратных» часах), как .xflac, а не с того места, куда успел дойти немой проигрыватель
+            if (window._revWaitTrackV442 === filename) {
+                window._revWaitTrackV442 = null;
+                if (window.isReversed || (window.scrubState && window.scrubState.isPhysicallyReversed)) handoffSec = 0;
+            }
 
             window.studioBuffer = decodedBuffer;
             // [FIX-SOFT-AUTOGAIN-V437] Сначала пробуем применить авто-громкость без пересборки цепи (плавно, за 1,2 с):
@@ -2037,6 +2064,11 @@ return _origHandleTrackPlayV130.apply(this, arguments);
                 else titleEl.innerText = '🎵 ⏸ ' + filename;
             }
         } finally {
+            // [FIX-REVERSE-NEXT-TRACK-V442] распаковка не удалась — возвращаем звук штатному проигрывателю
+            if (mySeq === window._audioTrackLoadSeqV216 && window._revWaitTrackV442 === filename && !window.studioBuffer) {
+                window._revWaitTrackV442 = null;
+                try { if (window.htmlGain && window.htmlGain.gain && !window.isStudioPlaying) window.htmlGain.gain.value = 1.0; } catch (eU) {}
+            }
             if (mySeq === window._audioTrackLoadSeqV216) {
                 window._resumingFromUserPlayV232 = false;
                 window._trackActivelyLoadingToRamV237 = false;
