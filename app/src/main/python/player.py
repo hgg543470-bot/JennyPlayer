@@ -253,6 +253,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_header_v427.js',      # [FIX-KILL-ALL-GENERIC-V427] рубильник всех модулей; [FIX-SEARCH-FILL-V427] ширина поиска по событию; галочка кнопки YT
     'ui_handover_v430.js',    # [FIX-SEAMLESS-HANDOVER-V430] эстафета «штатный проигрыватель → память» точно по отсчётам, без рывка
     'ui_firstrun_v440.js',    # [FIX-LANG-INTRO-ONCE-V440] кнопка языка и её анимации — только при первом запуске (переживает переустановку)
+    'ui_resume_v443.js',      # [FIX-REMEMBER-POS-V443] галочка «Запоминать позицию» + «только для файлов длиннее … минут»
 ]
 
 
