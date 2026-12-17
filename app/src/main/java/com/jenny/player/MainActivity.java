@@ -2155,6 +2155,61 @@ public class MainActivity extends AppCompatActivity {
 
         
 
+        // === BEGIN [FIX-AUTOSTART-GUIDE-V444] ===
+        // Причина (сообщение пользователя 17.12.2026, POCO F9 Ultra / HyperOS): закреплённое уведомление пропадает,
+        // когда программу смахивают из списка недавних. Оболочка Xiaomi при смахивании останавливает программу
+        // целиком, если ей не разрешён «Автозапуск»; служба (она объявлена START_STICKY и сама вернула бы
+        // уведомление) после этого подняться не может. Само это разрешение программа себе выдать не в силах —
+        // его включает только владелец телефона. Поэтому здесь лишь кнопка, открывающая нужный экран.
+        // Возвращает, какой экран удалось открыть: "autostart" (список автозапуска Xiaomi), "details"
+        // (карточка программы в настройках Android — запасной путь) или "" (ничего не открылось).
+        @JavascriptInterface
+        public String openAutostartSettingsV444() {
+            String[][] targets = new String[][] {
+                { "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity" },
+                { "com.miui.securitycenter", "com.miui.appmanager.ApplicationsDetailsActivity" }
+            };
+            for (int i = 0; i < targets.length; i++) {
+                try {
+                    Intent it = new Intent();
+                    it.setComponent(new android.content.ComponentName(targets[i][0], targets[i][1]));
+                    if (i == 1) {
+                        it.putExtra("package_name", getPackageName());
+                        it.putExtra("package_label", "Jenny Player");
+                    }
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    isOpeningSettingsV146 = true;
+                    startActivity(it);
+                    return i == 0 ? "autostart" : "details";
+                } catch (Exception e) {
+                    isOpeningSettingsV146 = false;
+                }
+            }
+            try {
+                Intent it2 = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                it2.setData(Uri.parse("package:" + getPackageName()));
+                it2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                isOpeningSettingsV146 = true;
+                startActivity(it2);
+                return "details";
+            } catch (Exception e) {
+                isOpeningSettingsV146 = false;
+            }
+            return "";
+        }
+
+        // Производитель телефона маленькими буквами ("xiaomi", "samsung", …) — чтобы страница гида знала,
+        // показывать ли совет именно про Xiaomi / POCO / Redmi.
+        @JavascriptInterface
+        public String getDeviceMakerV444() {
+            try {
+                return (String.valueOf(Build.MANUFACTURER) + "|" + String.valueOf(Build.BRAND)).toLowerCase();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+        // === END [FIX-AUTOSTART-GUIDE-V444] ===
+
         // === JENNY_V237_DATASYNC_BRIDGE_START ===
         @JavascriptInterface
         public void updateDataSyncState(boolean active, String title, String status, int progressPct) {
