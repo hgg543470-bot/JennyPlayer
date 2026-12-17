@@ -8,23 +8,42 @@
  *   Соответствует пунктам "Все" и "Видео" сейчас».
  * Как устроены списки в плеере (ui_playlist.js) и что показывает дерево:
  *   🎵 Аудио  = вкладка «Все» (all)
+ *      ├ 🎼 Все треки            = сами треки вкладки «Все»
  *      ├ ❤️ Избранное            = вкладка fav
  *      ├ 🎤 По артистам           = вкладка artists; подсписки — артисты (selectedArtistV71)
  *      ├ 💿 По альбомам           = вкладка albums;  подсписки — альбомы (selectedAlbumV71)
  *      ├ 🏷️ По тегам              = вкладка tags;    подсписки — теги (selectedTagV74)
  *      └ 🎶 свои плейлисты        = appConfig.customPlaylistsV71
  *   🎬 Видео  = вкладка videos
+ *      ├ 🎞️ Все видео            = сами видео вкладки
  *      └ ❤️ Избранное            = вкладка fav в режиме «видео» (_favSubTabV216; у «Аудио» — в режиме «аудио»)
  *   Других подсписков у видео в плеере нет (collectActiveSubGroupsV73('videos') отдаёт артистов музыки —
  *   это не подсписки видео, поэтому в дерево они не выводятся).
  *   Дерево ничего не хранит само: названия, счётчики и подсписки каждый раз берутся у тех же функций, что
  *   рисуют полоску вкладок (getAllPlaylistTabsV71, getTrackCountForTabV71, collectActiveSubGroupsV73).
- * Как пользоваться: стрелка ▸ слева раскрывает/сворачивает ветку; нажатие на название открывает этот список
- *   на главном экране (тем же входом, что и нажатие на вкладку: selectPlaylistTabV71) и прячет окно.
+ * [FIX-LIST-TREE-TRACKS-V450] Правки по сообщению пользователя (17.12.2026, вечер):
+ *   «нужно сделать >>> такие стрелочки … вместо одной маленькой. Затем поменять нажатие на неё и нажатие на
+ *   строку … нажатие на строку должно разворачивать её, а стрелочка — открывать сам экран плеера с выбранным
+ *   плейлистом. Далее: названия плейлистов не должны быть в этом окне конечными, оно должно содержать списки
+ *   самих треков. Тап по треку так же разворачивает в плеере материнский список … он там так же должен быть
+ *   выделен. Ну и перематывать список к выбранному треку, и трек пусть подсвечивается так же, как при
+ *   удержании главной плей/паузы. Если человек успеет ткнуть на другой трек быстрее, чем закончится анимация
+ *   прошлого, — та должна отменяться».
+ * Как пользоваться:
+ *   - нажатие на строку списка разворачивает/сворачивает её (было: открывало список в плеере);
+ *   - стрелка >>> слева открывает этот список на главном экране плеера (тем же входом, что и нажатие на
+ *     вкладку под поиском: selectPlaylistTabV71; там же он и выделен) и прячет окно (было: ▸ разворачивала);
+ *   - внутри каждого списка и подсписка видны его треки; нажатие на трек открывает в плеере его список,
+ *     прокручивает к треку и подсвечивает его той же рамкой, что и удержание кнопки плей/пауза
+ *     (классы jenny-hold-locate-audio-v235 / -video-v235). Воспроизведение при этом не запускается.
+ *     Новое нажатие отменяет прошлую подсветку и её таймеры сразу;
+ *   - в одной ветке показывается не больше 1500 строк (дальше — строка «… ещё N»): страница с десятками
+ *     тысяч строк на телефоне тормозит.
  *   Раскрытые ветки запоминаются (localStorage jenny_list_tree_open_v446). В дереве видны и те вкладки,
  *   которые скрыты «глазом» в полоске.
  * Проверено на стенде (headless Chromium, подставной список треков): кнопка, раскрытие, выбор списка и
- *   подсписка, счётчики, ширина строки поиска. НЕ проверено: на телефоне с настоящей библиотекой и видео.
+ *   подсписка стрелкой >>>, раскрытие нажатием на строку, треки внутри списков, переход к треку с подсветкой
+ *   и отмена прошлой подсветки, счётчики, ширина строки поиска. НЕ проверено: на телефоне с настоящей библиотекой и видео.
  */
 ;(function() {
     if (window._jennyListTreeV446Installed) return;
@@ -33,6 +52,7 @@
     var MODAL_ID = 'jennyListTreeModalV446', BTN_ID = 'btnListTreeV446', OPEN_KEY = 'jenny_list_tree_open_v446';
     var SUB_PROP = { artists: 'selectedArtistV71', albums: 'selectedAlbumV71', tags: 'selectedTagV74' };
     var AUDIO_BRANCH_ICONS = { fav: '❤️', artists: '🎤', albums: '💿', tags: '🏷️' };
+    var SUB_ICONS = { artists: '👤', albums: '📀', tags: '🔖' };
     var MAX_CHILDREN = 1500;
     var openMap = { audio: true, video: true };
 
@@ -44,54 +64,101 @@
     } catch (e) {}
     function saveOpen() { try { localStorage.setItem(OPEN_KEY, JSON.stringify(openMap)); } catch (e) {} }
 
-    function count(tabId) { try { return Number(window.getTrackCountForTabV71(tabId)) || 0; } catch (e) { return 0; } }
-    function subGroups(tabId) {
+    function isVideo(fn) { try { return typeof window.isVideoFileNameV130 === 'function' && Boolean(window.isVideoFileNameV130(fn)); } catch (e) { return false; } }
+    function allowed(fn) { try { return typeof window.isTrackAllowedByFormatSlots !== 'function' || Boolean(window.isTrackAllowedByFormatSlots(fn)); } catch (e) { return true; } }
+    function sorted(arr, tabId) {
+        try { if (typeof window.sortTrackArrayForTabV71 === 'function') return window.sortTrackArrayForTabV71(arr, tabId) || arr; } catch (e) {}
+        return arr;
+    }
+    function allAudio() {
         try {
-            var g = (typeof window.collectActiveSubGroupsV73 === 'function') ? window.collectActiveSubGroupsV73(tabId) : null;
-            if (!g || typeof g !== 'object') return [];
-            return Object.keys(g).map(function(name) { return { name: name, n: Array.isArray(g[name]) ? g[name].length : 0 }; })
-                .sort(function(a, b) { return a.name.toLowerCase().localeCompare(b.name.toLowerCase()); });
+            var all = (window.lastData && window.lastData.all_tracks) || [];
+            var ok = (typeof window.isAudioTrackAllowedByFormatSlotsV150 === 'function') ? window.isAudioTrackAllowedByFormatSlotsV150 : allowed;
+            return sorted(all.filter(function(fn) { return !isVideo(fn) && ok(fn); }), 'all');
         } catch (e) { return []; }
     }
-    function favCount(video) {
+    function allVideo() {
         try {
-            var isVid = (typeof window.isVideoFileNameV130 === 'function') ? window.isVideoFileNameV130 : function() { return false; };
-            return (window.favorites || []).filter(function(fn) { return Boolean(isVid(fn)) === video; }).length;
-        } catch (e) { return 0; }
+            var items = (typeof window.getFilteredVideoItemsV150 === 'function') ? window.getFilteredVideoItemsV150() : [];
+            return items.map(function(it) { return it && it.name; }).filter(Boolean);
+        } catch (e) { return []; }
     }
+    function favTracks(video) {
+        try { return (window.favorites || []).filter(function(fn) { return isVideo(fn) === video && (video || allowed(fn)); }); } catch (e) { return []; }
+    }
+    function groupsOf(tabId) {
+        try {
+            var g = (typeof window.collectActiveSubGroupsV73 === 'function') ? window.collectActiveSubGroupsV73(tabId) : null;
+            return (g && typeof g === 'object') ? g : {};
+        } catch (e) { return {}; }
+    }
+    function count(tabId) { try { return Number(window.getTrackCountForTabV71(tabId)) || 0; } catch (e) { return 0; } }
     function tabs() { try { return window.getAllPlaylistTabsV71() || []; } catch (e) { return []; } }
 
-    // Узлы дерева. key — имя ветки для «раскрыто/свёрнуто»; tab/sub — что открыть по нажатию на название.
+    // Узел: { key, icon, name, n, tab, sub, favMode, kids() } — список; { track, parent } — трек.
+    function trackKids(listNode, getTracks) {
+        return function() {
+            var arr = getTracks() || [];
+            var out = arr.slice(0, MAX_CHILDREN).map(function(fn) { return { track: fn, parent: listNode }; });
+            if (arr.length > MAX_CHILDREN) out.push({ more: arr.length - MAX_CHILDREN });
+            return out;
+        };
+    }
+    function listNode(o, getTracks) {
+        o.kids = trackKids(o, getTracks);
+        return o;
+    }
     function buildModel() {
         var all = tabs(), byId = {};
         all.forEach(function(t) { byId[t.id] = t; });
+
+        var audio = { key: 'audio', icon: '🎵', name: tr('Аудио', 'Audio'), n: count('all'), tab: 'all', root: true };
         var audioKids = [];
-        ['fav', 'artists', 'albums', 'tags'].forEach(function(id) {
+        audioKids.push(listNode({ key: 'a:all', icon: '🎼', name: tr('Все треки', 'All tracks'), n: count('all'), tab: 'all' }, allAudio));
+        if (byId.fav) {
+            audioKids.push(listNode({ key: 'a:fav', icon: AUDIO_BRANCH_ICONS.fav, name: byId.fav.name, n: favTracks(false).length, tab: 'fav', favMode: 'audio' },
+                                    function() { return favTracks(false); }));
+        }
+        ['artists', 'albums', 'tags'].forEach(function(id) {
             if (!byId[id]) return;
-            audioKids.push({ key: 'a:' + id, icon: AUDIO_BRANCH_ICONS[id] || byId[id].icon, name: byId[id].name, n: (id === 'fav') ? favCount(false) : count(id),
-                             tab: id, lazySubs: SUB_PROP[id] ? id : null, favMode: (id === 'fav') ? 'audio' : undefined });
+            var branch = { key: 'a:' + id, icon: AUDIO_BRANCH_ICONS[id], name: byId[id].name, n: count(id), tab: id };
+            branch.kids = function() {
+                var g = groupsOf(id);
+                var names = Object.keys(g).sort(function(a, b) { return a.toLowerCase().localeCompare(b.toLowerCase()); });
+                var out = names.slice(0, MAX_CHILDREN).map(function(name) {
+                    var arr = Array.isArray(g[name]) ? g[name] : [];
+                    return listNode({ key: 's:' + id + ':' + name, icon: SUB_ICONS[id], name: name, n: arr.length, tab: id, sub: name },
+                                    function() { return sorted(arr, id); });
+                });
+                if (names.length > MAX_CHILDREN) out.push({ more: names.length - MAX_CHILDREN });
+                return out;
+            };
+            audioKids.push(branch);
         });
         all.forEach(function(t) {
-            if (t.isBuiltin || byId[t.id] !== t) return;
-            audioKids.push({ key: 'p:' + t.id, icon: t.icon || '🎶', name: t.name, n: count(t.id), tab: t.id });
+            if (t.isBuiltin) return;
+            audioKids.push(listNode({ key: 'p:' + t.id, icon: t.icon || '🎶', name: t.name, n: count(t.id), tab: t.id }, function() {
+                var pl = t.plObj || {};
+                return sorted((Array.isArray(pl.tracks) ? pl.tracks : []).filter(allowed), t.id);
+            }));
         });
-        var model = [{ key: 'audio', icon: '🎵', name: tr('Аудио', 'Audio'), n: count('all'), tab: 'all', kids: audioKids, root: true }];
+        audio.kids = function() { return audioKids; };
+
+        var model = [audio];
         if (byId.videos) {
-            var videoKids = byId.fav ? [{ key: 'v:fav', icon: '❤️', name: byId.fav.name, n: favCount(true), tab: 'fav', favMode: 'video' }] : [];
-            model.push({ key: 'video', icon: '🎬', name: tr('Видео', 'Video'), n: count('videos'), tab: 'videos', kids: videoKids, root: true });
+            var video = { key: 'video', icon: '🎬', name: tr('Видео', 'Video'), n: count('videos'), tab: 'videos', root: true };
+            var videoKids = [listNode({ key: 'v:all', icon: '🎞️', name: tr('Все видео', 'All videos'), n: count('videos'), tab: 'videos' }, allVideo)];
+            if (byId.fav) {
+                videoKids.push(listNode({ key: 'v:fav', icon: '❤️', name: byId.fav.name, n: favTracks(true).length, tab: 'fav', favMode: 'video' },
+                                        function() { return favTracks(true); }));
+            }
+            video.kids = function() { return videoKids; };
+            model.push(video);
         }
         return model;
     }
-    function kidsOf(node) {
-        if (node.kids) return node.kids;
-        if (!node.lazySubs) return [];
-        var tabId = node.lazySubs;
-        return subGroups(tabId).slice(0, MAX_CHILDREN).map(function(g) {
-            return { key: null, icon: tabId === 'artists' ? '👤' : (tabId === 'albums' ? '📀' : (tabId === 'tags' ? '🔖' : '📁')),
-                     name: g.name, n: g.n, tab: tabId, sub: g.name };
-        });
-    }
     function isCurrent(node) {
+        if (node.root || node.track !== undefined || node.more !== undefined) return false;
         var cur = window.activePlaylistTabV71 || 'all';
         if (node.tab !== cur) return false;
         if (node.favMode) return (window._favSubTabV216 || 'audio') === node.favMode;
@@ -101,18 +168,23 @@
     }
 
     function rowHtml(node, depth, path) {
-        var hasKids = Boolean(node.kids ? node.kids.length : node.lazySubs);
-        var open = hasKids && node.key && openMap[node.key];
-        var cur = isCurrent(node);
-        var html = '<div class="jlt-row-v446' + (cur ? ' jlt-cur-v446' : '') + (node.root ? ' jlt-root-v446' : '') + '" style="padding-left:' + (6 + depth * 18) + 'px;" data-path="' + path + '">' +
-            '<span class="jlt-arrow-v446" data-act="toggle">' + (hasKids ? (open ? '▾' : '▸') : '') + '</span>' +
-            '<span class="jlt-name-v446" data-act="pick"><span class="jlt-icon-v446">' + node.icon + '</span>' + esc(node.name) + '</span>' +
-            '<span class="jlt-cnt-v446" data-act="pick">' + node.n + '</span></div>';
+        var pad = 4 + depth * 16;
+        if (node.more !== undefined) {
+            return '<div class="jlt-empty-v446" style="padding-left:' + (pad + 46) + 'px;">… ' + tr('ещё', 'more') + ' ' + node.more + '</div>';
+        }
+        if (node.track !== undefined) {
+            return '<div class="jlt-row-v446 jlt-track-v446" style="padding-left:' + (pad + 46) + 'px;" data-path="' + path + '" data-act="track">' +
+                '<span class="jlt-name-v446"><span class="jlt-icon-v446">' + (isVideo(node.track) ? '🎬' : '♪') + '</span>' + esc(node.track) + '</span></div>';
+        }
+        var open = Boolean(openMap[node.key]);
+        var html = '<div class="jlt-row-v446' + (isCurrent(node) ? ' jlt-cur-v446' : '') + (node.root ? ' jlt-root-v446' : '') + (open ? ' jlt-open-v446' : '') +
+            '" style="padding-left:' + pad + 'px;" data-path="' + path + '">' +
+            '<span class="jlt-go-v446" data-act="go" title="' + esc(tr('Открыть этот список в плеере', 'Open this list in the player')) + '">&gt;&gt;&gt;</span>' +
+            '<span class="jlt-name-v446" data-act="toggle"><span class="jlt-icon-v446">' + node.icon + '</span>' + esc(node.name) + '</span>' +
+            '<span class="jlt-cnt-v446" data-act="toggle">' + node.n + '</span></div>';
         if (open) {
-            var kids = kidsOf(node);
-            if (!kids.length) {
-                html += '<div class="jlt-empty-v446" style="padding-left:' + (30 + (depth + 1) * 18) + 'px;">' + tr('пусто', 'empty') + '</div>';
-            }
+            var kids = node.kids();
+            if (!kids.length) html += '<div class="jlt-empty-v446" style="padding-left:' + (pad + 62) + 'px;">' + tr('пусто', 'empty') + '</div>';
             for (var i = 0; i < kids.length; i++) html += rowHtml(kids[i], depth + 1, path + '.' + i);
         }
         return html;
@@ -122,7 +194,7 @@
         for (var i = 0; i < parts.length; i++) {
             node = list[parts[i]];
             if (!node) return null;
-            list = kidsOf(node);
+            list = (typeof node.kids === 'function') ? node.kids() : [];
         }
         return node;
     }
@@ -138,10 +210,15 @@
             '#' + MODAL_ID + ' .jlt-row-v446{display:flex;align-items:center;min-height:38px;border-radius:8px;color:#c9d1d9;font-size:13.5px;}' +
             '#' + MODAL_ID + ' .jlt-root-v446{font-weight:900;font-size:14.5px;color:#e6edf3;margin-top:4px;}' +
             '#' + MODAL_ID + ' .jlt-cur-v446{background:rgba(88,166,255,0.16);outline:1px solid rgba(88,166,255,0.55);}' +
-            '#' + MODAL_ID + ' .jlt-arrow-v446{flex:0 0 34px;height:38px;display:inline-flex;align-items:center;justify-content:center;color:#8b949e;font-size:15px;cursor:pointer;}' +
+            '#' + MODAL_ID + ' .jlt-go-v446{flex:0 0 46px;height:34px;margin-right:4px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid rgba(63,185,80,0.45);background:rgba(63,185,80,0.10);color:#3fb950;font-family:monospace;font-size:13px;font-weight:900;letter-spacing:-1px;cursor:pointer;}' +
+            '#' + MODAL_ID + ' .jlt-go-v446:active{background:rgba(63,185,80,0.35);}' +
             '#' + MODAL_ID + ' .jlt-name-v446{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:9px 4px;cursor:pointer;}' +
+            '#' + MODAL_ID + ' .jlt-open-v446 .jlt-name-v446{color:#e6edf3;}' +
             '#' + MODAL_ID + ' .jlt-icon-v446{display:inline-block;width:24px;}' +
             '#' + MODAL_ID + ' .jlt-cnt-v446{flex:0 0 auto;min-width:30px;text-align:right;padding:9px 10px 9px 6px;color:#8b949e;font-size:12px;font-family:monospace;cursor:pointer;}' +
+            '#' + MODAL_ID + ' .jlt-track-v446{min-height:32px;font-size:12.5px;color:#9da7b3;cursor:pointer;}' +
+            '#' + MODAL_ID + ' .jlt-track-v446 .jlt-name-v446{padding:6px 8px 6px 0;}' +
+            '#' + MODAL_ID + ' .jlt-track-v446:active{background:rgba(88,166,255,0.14);}' +
             '#' + MODAL_ID + ' .jlt-empty-v446{color:#6e7681;font-size:12px;padding-top:4px;padding-bottom:6px;}';
         document.head.appendChild(st);
     }
@@ -167,15 +244,13 @@
             if (!actEl || !row) return;
             var node = nodeByPath(row.getAttribute('data-path'));
             if (!node) { render(); return; }
-            if (actEl.getAttribute('data-act') === 'toggle') {
-                if (node.key && (node.kids ? node.kids.length : node.lazySubs)) {
-                    openMap[node.key] = !openMap[node.key];
-                    saveOpen();
-                    render();
-                }
-                return;
-            }
-            pick(node, ev);
+            var act = actEl.getAttribute('data-act');
+            if (act === 'track') { pickTrack(node); return; }
+            if (act === 'go') { pick(node); hide(); return; }
+            // нажатие на строку — развернуть / свернуть
+            openMap[node.key] = !openMap[node.key];
+            saveOpen();
+            render();
         });
         document.body.appendChild(m);
         return m;
@@ -192,24 +267,63 @@
         var m = document.getElementById(MODAL_ID);
         if (m) m.style.setProperty('display', 'none', 'important');
     }
-    function pick(node, ev) {
+    // открыть список в плеере — так же, как это делает нажатие на вкладку/капсулу под строкой поиска
+    function pick(node) {
         try { navigator.vibrate(15); } catch (e) {}
         try {
             var prop = SUB_PROP[node.tab];
+            if (node.favMode) { window._favSubTabV216 = node.favMode; window._userExplicitFavSubTabV218 = true; }   // «Избранное»: аудио или видео
             if (typeof window.selectPlaylistTabV71 === 'function' && (window.activePlaylistTabV71 || 'all') !== node.tab) {
                 window.selectPlaylistTabV71(node.tab, null);
             }
-            if (node.favMode) window._favSubTabV216 = node.favMode;       // «Избранное»: аудио или видео
             if (prop) {
                 // подсписок ставится напрямую (а не «переключателем» toggleSubFilterChipV74_3 — тот при повторном
-                // нажатии снял бы выбор); нажатие на саму ветку показывает её целиком, без выбранного подсписка
+                // нажатии снял бы выбор); стрелка на самой ветке показывает её целиком, без выбранного подсписка
                 window[prop] = (node.sub !== undefined) ? node.sub : null;
             }
             if (typeof window.renderPlaylistStripChipsV71 === 'function') window.renderPlaylistStripChipsV71();
             if (typeof window.renderActivePlaylistTracksV71 === 'function') window.renderActivePlaylistTracksV71(true);
         } catch (e) {}
-        hide();
     }
+
+    // переход к треку: открыть его список, прокрутить и подсветить, как при удержании плей/паузы
+    var LOCATE_CLASSES = ['jenny-hold-locate-audio-v235', 'jenny-hold-locate-video-v235'];
+    var locateTimers = [], locateGen = 0;
+    function cancelLocate() {
+        locateGen++;
+        locateTimers.forEach(function(t) { clearTimeout(t); });
+        locateTimers = [];
+        try {
+            document.querySelectorAll('.' + LOCATE_CLASSES.join(', .')).forEach(function(el) { el.classList.remove(LOCATE_CLASSES[0], LOCATE_CLASSES[1]); });
+        } catch (e) {}
+    }
+    function pickTrack(node) {
+        cancelLocate();                      // прошлая подсветка и её таймеры снимаются сразу
+        var gen = locateGen, fn = node.track;
+        try {
+            var sInp = document.getElementById('trackSearchInput');
+            if (sInp && sInp.value) { sInp.value = ''; if (typeof window.filterTracks === 'function') window.filterTracks(''); }   // иначе фильтр поиска спрячет трек
+        } catch (e) {}
+        pick(node.parent);
+        hide();
+        var tries = 0;
+        var attempt = function() {
+            if (gen !== locateGen) return;
+            var row = null;
+            try { row = (typeof window.findTrackRowElementInListV235 === 'function') ? window.findTrackRowElementInListV235(fn) : null; } catch (e) {}
+            if (!row) {
+                if (++tries < 12) locateTimers.push(setTimeout(attempt, 120));      // список рисуется не мгновенно
+                return;
+            }
+            var cls = isVideo(fn) ? LOCATE_CLASSES[1] : LOCATE_CLASSES[0];
+            row.classList.add(cls);
+            try { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { try { row.scrollIntoView(); } catch (e2) {} }
+            locateTimers.push(setTimeout(function() { if (gen === locateGen) row.classList.remove(cls); }, 2800));
+        };
+        locateTimers.push(setTimeout(attempt, 60));
+    }
+    window._jennyListTreeLocateStateV446 = function() { return { gen: locateGen, timers: locateTimers.length }; };   // для проверки в отладчике
+
     window.openListTreeV446 = function(ev) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         try { navigator.vibrate(15); } catch (e) {}
