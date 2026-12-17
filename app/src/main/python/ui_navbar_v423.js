@@ -158,6 +158,9 @@
     function closeWindow(el) {
         suppressBgTracking = true;
         try {
+            // [FIX-AUTOLOAD-OPENED-V447] сообщаем наружу, что окно закрыто явно (смахнуто в списке) — по этому
+            // событию ui_autoload_v445.js вычёркивает модуль из списка «вернуть при следующем запуске»
+            try { window.dispatchEvent(new CustomEvent('jenny-nav-window-closed-v447', { detail: { id: el.id || '' } })); } catch (eEv) {}
             minimized = minimized.filter(function(m) { return m.el !== el; });
             if (el.classList.contains('modal-overlay')) {
                 if (el.classList.contains('open')) {

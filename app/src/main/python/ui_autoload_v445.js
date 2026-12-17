@@ -1,24 +1,34 @@
 /* [JENNY-FILE-INFO] ui_autoload_v445.js
- * Что здесь: [FIX-AUTOLOAD-PINNED-V445] При запуске программы модули, прикреплённые в шапке (торрент, OST,
- *            радио, SoundCloud, YouTube, Spaces…), сами загружаются в фон — по одному, по очереди.
+ * Что здесь: [FIX-AUTOLOAD-PINNED-V445] + [FIX-AUTOLOAD-OPENED-V447] При запуске программы сами возвращаются в фон
+ *            те модули (торрент, OST, радио, SoundCloud, YouTube, Spaces), которые были открыты или лежали
+ *            в фоне перед закрытием программы, — по одному, последние использованные первыми.
  * Загрузка:  последний модуль в JENNY_BUNDLE_PLAYER (player.py).
  *
- * Причина (сообщение пользователя 17.12.2026): «хотелось бы возобновление неслужебных модулей — эквалайзер,
- *   настройки и подобное [не надо], а вот при закрытии приложения всё, что прикреплено в шапке, должно само
- *   загружаться, не … в 1 мс, а по очереди».
- * Как работает:
- *   - через 4 секунды после запуска берётся список прикреплённых в шапке модулей (getPinnedSourcesV91);
- *   - каждый открывается штатным входом (triggerSourceActionV91 — тем же, что и кнопка в шапке), ему даётся
- *     1,5 секунды на загрузку, затем он отправляется в фон (jennyNavSendToBackgroundV445 из ui_navbar_v423.js)
- *     и остаётся в списке открытых окон нижней панели; потом пауза и следующий;
+ * Причина (сообщения пользователя 17.12.2026): «хотелось бы возобновление неслужебных модулей — эквалайзер,
+ *   настройки и подобное [не надо] … должно само загружаться, не … в 1 мс, а по очереди».
+ *   Первая версия (V445) грузила все модули, прикреплённые в шапке. Уточнение пользователя в тот же день:
+ *   «модули должны открываться не сразу все, а только те, которые были открыты и не смахнуты до закрытия или
+ *   переустановки; и если сделаешь очерёдность — последние использованные вверху и первыми запускаются».
+ * Как работает ([FIX-AUTOLOAD-OPENED-V447]):
+ *   - пока программа работает, раз в 2 секунды сверяется список окон нижней панели (jennyNavListOpenWindowsV423):
+ *     какие модули открыты или лежат в фоне. Модуль, который сейчас на экране, считается «использованным
+ *     только что» и встаёт в начало списка. Убирается модуль из списка только когда его смахнули в списке
+ *     окон (событие jenny-nav-window-closed-v447 из ui_navbar_v423.js);
+ *   - список хранится в двух местах: в памяти страницы (localStorage jenny_open_modules_v447) и в файле
+ *     настроек на общем диске (Music/jenny_dsp_preset.json, поле openModulesV447) — файл не стирается при
+ *     удалении программы, поэтому список переживает переустановку;
+ *   - при запуске (через 4 секунды; после переустановки — когда пройден стартовый гид) модули из списка
+ *     открываются штатным входом (triggerSourceActionV91 — тем же, что и кнопка в шапке), каждому даётся
+ *     1,5 секунды на загрузку, затем он уходит в фон (jennyNavSendToBackgroundV445 из ui_navbar_v423.js).
+ *     Порядок — от последнего использованного: он запускается первым и стоит в списке окон первым;
  *   - пока модуль загружается, его окно невидимо и не ловит нажатия — на экране ничего не мелькает;
  *   - если человек в это время сам открыл какое-то окно, очередь ждёт, пока экран освободится (до минуты),
  *     и ничего у него не прячет; модуль, который уже открыт или уже в фоне, пропускается;
- *   - служебные окна (настройки, эквалайзер, темы и т. п.) не затрагиваются — их в списке шапки и нет;
- *   - пока не пройден стартовый гид (первый запуск), автозагрузка не идёт.
+ *   - служебные окна (настройки, эквалайзер, темы и т. п.) не запоминаются и не возвращаются.
  * Выключатель: галочка в настройках; хранится в localStorage jenny_autoload_pinned_v445 ('1'/'0'), по
- *   умолчанию включено (это просьба пользователя).
- * Проверено на стенде (headless Chromium, сервер-заглушка): очередь, порядок, «в фон», ожидание чужого окна.
+ *   умолчанию включено (это просьба пользователя). При выключенной галочке список всё равно ведётся.
+ * Проверено на стенде (headless Chromium, сервер-заглушка): запоминание, порядок, смахивание, возврат после
+ *   перезапуска и после «переустановки» (пустая память страницы + список из файла настроек).
  * НЕ проверено: что именно каждый модуль успевает загрузить из сети на телефоне и сколько это занимает памяти.
  */
 ;(function() {
@@ -26,8 +36,9 @@
     window._jennyAutoloadV445Installed = true;
 
     var KEY = 'jenny_autoload_pinned_v445';
+    var LIST_KEY = 'jenny_open_modules_v447', CFG_KEY = 'openModulesV447', TRACK_MS = 2000, GUIDE_WAIT_MS = 300000;
     var START_DELAY_MS = 4000, LOAD_MS = 1500, GAP_MS = 700, APPEAR_MS = 5000, BUSY_WAIT_MS = 60000;
-    // какое окно открывает каждый прикреплённый модуль (нужно, чтобы спрятать его на время загрузки)
+    // какое окно открывает каждый модуль (нужно, чтобы спрятать его на время загрузки и узнать его в списке окон)
     var WINDOWS = {
         torrent: ['jennyTorrentModalV91'],
         ost: ['jennyKhinsiderModalV88'],
@@ -67,6 +78,57 @@
         }
         return false;
     }
+    // ---- [FIX-AUTOLOAD-OPENED-V447] список «что было открыто», от последнего использованного ----
+    var mru = [];              // srcId, первый — использован последним
+    var tracking = false;
+    function cleanList(arr) {
+        var out = [];
+        (Array.isArray(arr) ? arr : []).forEach(function(id) { if (WINDOWS[id] && out.indexOf(id) === -1) out.push(id); });
+        return out;
+    }
+    function readLocalList() { try { var r = localStorage.getItem(LIST_KEY); return r === null ? null : cleanList(JSON.parse(r)); } catch (e) { return null; } }
+    function readConfigList() { return (window.appConfig && Array.isArray(window.appConfig[CFG_KEY])) ? cleanList(window.appConfig[CFG_KEY]) : null; }
+    function saveList() {
+        try { localStorage.setItem(LIST_KEY, JSON.stringify(mru)); } catch (e) {}
+        try {
+            if (window.appConfig) {
+                window.appConfig[CFG_KEY] = mru.slice();
+                try { localStorage.setItem('ytm_config', JSON.stringify(window.appConfig)); } catch (e2) {}
+            }
+            fetch('/api/config/save_single', { method: 'POST', body: JSON.stringify({ category: 'main', key: CFG_KEY, value: mru.slice() }) }).catch(function() {});
+        } catch (e) {}
+    }
+    function srcOfWindow(winId) {
+        for (var id in WINDOWS) { if (WINDOWS[id].indexOf(winId) !== -1 && id !== 'archive') return id; }
+        return null;
+    }
+    function trackTick() {
+        if (!tracking) return;
+        try {
+            var ns = navState(), onScreen = [], present = [];
+            (ns.open || []).forEach(function(w) { var s1 = srcOfWindow(w); if (s1) { if (onScreen.indexOf(s1) === -1) onScreen.push(s1); if (present.indexOf(s1) === -1) present.push(s1); } });
+            (ns.hidden || []).forEach(function(w) { var s2 = srcOfWindow(w); if (s2 && present.indexOf(s2) === -1) present.push(s2); });
+            var next = onScreen.slice();                                   // то, что на экране, — использовано только что
+            // Модуль остаётся в списке, даже если его сейчас нет ни на экране, ни в фоне: когда поверх одного модуля
+            // открывают другой, плеер просто прячет первый, и из списка окон он пропадает, хотя его никто не закрывал.
+            // Вычёркивается модуль только по явному закрытию — см. обработчик события ниже.
+            mru.forEach(function(id) { if (next.indexOf(id) === -1) next.push(id); });
+            present.forEach(function(id) { if (next.indexOf(id) === -1) next.push(id); });
+            if (JSON.stringify(next) !== JSON.stringify(mru)) { mru = next; saveList(); }
+        } catch (e) {}
+    }
+    setInterval(trackTick, TRACK_MS);
+    // явное закрытие окна (смахивание строки в списке окон нижней панели) — модуль больше не возвращаем
+    window.addEventListener('jenny-nav-window-closed-v447', function(ev) {
+        try {
+            var src = srcOfWindow(ev && ev.detail && ev.detail.id);
+            if (!src || !tracking) return;
+            var i = mru.indexOf(src);
+            if (i !== -1) { mru.splice(i, 1); saveList(); }
+        } catch (e) {}
+    });
+    window._jennyOpenModulesV447 = function() { return { list: mru.slice(), tracking: tracking }; };     // для проверки в отладчике
+
     async function loadOne(srcId) {
         var ids = WINDOWS[srcId];
         if (!ids) { report.skipped.push(srcId + ': неизвестный модуль'); return; }
@@ -104,37 +166,43 @@
     }
     async function run() {
         if (report.state !== 'idle') return;
-        if (!isOn()) { report.state = 'off'; return; }
-        try { if (localStorage.getItem('jenny_onboarding_done_v165') !== '1') { report.state = 'first-run'; return; } } catch (e) {}
-        if (typeof window.triggerSourceActionV91 !== 'function' || typeof window.getPinnedSourcesV91 !== 'function') { report.state = 'no-api'; return; }
+        try {
+            // после переустановки сначала идёт стартовый гид — ждём, пока его пройдут (до 5 минут)
+            var tg = performance.now();
+            while (localStorage.getItem('jenny_onboarding_done_v165') !== '1') {
+                report.state = 'first-run';
+                if (performance.now() - tg > GUIDE_WAIT_MS) { tracking = true; return; }
+                await sleep(2000);
+            }
+        } catch (e) {}
+        var list = readLocalList();
+        if (list === null) list = readConfigList() || [];        // память страницы пуста (переустановка) — берём из файла настроек
+        mru = list.slice();
+        if (!isOn()) { report.state = 'off'; tracking = true; return; }
+        if (typeof window.triggerSourceActionV91 !== 'function') { report.state = 'no-api'; tracking = true; return; }
         report.state = 'running';
-        var pins = [];
-        try { pins = (window.getPinnedSourcesV91() || []).slice(); } catch (e) {}
-        var seenWin = {};
-        for (var i = 0; i < pins.length; i++) {
-            var id = pins[i], key = (WINDOWS[id] || [id])[0];
-            if (seenWin[key]) continue;      // «OST» и «архив» — одно и то же окно
-            seenWin[key] = true;
-            await loadOne(id);
+        for (var i = 0; i < list.length; i++) {
+            await loadOne(list[i]);
             if (!isOn()) break;
             await sleep(GAP_MS);
         }
         setCloak(null);
         report.state = 'done';
+        tracking = true;
         if (report.done.length && typeof window.showToast === 'function') {
-            window.showToast(tr('📌 Прикреплённые модули загружены в фон: ' + report.done.length + ' — они в списке окон (квадрат внизу)',
-                                '📌 Pinned modules loaded in background: ' + report.done.length));
+            window.showToast(tr('📌 Возвращено в фон модулей: ' + report.done.length + ' — они в списке окон (квадрат внизу)',
+                                '📌 Modules restored in background: ' + report.done.length));
         }
     }
-    setTimeout(function() { run().catch(function() { setCloak(null); report.state = 'error'; }); }, START_DELAY_MS);
+    setTimeout(function() { run().catch(function() { setCloak(null); report.state = 'error'; tracking = true; }); }, START_DELAY_MS);
 
     // галочка в настройках
     window.onToggleAutoloadPinnedV445 = function(checked, ev) {
         try { localStorage.setItem(KEY, checked ? '1' : '0'); } catch (e) {}
         if (typeof window.showToast === 'function') {
             window.showToast(checked
-                ? tr('📌 При следующем запуске прикреплённые в шапке модули загрузятся сами, по очереди', '📌 Pinned modules will load at next start')
-                : tr('📌 Автозагрузка прикреплённых модулей выключена', '📌 Pinned modules autoload is off'), ev);
+                ? tr('📌 При следующем запуске модули, открытые перед закрытием, вернутся в фон сами, по очереди', '📌 Modules open at exit will come back at next start')
+                : tr('📌 Возврат открытых модулей при запуске выключен', '📌 Restoring modules at start is off'), ev);
         }
     };
     function ensureRow() {
@@ -150,8 +218,8 @@
         row.style.cssText = 'border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #58a6ff;';
         row.innerHTML = '<label class="toggle-label" style="color:#e6edf3; font-weight:bold;">' +
             '<input type="checkbox" id="cfg_autoloadPinnedV445" onchange="if(window.onToggleAutoloadPinnedV445) window.onToggleAutoloadPinnedV445(this.checked, event)"> ' +
-            tr('📌 При запуске загружать в фон модули, прикреплённые в шапке (по одному, по очереди)',
-               '📌 At start, load header-pinned modules into the background (one by one)') + '</label>';
+            tr('📌 При запуске возвращать в фон модули, которые были открыты перед закрытием (по одному, последние использованные — первыми)',
+               '📌 At start, restore the modules that were open at exit (one by one, most recent first)') + '</label>';
         anchor.style.marginBottom = '10px';
         anchor.insertAdjacentElement('afterend', row);
         row.querySelector('input').checked = isOn();
