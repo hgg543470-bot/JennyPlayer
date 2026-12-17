@@ -110,3 +110,64 @@
         try { Object.keys(prevFinish).forEach(function(k) { window.finishOnboardingV165[k] = prevFinish[k]; }); } catch (e) {}
     }
 })();
+
+/* ================= [FIX-GUIDE-NOT-RESTORED-V449] отметка «гид пройден» не переживает удаление программы =================
+ * Просьба пользователя (17.12.2026): «давай сделаем, чтобы его прохождение не сохранялось при удалении».
+ * Причина: плеер держит копию всей памяти страницы (localStorage) в файле на общем диске
+ *   (jenny_user_data_v218.json; collectAllLocalStorageSnapshotV264 → /api/user_data/sync) и после переустановки
+ *   возвращает её целиком (loadPersistentUserDataV218). Вместе со всем остальным возвращалась и отметка
+ *   jenny_onboarding_done_v165 — гид считался пройденным, хотя разрешения у заново поставленной программы
+ *   ещё не выданы: человек попадал в пустой плеер.
+ * Как теперь:
+ *   - отметка больше не попадает в копию (вычёркивается из снимка перед отправкой);
+ *   - если в файле осталась старая копия с отметкой, после возврата данных отметка стирается — но только
+ *     когда в этой установке её не было при запуске и кнопку «Начать» в этом сеансе не нажимали.
+ *   Остальные данные (настройки, избранное, плейлисты и т. д.) возвращаются как раньше. Обе старые функции
+ *   не правились — обёрнуты. */
+;(function() {
+    if (window._jennyGuideNotRestoredV449Installed) return;
+    window._jennyGuideNotRestoredV449Installed = true;
+
+    var DONE_KEY = 'jenny_onboarding_done_v165';
+    var hadAtLoad = false, finishedNow = false;
+    try { hadAtLoad = localStorage.getItem(DONE_KEY) === '1'; } catch (e) {}
+
+    var prevFinish = window.finishOnboardingV165;
+    if (typeof prevFinish === 'function') {
+        window.finishOnboardingV165 = function() {
+            var r = prevFinish.apply(this, arguments);
+            try { if (localStorage.getItem(DONE_KEY) === '1') finishedNow = true; } catch (e) {}
+            return r;
+        };
+        try { Object.keys(prevFinish).forEach(function(k) { window.finishOnboardingV165[k] = prevFinish[k]; }); } catch (e) {}
+    }
+
+    var prevSnap = window.collectAllLocalStorageSnapshotV264;
+    if (typeof prevSnap === 'function') {
+        window.collectAllLocalStorageSnapshotV264 = function() {
+            var map = prevSnap.apply(this, arguments);
+            try { if (map && typeof map === 'object') delete map[DONE_KEY]; } catch (e) {}
+            return map;
+        };
+    }
+
+    function dropRestoredMark() {
+        try {
+            if (hadAtLoad || finishedNow) return;
+            if (localStorage.getItem(DONE_KEY) !== '1') return;
+            localStorage.removeItem(DONE_KEY);
+            // гид мог не открыться сам, если отметка вернулась раньше его проверки при запуске
+            var m = document.getElementById('jennyOnboardingModalV165');
+            var shown = Boolean(m && window.getComputedStyle(m).display !== 'none');
+            if (!shown && typeof window.openOnboardingGuideV165 === 'function') window.openOnboardingGuideV165(0);
+        } catch (e) {}
+    }
+    var prevLoad = window.loadPersistentUserDataV218;
+    if (typeof prevLoad === 'function') {
+        window.loadPersistentUserDataV218 = async function() {
+            try { return await prevLoad.apply(this, arguments); }
+            finally { dropRestoredMark(); }
+        };
+    }
+})();
+/* ================= END [FIX-GUIDE-NOT-RESTORED-V449] ================= */
