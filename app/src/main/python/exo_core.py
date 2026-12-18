@@ -9,6 +9,21 @@ import urllib.request
 from Crypto.Cipher import AES
 from Crypto.Util import Counter
 import exo_config as config 
+# [FIX-YTM-EXO-SHIZUKU] Внутри JennyPlayer нет `rish` (он живёт в Termux) и нет `ffmpeg` по имени.
+# Все команды `rish -c '...'` идут через Shizuku (exo_shell), ffmpeg — тот, что встроен в APK.
+import sys
+import exo_shell
+
+def _ffmpeg_bin():
+    pl = sys.modules.get('player')
+    if pl is not None and hasattr(pl, 'find_ffmpeg_binary'):
+        try: return pl.find_ffmpeg_binary()
+        except Exception: pass
+    return os.environ.get("FFMPEG_BINARY") or "ffmpeg"
+
+def _copy_db_to(db_path):
+    with open(db_path, "wb") as f_db:
+        f_db.write(exo_shell.run('run-as app.morphe.android.apps.youtube.music cat databases/offline.S1ERuS6soTjENNDyc6iFUQ.db'))
 
 try:
     import blackboxprotobuf
@@ -100,12 +115,11 @@ def apply_tags_and_cover(filepath, ext, title, artist, album, cover_path=None):
 
 def load_exi_mapping(key):
     try:
-        find_cmd = 'rish -c "find ' + config.YTM_DATA_DIR + ' -name cached_content_index.exi 2>/dev/null | head -n 1"'
-        exi_path = subprocess.check_output(find_cmd, shell=True).decode('utf-8').strip()
+        find_cmd = 'find ' + config.YTM_DATA_DIR + ' -name cached_content_index.exi 2>/dev/null | head -n 1'
+        exi_path = exo_shell.run_text(find_cmd).strip()
         if not exi_path:
             return {}
-        cat_cmd = 'rish -c "cat \'' + exi_path + '\'"'
-        exi_bytes = subprocess.check_output(cat_cmd, shell=True)
+        exi_bytes = exo_shell.run("cat '" + exi_path + "'")
         if len(exi_bytes) < 24:
             return {}
         import struct, io
@@ -141,7 +155,7 @@ def get_track_metadata_by_id(video_id):
     try:
         db_path = os.path.join(config.DIR, "offline_temp.db")
         if not os.path.exists(db_path):
-            os.system(f"rish -c 'run-as app.morphe.android.apps.youtube.music cat databases/offline.S1ERuS6soTjENNDyc6iFUQ.db' > {db_path}")
+            _copy_db_to(db_path)
         
         conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
@@ -177,7 +191,7 @@ def get_track_metadata(total_size):
     if not blackboxprotobuf: return None, None, None
     try:
         db_path = os.path.join(config.DIR, "offline_temp.db")
-        os.system(f"rish -c 'run-as app.morphe.android.apps.youtube.music cat databases/offline.S1ERuS6soTjENNDyc6iFUQ.db' > {db_path}")
+        _copy_db_to(db_path)
         
         conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
@@ -218,9 +232,9 @@ def get_track_metadata(total_size):
     return None, None, None
 
 def scan_directory(target_dir):
-    cmd = f"rish -c 'find \"{target_dir}\" -type f -name \"*.exo\" -exec stat -c \"%s %Y %n\" {{}} \\; 2>/dev/null'"
+    cmd = 'find "' + target_dir + '" -type f -name "*.exo" -exec stat -c "%s %Y %n" {} \\; 2>/dev/null'
     try:
-        paths_str = subprocess.check_output(cmd, shell=True).decode('utf-8').strip()
+        paths_str = exo_shell.run_text(cmd).strip()
     except:
         return {}
 
@@ -272,8 +286,7 @@ def process_audio_stream(stream_id, data):
         open(temp_merged, "wb").close()
         with open(temp_merged, "r+b") as f_m:
             for chunk in sorted_chunks:
-                cmd = f"rish -c 'cat \"{chunk['path']}\"'"
-                chunk_data = subprocess.check_output(cmd, shell=True)
+                chunk_data = exo_shell.run('cat "' + chunk['path'] + '"')
                 f_m.seek(chunk['offset'])
                 f_m.write(chunk_data)
             
@@ -375,9 +388,9 @@ def process_audio_stream(stream_id, data):
             safe_art, safe_tit, safe_alb = artist.replace('"', '\\"'), title.replace('"', '\\"'), config.ALBUM_SIGNATURE.replace('"', '\\"')
             
             if has_cover and ext == "m4a" and not MUTAGEN_AVAILABLE:
-                ff_cmd = f'ffmpeg -y -i "{raw_file_out}" -i "{thumb_path}" -map 0:a -map 1:v -c:a copy -c:v copy -disposition:v:0 attached_pic -metadata title="{safe_tit}" -metadata artist="{safe_art}" -metadata album="{safe_alb}" "{final_out}" < /dev/null 2>/dev/null'
+                ff_cmd = f'"{_ffmpeg_bin()}" -y -i "{raw_file_out}" -i "{thumb_path}" -map 0:a -map 1:v -c:a copy -c:v copy -disposition:v:0 attached_pic -metadata title="{safe_tit}" -metadata artist="{safe_art}" -metadata album="{safe_alb}" "{final_out}" < /dev/null 2>/dev/null'
             else:
-                ff_cmd = f'ffmpeg -y -i "{raw_file_out}" -c copy -metadata title="{safe_tit}" -metadata artist="{safe_art}" -metadata album="{safe_alb}" "{final_out}" < /dev/null 2>/dev/null'
+                ff_cmd = f'"{_ffmpeg_bin()}" -y -i "{raw_file_out}" -c copy -metadata title="{safe_tit}" -metadata artist="{safe_art}" -metadata album="{safe_alb}" "{final_out}" < /dev/null 2>/dev/null'
             
             os.system(ff_cmd)
             

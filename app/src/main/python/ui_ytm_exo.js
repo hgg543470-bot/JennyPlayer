@@ -160,3 +160,243 @@ document.addEventListener("DOMContentLoaded", function() {
         };
     }
 });
+
+/* ============================================================================
+ * [FIX-YTM-EXO-PLAYLIST] Исправления «Ловли блох» (декабрь 2026).
+ * Почему код выше не срабатывал:
+ *   1) он ждал переменную window.activePlaylistV71 — такой нет. Текущая вкладка лежит в
+ *      window.activePlaylistTabV71, а для созданного пользователем плейлиста там внутренний
+ *      номер вида 'pl_…'; название берётся из appConfig.customPlaylistsV71. Плейлист
+ *      «Youtube Music» обычный, ничего не захардкожено — узнаём его по названию;
+ *   2) он искал список #trackList, а в приложении список треков — #unifiedList;
+ *   3) состояние хранил в window.config (такого нет) и звал window.showToast (тоже нет);
+ *   4) адресов /api/exo/* на сервере не было (часть правки player.py не применилась).
+ * Старый код выше не удалён (правило проекта) — он теперь просто ни на что не влияет.
+ * Здесь: панель встаёт НАД треками плейлиста (сами треки — расшифрованные файлы из папки
+ * Music/exo — остаются видны), переключатель запоминается, доступ идёт через Shizuku.
+ * ============================================================================ */
+(function () {
+    if (window._ytmExoFixInstalled) return;
+    window._ytmExoFixInstalled = true;
+
+    var LS_KEY = 'jenny_ytm_flea_catcher_v1';
+    var pollTimer = null;
+    var lastSavedCount = -1;
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    function toast(msg) {
+        try {
+            var t = document.createElement('div');
+            t.textContent = msg;
+            t.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:2147483000;' +
+                'background:#2a0845;color:#fff;padding:10px 16px;border-radius:10px;border:1px solid #a371f7;' +
+                'font-size:14px;max-width:86vw;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.5);';
+            document.body.appendChild(t);
+            setTimeout(function () { t.remove(); }, 2600);
+        } catch (e) {}
+    }
+
+    function isEnabled() {
+        try { var v = localStorage.getItem(LS_KEY); if (v !== null) return v === '1'; } catch (e) {}
+        return !!(window.appConfig && window.appConfig.ytmFleaCatcher);
+    }
+
+    function saveEnabled(on) {
+        window.exoDaemonState.enabled = on;
+        try { localStorage.setItem(LS_KEY, on ? '1' : '0'); } catch (e) {}
+        window.appConfig = window.appConfig || {};
+        window.appConfig.ytmFleaCatcher = on;
+        try { if (typeof window.saveConfigToDisk === 'function') window.saveConfigToDisk(); } catch (e) {}
+    }
+
+    function isYtmTab() {
+        var tab = window.activePlaylistTabV71;
+        if (!tab) return false;
+        var pls = (window.appConfig && window.appConfig.customPlaylistsV71) || [];
+        var pl = null;
+        for (var i = 0; i < pls.length; i++) if (pls[i] && pls[i].id === tab) { pl = pls[i]; break; }
+        var name = pl ? pl.name : tab;
+        return /^\s*you\s*tube\s*music\s*$/i.test(String(name || ''));
+    }
+
+    function apiPost(path) {
+        return fetch(path, { method: 'POST' }).then(function (r) { return r.json(); }).catch(function () { return {}; });
+    }
+
+    function startDaemon() {
+        return apiPost('/api/exo/start').then(function (d) {
+            if (d && d.status === 'need_shizuku') {
+                var s = d.shizuku || {};
+                toast(!s.running ? '⚠️ Shizuku не запущен — открой Shizuku и запусти его'
+                                 : '🐈 Разреши JennyPlayer в окне Shizuku и нажми «Включить» ещё раз');
+            } else if (d && d.status === 'error') {
+                toast('❌ Демон не запустился: ' + String(d.error || '').split('\n').slice(-2).join(' '));
+            }
+            refreshPanel();
+            return d;
+        });
+    }
+
+    function stopDaemon() { return apiPost('/api/exo/stop').then(refreshPanel); }
+
+    // Переключатель в настройках (index.html вызывает window.onToggleFleaCatcher)
+    window.onToggleFleaCatcher = function (checked) {
+        var on = !!checked;
+        saveEnabled(on);
+        if (on) startDaemon(); else stopDaemon();
+        syncCheckbox();
+        if (isYtmTab()) renderPanel();
+    };
+
+    window.checkYtmPlaylistAccess = function () {
+        if (!isEnabled()) { toast('включи ловлю блох)) 🐈'); return false; }
+        return true;
+    };
+
+    function syncCheckbox() {
+        var cb = document.getElementById('cfg_ytmFleaCatcher');
+        if (cb) cb.checked = isEnabled();
+    }
+
+    function panelEl() { return document.getElementById('ytmExoPanelV1'); }
+
+    function renderPanel() {
+        var list = document.getElementById('unifiedList');
+        if (!list) return;
+        var p = panelEl();
+        if (!p) {
+            p = document.createElement('div');
+            p.id = 'ytmExoPanelV1';
+            p.style.cssText = 'margin:8px 6px 12px;padding:12px;border-radius:12px;' +
+                'background:linear-gradient(45deg,#2a0845,#6441A5);color:#fff;';
+        }
+        if (list.firstChild !== p) list.insertBefore(p, list.firstChild);
+
+        if (!isEnabled()) {
+            stopPolling();
+            p.innerHTML = '<div style="font-weight:bold;font-size:16px;">🐈 Ловля блох выключена</div>' +
+                '<div style="margin:6px 0 10px;color:#ddd;font-size:13px;">Демон ловит треки, которые ты слушаешь в YouTube Music (Morphe), ' +
+                'расшифровывает их и кладёт в папку Music/exo — они появятся в этом плейлисте.</div>' +
+                '<button id="ytmExoEnableBtnV1" style="background:#a371f7;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:bold;">Включить</button>';
+            var b = document.getElementById('ytmExoEnableBtnV1');
+            if (b) b.onclick = function () { window.onToggleFleaCatcher(true); };
+            return;
+        }
+
+        if (!document.getElementById('ytm_terminal_v1')) {
+            p.innerHTML =
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                '  <div style="font-size:18px;font-weight:bold;text-shadow:0 0 10px #ff00ff;">🐾 ЛОВЛЯ БЛОХ YTM</div>' +
+                '  <button id="ytmExoOffBtnV1" style="background:rgba(0,0,0,.35);color:#fff;border:1px solid #a371f7;border-radius:8px;padding:4px 10px;">Выключить</button>' +
+                '</div>' +
+                '<div id="ytm_status_v1" style="margin-top:6px;font-size:14px;color:#ddd;">Связываюсь с демоном…</div>' +
+                '<div id="ytm_shizuku_v1" style="margin-top:4px;font-size:13px;"></div>' +
+                '<div id="ytm_streams_v1" style="margin-top:8px;"></div>' +
+                '<div id="ytm_terminal_v1" style="margin-top:8px;background:#000;border:2px solid #333;border-radius:8px;padding:8px;' +
+                'height:150px;overflow-y:auto;font-family:monospace;font-size:11px;color:#0f0;">[SYS] Терминал демона…</div>';
+            var off = document.getElementById('ytmExoOffBtnV1');
+            if (off) off.onclick = function () { window.onToggleFleaCatcher(false); };
+        }
+        startPolling();
+    }
+
+    function removePanel() {
+        stopPolling();
+        var p = panelEl();
+        if (p) p.remove();
+    }
+
+    function refreshPanel() {
+        if (!panelEl() || !isEnabled()) return;
+        fetch('/api/exo/status').then(function (r) { return r.json(); }).then(function (d) {
+            if (!panelEl()) { stopPolling(); return; }
+            var sh = d.shizuku || {};
+            var st = document.getElementById('ytm_status_v1');
+            if (st) st.innerHTML = (d.running ? '🟢 Демон работает' : '🔴 Демон не запущен') +
+                ' · ' + new Date().toLocaleTimeString() +
+                (d.error ? '<div style="color:#ffb4b4;font-size:12px;white-space:pre-wrap;">' + esc(d.error) + '</div>' : '');
+
+            var shEl = document.getElementById('ytm_shizuku_v1');
+            if (shEl) {
+                if (!sh.bridge) shEl.innerHTML = '<span style="color:#ffb4b4;">Shizuku: нет моста в приложении (нужна новая сборка APK)</span>';
+                else if (!sh.running) shEl.innerHTML = '<span style="color:#ffb4b4;">Shizuku не запущен — открой приложение Shizuku и запусти</span>';
+                else if (!sh.permission) shEl.innerHTML = '<span style="color:#ffd27a;">Shizuku: нет разрешения</span> ' +
+                    '<button id="ytmExoAskShizukuV1" style="background:#a371f7;color:#fff;border:none;border-radius:6px;padding:3px 8px;">Разрешить</button>';
+                else shEl.innerHTML = '<span style="color:#9fffa8;">Shizuku: доступ есть</span>' +
+                    (!d.running ? ' <button id="ytmExoRestartV1" style="background:#a371f7;color:#fff;border:none;border-radius:6px;padding:3px 8px;">Запустить</button>' : '');
+                var ask = document.getElementById('ytmExoAskShizukuV1');
+                if (ask) ask.onclick = function () { apiPost('/api/exo/shizuku_request').then(function () { toast('Подтверди в окне Shizuku'); }); };
+                var rs = document.getElementById('ytmExoRestartV1');
+                if (rs) rs.onclick = function () { startDaemon(); };
+            }
+
+            var term = document.getElementById('ytm_terminal_v1');
+            if (term && d.logs && d.logs.length) {
+                var atBottom = term.scrollTop + term.clientHeight >= term.scrollHeight - 8;
+                term.innerHTML = d.logs.map(esc).join('<br>');
+                if (atBottom) term.scrollTop = term.scrollHeight;
+            }
+
+            var sd = document.getElementById('ytm_streams_v1');
+            if (sd) {
+                var html = '', saved = 0;
+                var streams = d.streams || {};
+                for (var sid in streams) {
+                    var s = streams[sid] || {};
+                    if (s.saved) saved++;
+                    html += '<div style="background:#222;padding:6px 8px;margin-bottom:4px;border-radius:6px;border-left:3px solid ' + (s.saved ? '#0f0' : '#f0f') + ';font-size:12px;">' +
+                        'ID: ' + esc(String(sid).substring(0, 8)) + '… · чанки: ' + (s.chunks ? s.chunks.length : 0) + ' · ' +
+                        '<span style="color:' + (s.saved ? '#0f0' : '#fa0') + ';">' + (s.saved ? 'РАСШИФРОВАНО' : 'ОЖИДАНИЕ…') + '</span></div>';
+                }
+                sd.innerHTML = html;
+                if (lastSavedCount >= 0 && saved > lastSavedCount) toast('✨ Новый трек в Music/exo — обнови список 🔄');
+                lastSavedCount = saved;
+            }
+        }).catch(function () {
+            var st = document.getElementById('ytm_status_v1');
+            if (st) st.textContent = '⚠️ Сервер не ответил на /api/exo/status';
+        });
+    }
+
+    function startPolling() {
+        if (pollTimer) return;
+        refreshPanel();
+        pollTimer = setInterval(function () {
+            if (!panelEl() || !isYtmTab()) { stopPolling(); return; }
+            refreshPanel();
+        }, 2000);
+    }
+
+    function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+
+    // Обёртка над текущей (последней) версией отрисовки плейлиста. Её могут переопределить
+    // модули, загруженные позже, — поэтому ставим метку и при необходимости оборачиваем заново.
+    function wrapRender() {
+        var cur = window.renderActivePlaylistTracksV71;
+        if (typeof cur !== 'function' || cur._ytmExoWrapped) return;
+        var w = function () {
+            var r = cur.apply(this, arguments);
+            try { if (isYtmTab()) renderPanel(); else removePanel(); } catch (e) {}
+            return r;
+        };
+        w._ytmExoWrapped = true;
+        window.renderActivePlaylistTracksV71 = w;
+    }
+
+    function boot() {
+        wrapRender();
+        syncCheckbox();
+        if (isEnabled()) setTimeout(startDaemon, 3000);
+        if (isYtmTab()) renderPanel();
+    }
+
+    document.addEventListener('DOMContentLoaded', function () { setTimeout(boot, 0); });
+    window.addEventListener('load', function () { setTimeout(function () { wrapRender(); syncCheckbox(); if (isYtmTab()) renderPanel(); }, 500); });
+    // страховка: если кто-то позже заменил функцию отрисовки целиком
+    setInterval(wrapRender, 5000);
+})();

@@ -23,6 +23,10 @@ try:
     import exo_daemon
 except:
     pass
+try:
+    import exo_routes  # [FIX-YTM-EXO-ROUTES] адреса /api/exo/* («Ловля блох»); раньше не применились из player.py.exo.patch
+except Exception:
+    pass
 from bottle import hook, route, run, get, post, response, static_file, request
 
 bottle.BaseRequest.MEMFILE_MAX = 150 * 1024 * 1024
