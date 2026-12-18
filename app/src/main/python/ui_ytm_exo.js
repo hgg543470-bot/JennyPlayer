@@ -354,7 +354,7 @@ document.addEventListener("DOMContentLoaded", function() {
                         '<span style="color:' + (s.saved ? '#0f0' : '#fa0') + ';">' + (s.saved ? 'РАСШИФРОВАНО' : 'ОЖИДАНИЕ…') + '</span></div>';
                 }
                 sd.innerHTML = html;
-                if (lastSavedCount >= 0 && saved > lastSavedCount) toast('✨ Новый трек в Music/exo — обнови список 🔄');
+                if (lastSavedCount >= 0 && saved > lastSavedCount) { toast('✨ Новый трек в плейлисте «Youtube Music»'); if (window.syncYtmExoPlaylistFromFolder) window.syncYtmExoPlaylistFromFolder(); }
                 lastSavedCount = saved;
             }
         }).catch(function () {
@@ -399,4 +399,183 @@ document.addEventListener("DOMContentLoaded", function() {
     window.addEventListener('load', function () { setTimeout(function () { wrapRender(); syncCheckbox(); if (isYtmTab()) renderPanel(); }, 500); });
     // страховка: если кто-то позже заменил функцию отрисовки целиком
     setInterval(wrapRender, 5000);
+})();
+
+/* ============================================================================
+ * [FIX-YTM-EXO-BUILTIN] Встроенный неудаляемый плейлист «Youtube Music».
+ * - Плейлист создаётся сам (id 'pl_ytm_exo'); если у пользователя уже есть свой «Youtube Music»,
+ *   он становится встроенным (id сохраняется, чтобы не потерять выбор вкладки и сортировку).
+ * - Папка жёстко задана: <корень памяти этого телефона>/Music/exo (корень даёт Android, см. exo_config.py).
+ *   Раньше список треков плейлиста заполнялся один раз по кнопке «+Папка» и сам не обновлялся —
+ *   новый расшифрованный трек не появлялся, пока папку не добавят заново. Теперь плейлист сверяется
+ *   с папкой сам (/api/exo/tracks): треки, которые пользователь добавил вручную из других мест, остаются.
+ * - Кнопки «Удалить» и «+Папка» у него заменены надписью с папкой; удалить и скрыть вкладку нельзя.
+ * ============================================================================ */
+(function () {
+    if (window._ytmExoBuiltinInstalled) return;
+    window._ytmExoBuiltinInstalled = true;
+
+    var BUILTIN_ID = 'pl_ytm_exo';
+    var syncing = false;
+    var exoDirLabel = 'Music/exo';
+
+    function isNameYtm(n) { return /^\s*you\s*tube\s*music\s*$/i.test(String(n || '')); }
+
+    function toast(msg) {
+        try {
+            var t = document.createElement('div');
+            t.textContent = msg;
+            t.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:2147483000;' +
+                'background:#2a0845;color:#fff;padding:10px 16px;border-radius:10px;border:1px solid #a371f7;' +
+                'font-size:14px;max-width:86vw;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.5);';
+            document.body.appendChild(t);
+            setTimeout(function () { t.remove(); }, 2600);
+        } catch (e) {}
+    }
+
+    function getBuiltin() {
+        var c = window.appConfig;
+        if (!c || !Array.isArray(c.customPlaylistsV71)) return null;
+        var pls = c.customPlaylistsV71;
+        for (var i = 0; i < pls.length; i++) if (pls[i] && pls[i].builtinYtmExo) return pls[i];
+        return null;
+    }
+
+    // Создать или «узаконить» встроенный плейлист. Возвращает true, если что-то поменялось.
+    function ensureBuiltin() {
+        var c = window.appConfig;
+        if (!c || !Array.isArray(c.customPlaylistsV71)) return false;
+        var changed = false;
+        var pl = getBuiltin();
+        if (!pl) {
+            for (var i = 0; i < c.customPlaylistsV71.length; i++) {
+                var x = c.customPlaylistsV71[i];
+                if (x && (x.id === BUILTIN_ID || isNameYtm(x.name))) { pl = x; break; }
+            }
+            if (!pl) {
+                pl = { id: BUILTIN_ID, name: 'Youtube Music', tracks: [] };
+                c.customPlaylistsV71.push(pl);
+            }
+            pl.builtinYtmExo = true;
+            changed = true;
+        }
+        if (!Array.isArray(pl.tracks)) { pl.tracks = []; changed = true; }
+        c.visiblePlaylistTabsV71 = c.visiblePlaylistTabsV71 || {};
+        if (c.visiblePlaylistTabsV71[pl.id] !== true) { c.visiblePlaylistTabsV71[pl.id] = true; changed = true; }
+        return changed;
+    }
+    window.ensureYtmExoBuiltinPlaylist = ensureBuiltin;
+
+    function isBuiltinId(id) { var pl = getBuiltin(); return !!(pl && pl.id === id); }
+
+    function saveQuiet() {
+        try { if (typeof window.savePlaylistStateQuietlyV71 === 'function') window.savePlaylistStateQuietlyV71(); } catch (e) {}
+    }
+
+    function rerenderChips() {
+        try { if (typeof window.renderPlaylistStripChipsV71 === 'function') window.renderPlaylistStripChipsV71(); } catch (e) {}
+    }
+
+    // Сверка плейлиста с папкой
+    function syncFromFolder() {
+        if (syncing) return;
+        var pl = getBuiltin();
+        if (!pl) return;
+        syncing = true;
+        fetch('/api/exo/tracks').then(function (r) { return r.json(); }).then(function (d) {
+            if (!d || !Array.isArray(d.tracks)) return;
+            if (d.dir) exoDirLabel = String(d.dir).replace(/^\/storage\/emulated\/\d+\//, '');
+            var pl2 = getBuiltin();
+            if (!pl2) return;
+            var folder = d.tracks;
+            var prevFolder = Array.isArray(pl2.exoFolderTracks) ? pl2.exoFolderTracks : [];
+            var inFolder = {};
+            folder.forEach(function (f) { inFolder[f] = true; });
+            var wasFolder = {};
+            prevFolder.forEach(function (f) { wasFolder[f] = true; });
+            // оставляем ручные треки; убираем те, что были из папки и пропали из неё
+            var kept = pl2.tracks.filter(function (t) { return inFolder[t] || !wasFolder[t]; });
+            var have = {};
+            kept.forEach(function (t) { have[t] = true; });
+            var added = folder.filter(function (f) { return !have[f]; });
+            var next = added.concat(kept);   // новые — сверху
+            var same = next.length === pl2.tracks.length && next.every(function (t, i) { return t === pl2.tracks[i]; });
+            pl2.exoFolderTracks = folder.slice();
+            if (same) return;
+            pl2.tracks = next;
+            saveQuiet();
+            rerenderChips();
+            if (window.activePlaylistTabV71 === pl2.id && typeof window.renderActivePlaylistTracksV71 === 'function') {
+                window.renderActivePlaylistTracksV71(true);
+            }
+        }).catch(function () {}).then(function () { syncing = false; });
+    }
+    window.syncYtmExoPlaylistFromFolder = syncFromFolder;
+
+    // Удаление встроенного плейлиста запрещено
+    function wrapDelete() {
+        var cur = window.deleteCustomPlaylistV71;
+        if (typeof cur !== 'function' || cur._ytmExoGuard) return;
+        var w = function (plId) {
+            if (isBuiltinId(plId)) { toast('🐈 «Youtube Music» — встроенный плейлист, его нельзя удалить'); return; }
+            return cur.apply(this, arguments);
+        };
+        w._ytmExoGuard = true;
+        window.deleteCustomPlaylistV71 = w;
+    }
+
+    // В панели плейлиста: вместо «+Папка» и «Удалить» — надпись с папкой
+    function decorateSubBar() {
+        var pl = getBuiltin();
+        if (!pl || window.activePlaylistTabV71 !== pl.id) return;
+        var bar = document.getElementById('jennySubFilterBarActiveV73') || document.querySelector('.jenny-subfilter-bar-v71');
+        if (!bar || bar.getAttribute('data-ytm-exo') === '1') return;
+        var btns = bar.querySelectorAll('button');
+        var box = null;
+        for (var i = 0; i < btns.length; i++) {
+            var oc = btns[i].getAttribute('onclick') || '';
+            if (oc.indexOf('deleteCustomPlaylistV71') >= 0 || oc.indexOf('openImportFolderToPlaylistModalV71') >= 0) {
+                box = btns[i].parentElement;
+                btns[i].style.display = 'none';
+            }
+        }
+        if (box) {
+            var lab = document.createElement('span');
+            lab.textContent = '📁 ' + exoDirLabel + ' · встроенный';
+            lab.style.cssText = 'font-size:10.5px;color:#a371f7;padding:3px 8px;border:1px solid rgba(163,113,247,.45);border-radius:6px;white-space:nowrap;';
+            box.appendChild(lab);
+        }
+        bar.setAttribute('data-ytm-exo', '1');
+    }
+
+    function wrapRenderForBuiltin() {
+        var cur = window.renderActivePlaylistTracksV71;
+        if (typeof cur !== 'function' || cur._ytmExoBuiltinWrapped) return;
+        var w = function () {
+            var r = cur.apply(this, arguments);
+            try { decorateSubBar(); } catch (e) {}
+            return r;
+        };
+        w._ytmExoBuiltinWrapped = true;
+        // сохраняем метку прежней обёртки панели, чтобы она не оборачивала ещё раз
+        if (cur._ytmExoWrapped) w._ytmExoWrapped = true;
+        window.renderActivePlaylistTracksV71 = w;
+    }
+
+    function tick() {
+        wrapDelete();
+        wrapRenderForBuiltin();
+        if (ensureBuiltin()) { saveQuiet(); rerenderChips(); }
+        syncFromFolder();
+        decorateSubBar();
+    }
+
+    document.addEventListener('DOMContentLoaded', function () { setTimeout(tick, 1500); });
+    window.addEventListener('load', function () { setTimeout(tick, 2500); });
+    // сверка с папкой: чаще, когда открыт сам плейлист
+    setInterval(function () {
+        var pl = getBuiltin();
+        if (pl && window.activePlaylistTabV71 === pl.id) tick();
+    }, 3000);
+    setInterval(tick, 15000);
 })();

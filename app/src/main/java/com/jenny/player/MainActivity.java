@@ -2594,6 +2594,8 @@ public class MainActivity extends AppCompatActivity {
             dirs.add("/storage/emulated/0/JennyVideo");
             dirs.add("/storage/emulated/0/Download");
             dirs.add("/storage/emulated/0/Movies");
+            // [FIX-YTM-EXO-BUILTIN] папка встроенного плейлиста «Youtube Music»: <корень памяти этого телефона>/Music/exo
+            try { dirs.add(new File(Environment.getExternalStorageDirectory(), "Music/exo").getAbsolutePath()); } catch (Exception ignored) {}
             List<String> built = new ArrayList<String>(dirs);
             cachedLookupDirsV238 = built;
             cachedPresetMtimeV238 = mtime;

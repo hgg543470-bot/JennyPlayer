@@ -71,3 +71,75 @@ def api_exo_status():
 def api_exo_shizuku_request():
     exo_shell.request_permission()
     return {"status": "ok", "shizuku": exo_shell.state()}
+
+
+# ============================================================================
+# [FIX-YTM-EXO-BUILTIN] Встроенный плейлист «Youtube Music» с жёстко заданной папкой <корень>/Music/exo.
+# 1) /api/exo/tracks — список треков этой папки (интерфейс сам держит плейлист в согласии с ней);
+# 2) папка всегда числится среди «сохранённых» папок плеера — иначе плеер не найдёт файл по имени,
+#    если пользователь не добавлял её вручную. load_multi_dirs_v71 перечитывает список из настроек
+#    при каждом поиске трека, поэтому дописываем папку ПОСЛЕ каждого чтения (обёртка).
+# ============================================================================
+import os
+import sys
+import threading
+import time
+
+_EXO_AUDIO_EXT = ('.opus', '.m4a', '.mp3', '.flac', '.ogg', '.webm', '.wav', '.aac', '.xflac')
+
+
+def _exo_dir():
+    try:
+        import exo_config
+        return exo_config.DIR
+    except Exception:
+        return ''
+
+
+@route('/api/exo/tracks', method='GET')
+def api_exo_tracks():
+    d = _exo_dir()
+    items = []
+    try:
+        for fn in os.listdir(d):
+            if fn.lower().endswith(_EXO_AUDIO_EXT) and not fn.startswith(('raw_', 'merged_stream_', 'temp_cover_')):
+                fp = os.path.join(d, fn)
+                if os.path.isfile(fp) and os.path.getsize(fp) > 0:
+                    items.append((os.path.getmtime(fp), fn))
+    except Exception:
+        pass
+    items.sort(reverse=True)
+    return {"dir": d, "tracks": [fn for _, fn in items]}
+
+
+def _install_exo_dir_hook():
+    for _ in range(240):  # ждём, пока player.py догрузится (до 2 минут)
+        pl = sys.modules.get('player')
+        if pl is not None and hasattr(pl, 'load_multi_dirs_v71') and hasattr(pl, 'norm_dir_v71'):
+            break
+        time.sleep(0.5)
+    else:
+        return
+    orig = pl.load_multi_dirs_v71
+    if getattr(orig, '_exo_dir_hook', False):
+        return
+
+    def load_multi_dirs_v71_with_exo(*a, **kw):
+        r = orig(*a, **kw)
+        try:
+            d = _exo_dir()
+            if d:
+                if not os.path.isdir(d):
+                    os.makedirs(d, exist_ok=True)
+                nd = pl.norm_dir_v71(d)
+                if nd not in pl.SAVED_MUSIC_DIRS:
+                    pl.SAVED_MUSIC_DIRS.append(nd)
+        except Exception:
+            pass
+        return r
+
+    load_multi_dirs_v71_with_exo._exo_dir_hook = True
+    pl.load_multi_dirs_v71 = load_multi_dirs_v71_with_exo
+
+
+threading.Thread(target=_install_exo_dir_hook, name='exo-dir-hook', daemon=True).start()

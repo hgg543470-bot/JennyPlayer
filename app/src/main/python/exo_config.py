@@ -4,6 +4,13 @@ import collections
 
 # Динамические пути
 SDCARD = os.environ.get("EXTERNAL_STORAGE", "/storage/emulated/0")
+# [FIX-YTM-EXO-ROOT] Корень памяти берём у самого Android: на разных телефонах он разный
+# (/storage/emulated/0, другой пользователь, /sdcard-ссылка…). Папка плейлиста — <корень>/Music/exo.
+try:
+    from java import jclass
+    SDCARD = str(jclass("android.os.Environment").getExternalStorageDirectory().getAbsolutePath())
+except Exception:
+    pass
 DIR = os.path.join(SDCARD, "Music", "exo")
 YTM_DATA_DIR = os.path.join(SDCARD, "Android", "data", "app.morphe.android.apps.youtube.music", "files", "offline")
 
