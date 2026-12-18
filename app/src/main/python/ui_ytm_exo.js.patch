@@ -1,0 +1,21 @@
+--- ui_ytm_exo.js
++++ ui_ytm_exo.js
+@@ -98,3 +98,16 @@
+         clearInterval(window.exoDaemonState.timerInterval);
+     }
+ }
++
++// === ИНЖЕКЦИЯ В RENDER PLAYLIST ===
++document.addEventListener("DOMContentLoaded", function() {
++    if (typeof window.renderActivePlaylistTracksV71 === 'function') {
++        const origRender = window.renderActivePlaylistTracksV71;
++        window.renderActivePlaylistTracksV71 = function(skipSort) {
++            if (window.activePlaylistV71 === 'Youtube Music' || window.activePlaylistV71 === 'YouTube Music') {
++                if (!window.checkYtmPlaylistAccess()) { window.activePlaylistV71 = 'All'; return origRender.apply(this, arguments); }
++                const tl = document.getElementById('trackList');
++                if (tl) { window.renderYtmExoUi(tl); return; }
++            }
++            return origRender.apply(this, arguments);
++        };
++    }
++});

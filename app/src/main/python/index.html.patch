@@ -1,0 +1,13 @@
+--- index.html
++++ index.html
+@@ -254,6 +254,12 @@
+             </div>
+ 
++            <div class="setting-row" id="row_ytmFleaCatcher" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #f44336;">
++                <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">
++                    <input type="checkbox" id="cfg_ytmFleaCatcher" onchange="if(window.onToggleFleaCatcher) window.onToggleFleaCatcher(this.checked)"> 🐈 Ловля блох (YTM Exo Decryptor)
++                </label>
++            </div>
++
+             <div class="setting-row" id="row_enableSpacesPluginV264" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #39c5cf;">
+                 <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">

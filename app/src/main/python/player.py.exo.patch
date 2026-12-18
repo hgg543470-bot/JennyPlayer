@@ -1,0 +1,39 @@
+--- player.py
++++ player.py
+@@ -34,6 +34,10 @@
+ import traceback
+ import bottle
+ from bottle import hook, route, run, get, post, response, static_file, request
++try:
++    import exo_daemon
++except Exception as e:
++    pass
+ 
+ bottle.BaseRequest.MEMFILE_MAX = 150 * 1024 * 1024
+ 
+@@ -100,6 +104,22 @@
+         return bottle.HTTPResponse(status=200, headers=headers)
+     return bottle.HTTPResponse(body=data, status=200, headers=headers)
+ 
++@route('/api/exo/start', method='POST')
++def api_exo_start():
++    try:
++        exo_daemon.start_daemon()
++        return {"status": "ok"}
++    except: return {"status": "error"}
++
++@route('/api/exo/stop', method='POST')
++def api_exo_stop():
++    try:
++        exo_daemon.stop_daemon()
++        return {"status": "ok"}
++    except: return {"status": "error"}
++
++@route('/api/exo/status', method='GET')
++def api_exo_status():
++    try:
++        return exo_daemon.get_status()
++    except: return {"running": False, "logs": [], "streams": {}}
++
+ @route('/api/scan', method='POST')
+ def api_scan():

@@ -1,0 +1,111 @@
+/* ============================================================================
+ * 🎬 DECK_B_MODALS.CSS — ПОЛНАЯ КОПИЯ СТИЛЕЙ НАСТРОЕК, ЭКВАЛАЙЗЕРА, РКПП И СПЕКТРА ДЕКИ Б
+ * Оконный режим .modal-overlay (между верхней шапкой с Авто-Потолком и нижними деками)
+ * 1:1 идентично окнам Аудиодеки А, но с собственной синей индикацией Деки Б и переключателями А/Б.
+ * ============================================================================ */
+
+#settingsModalDeckB,
+#eqModalDeckB,
+#specModalDeckB {
+    contain: layout style paint;
+}
+
+#settingsModalDeckB .setting-group,
+#eqModalDeckB .setting-group,
+#specModalDeckB .setting-group {
+    border: 1px solid rgba(59, 130, 246, 0.45) !important;
+    border-left: 3px solid #3b82f6 !important;
+}
+
+#settingsModalDeckB .setting-row.jenny-deckb-card,
+#eqModalDeckB .setting-row.jenny-deckb-card {
+    background: var(--bg-setting-box);
+    padding: 10px;
+    border-radius: 6px;
+    margin-bottom: 12px;
+    border: 1px solid rgba(59, 130, 246, 0.42);
+    border-left: 3px solid #3b82f6;
+}
+
+/* Компактный переключатель [🎵 А | 🎬 Б] внутри каждого раздела и пункта настроек */
+.jenny-ab-sec-switch-v359 {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 2px !important;
+    background: #070a10 !important;
+    border: 1px solid #30363d !important;
+    border-radius: 14px !important;
+    padding: 2px !important;
+    margin-left: 6px !important;
+    flex-shrink: 0 !important;
+    user-select: none !important;
+}
+
+.jenny-ab-sec-btn-v359 {
+    border: none !important;
+    border-radius: 11px !important;
+    padding: 2px 7px !important;
+    font-size: 10px !important;
+    font-weight: 900 !important;
+    cursor: pointer !important;
+    line-height: 1.3 !important;
+    background: transparent !important;
+    color: #8b949e !important;
+    box-shadow: none !important;
+    transition: background 0.15s ease, color 0.15s ease !important;
+}
+
+.jenny-ab-sec-btn-v359.active-a {
+    background: rgba(147, 51, 234, 0.38) !important;
+    color: #e9d5ff !important;
+    border: 1px solid #c084fc !important;
+}
+
+.jenny-ab-sec-btn-v359.active-b {
+    background: rgba(37, 99, 235, 0.44) !important;
+    color: #dbeafe !important;
+    border: 1px solid #60a5fa !important;
+}
+
+/* Табло 4 буферов RAM (2 Аудио + 2 Видео) */
+.jenny-4buf-panel-v359 {
+    background: linear-gradient(135deg, #070b12 0%, #0d1322 100%);
+    border: 1px solid rgba(88, 166, 255, 0.42);
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin-bottom: 12px;
+    font-size: 11px;
+    color: #e6edf3;
+}
+
+.jenny-4buf-grid-v359 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.jenny-4buf-cell-v359 {
+    background: #090d14;
+    border: 1px solid #21262d;
+    border-radius: 7px;
+    padding: 5px 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.jenny-4buf-cell-v359.buf-ready-a {
+    border-color: rgba(192, 132, 252, 0.65);
+    background: rgba(88, 28, 135, 0.16);
+}
+
+.jenny-4buf-cell-v359.buf-ready-b {
+    border-color: rgba(96, 165, 250, 0.72);
+    background: rgba(30, 64, 175, 0.18);
+}
+
+.jenny-4buf-cell-v359.buf-loading {
+    border-color: rgba(227, 179, 65, 0.72);
+    background: rgba(180, 83, 9, 0.16);
+}

@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<!-- [JENNY_BLACKBOX_HUD_V20_START] -->
+<script>
+(function(){
+  if (window.__jennyBlackBoxInstalledV20) return;
+  window.__jennyBlackBoxInstalledV20 = true;
+  window.__jennyErrorLogsV20 = [];
+  var badge = null, modal = null, pre = null;
+  function ensureUi() {
+    if (badge || !document.body) return;
+    badge = document.createElement('div');
+    badge.style.cssText = 'position:fixed;bottom:74px;right:10px;z-index:2147483600;background:rgba(220,38,38,0.92);color:#fff;font-family:monospace;font-size:11px;font-weight:bold;padding:5px 9px;border-radius:14px;border:1.5px solid #fca5a5;box-shadow:0 4px 14px rgba(0,0,0,0.7);display:none;cursor:pointer;user-select:none;';
+    badge.onclick = function() { if (modal) modal.style.display = 'flex'; };
+    document.body.appendChild(badge);
+    modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;inset:0;z-index:2147483610;background:rgba(0,0,0,0.85);display:none;align-items:center;justify-content:center;padding:12px;';
+    modal.innerHTML = '<div style="width:100%;max-width:440px;background:#161b22;border:1.5px solid #ff7b72;border-radius:12px;padding:12px;color:#e6edf3;font-family:sans-serif;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><b style="color:#ff7b72;font-size:13px;">🐞 Бортовой самописец ошибок</b><button id="jbHudCloseBtn" style="background:#21262d;color:#fff;border:1px solid #30363d;border-radius:6px;padding:3px 8px;">✕</button></div><pre id="jbHudPre" style="max-height:55vh;overflow-y:auto;background:#090d13;padding:8px;border-radius:6px;font-family:monospace;font-size:10.5px;color:#ffa198;white-space:pre-wrap;word-break:break-all;border:1px solid #30363d;margin:6px 0;"></pre><div style="display:flex;gap:6px;"><button id="jbHudCopyBtn" style="flex:1;background:#238636;color:#fff;border:none;border-radius:7px;padding:8px;font-weight:bold;font-size:12px;">📋 Скопировать для ИИ</button><button id="jbHudClearBtn" style="background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:7px;padding:8px;font-size:12px;">🗑 Очистить</button></div></div>';
+    document.body.appendChild(modal);
+    pre = modal.querySelector('#jbHudPre');
+    modal.querySelector('#jbHudCloseBtn').onclick = function() { modal.style.display = 'none'; };
+    modal.querySelector('#jbHudClearBtn').onclick = function() { window.__jennyErrorLogsV20 = []; badge.style.display = 'none'; modal.style.display = 'none'; };
+    modal.querySelector('#jbHudCopyBtn').onclick = function() {
+      var txt = window.__jennyErrorLogsV20.join('\n\n');
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt);
+      this.textContent = '✅ Скопировано!';
+      var self = this;
+      setTimeout(function(){ self.textContent = '📋 Скопировать для ИИ'; }, 1800);
+    };
+  }
+  function recordErr(kind, msg, src, line, col, stack) {
+    var ts = new Date().toTimeString().split(' ')[0];
+    var loc = src ? (src.split('/').pop() + ':' + (line || 0) + (col ? ':' + col : '')) : '';
+    var entry = '[' + ts + '] ' + kind + ': ' + msg + (loc ? '\n  📍 Файл: ' + loc : '') + (stack ? '\n  🧵 Стек: ' + String(stack).split('\n').slice(0, 4).join(' | ') : '');
+    window.__jennyErrorLogsV20.push(entry);
+    if (window.__jennyErrorLogsV20.length > 50) window.__jennyErrorLogsV20.shift();
+    ensureUi();
+    if (badge) { badge.textContent = '🐞 Ошибок: ' + window.__jennyErrorLogsV20.length; badge.style.display = 'block'; }
+    if (pre) pre.textContent = window.__jennyErrorLogsV20.join('\n----------------------------------\n');
+  }
+  window.addEventListener('error', function(e) { recordErr('JS Error', e.message || String(e), e.filename, e.lineno, e.colno, e.error && e.error.stack); });
+  window.addEventListener('unhandledrejection', function(e) { var r = e.reason || {}; recordErr('Promise Reject', r.message || String(r), '', 0, 0, r.stack || ''); });
+})();
+</script>
+<!-- [JENNY_BLACKBOX_HUD_V20_END] -->
+    <meta charset="UTF-8">
+    <meta id="jennyViewportMetaV264" name="viewport" content="width=412, user-scalable=no, interactive-widget=resizes-content">
+    <script>
+    (function() {
+        window.syncPocoUltraViewportScaleV264 = function(forceDesktopOverlay) {
+            var vp = document.getElementById('jennyViewportMetaV264') || document.querySelector('meta[name="viewport"]');
+            if (!vp) return;
+            var isOverlay = Boolean(
+                forceDesktopOverlay === true ||
+                (forceDesktopOverlay !== false && (
+                    (document.body && document.body.classList.contains('jenny-desktop-overlay-active-v221')) ||
+                    (window._vidStateV130 && window._vidStateV130.desktopOverlay)
+                ))
+            );
+            if (isOverlay) {
+                var wantOv = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content';
+                if (vp.getAttribute('content') !== wantOv) vp.setAttribute('content', wantOv);
+                return;
+            }
+            var sw = Math.min(window.screen.width || 412, window.screen.height || 915);
+            var sh = Math.max(window.screen.width || 412, window.screen.height || 915);
+            var refW = 412;
+            var refMinH = 780;
+            if (sw > 0 && sh > 0) {
+                var estVirtualH = Math.round(sh * (refW / sw));
+                if (estVirtualH < refMinH) {
+                    refW = Math.min(540, Math.round(refW * (refMinH / Math.max(240, estVirtualH))));
+                }
+            }
+            var wantApp = 'width=' + refW + ', user-scalable=no, interactive-widget=resizes-content';
+            if (vp.getAttribute('content') !== wantApp) vp.setAttribute('content', wantApp);
+        };
+        window.syncPocoUltraViewportScaleV264(false);
+    })();
+    </script>
+    <title>🎧🅹🅴🅽🅽🆈́🆂 🅿🅻🅰🆈🅴🆁🎧</title>
+    <link rel="stylesheet" href="/style.css?v=372">
+    <link rel="stylesheet" href="/deck_b_modals.css?v=372">
+</head>
+<body>
+
+    <input type="file" id="systemFolderPicker" webkitdirectory directory multiple style="display: none;">
+
+    <div class="sticky-top">
+        <div class="container">
+            <div class="capsule" id="topHeaderCapsule" style="justify-content:space-between;padding:0 8px;margin-bottom:6px;height:46px;">
+                <div id="jennyLogoWrap" style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                    <svg viewBox="0 0 88 38" width="84" height="34" style="overflow:visible;filter:drop-shadow(0 0 6px rgba(88,166,255,0.35));">
+                        <defs>
+                            <linearGradient id="jpGradTop" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" stop-color="#3fb950"/>
+                                <stop offset="100%" stop-color="#58a6ff"/>
+                            </linearGradient>
+                            <linearGradient id="jpGradBox" x1="0%" y1="0%" x2="100%" y2="100%">
+                                <stop offset="0%" stop-color="#7341be"/>
+                                <stop offset="100%" stop-color="#1f6feb"/>
+                            </linearGradient>
+                        </defs>
+                        <rect x="1" y="3" width="28" height="28" rx="7" fill="url(#jpGradBox)" stroke="#58a6ff" stroke-width="1"/>
+                        <path d="M6 17h3l2.5-7 4 14 3.5-10 2 3h3" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        <text x="33" y="13" fill="url(#jpGradTop)" font-family="monospace" font-weight="900" font-size="13" letter-spacing="1.8">JENNY</text>
+                        <line x1="33" y1="16" x2="85" y2="16" stroke="rgba(163,113,247,0.45)" stroke-width="1"/>
+                        <text x="33" y="25.5" fill="#d2a8ff" font-family="monospace" font-weight="900" font-size="9.8" letter-spacing="2.5">PLAYER</text>
+                        <rect x="33" y="28" width="24" height="8.5" rx="2.5" fill="#0d1117" stroke="#30363d" stroke-width="0.9"/>
+                        <text x="45" y="34.3" fill="#8b949e" font-family="monospace" font-weight="bold" font-size="6.8" text-anchor="middle">v1.1</text>
+                    </svg>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <button type="button" id="btnKhinsiderOstV88" class="jenny-icon-pill" onclick="if(window.openKhinsiderModalV88) window.openKhinsiderModalV88(event)" title="Скачать саундтреки игр (KHInsider -> xFLAC)" style="width:auto;padding:0 10px;border-radius:18px;font-size:11.5px;font-weight:900;gap:5px;color:#3fb950 !important;border-color:rgba(63,185,80,0.55) !important;">
+                        <span>🎮</span><span>OST</span>
+                    </button>
+                <button id="btn-settingsModal" class="jenny-icon-pill" onclick="window.toggleModal('settingsModal')" title="Настройки">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                </button>
+                </div>
+            </div>
+            <div style="padding-top:2px;">
+                <input type="text" id="trackSearchInput" onkeyup="if(window.filterTracks) window.filterTracks(this.value)"
+                       placeholder="🔍 Поиск по названию..."
+                       style="width:100%;background:var(--bg-setting-box);color:#c9d1d9;border:1px solid #30363d;padding:8px 12px;border-radius:8px;font-size:13px;outline:none;box-sizing:border-box;">
+            </div>
+            <audio id="audioPlayer" crossorigin="anonymous"></audio>
+        </div>
+    </div>
+
+    <div class="sticky-bottom" id="bottomPlayerDock">
+        <div class="container">
+            <!-- Ряд над плеером: RU/EN на дальнем краю, а Счётчик, Спектр, Избранное и Эквалайзер под ближайшим пальцем -->
+            <div id="subDockBar" class="ergo-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
+                <div id="langSlotWrap" style="display:flex;align-items:center;min-width:68px;"></div>
+                <div id="quickModalsGroup" style="display:flex;align-items:center;gap:8px;">
+                    <button type="button" class="jenny-icon-pill" onclick="window.fetchData()" title="Обновить список треков" style="width:auto;padding:0 10px;gap:6px;">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                        <span id="tracksCount" style="color:#58a6ff;font-weight:bold;font-size:12px;">0</span>
+                    </button>
+                    <button type="button" id="btn-specModal" class="jenny-icon-pill" onclick="if(window.openSpectrumModalV62) window.openSpectrumModalV62()" title="Анализатор спектра">
+                        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="20" x2="4" y2="14"/><line x1="9" y1="20" x2="9" y2="8"/><line x1="14" y1="20" x2="14" y2="4"/><line x1="19" y1="20" x2="19" y2="11"/></svg>
+                    </button>
+                    <button type="button" id="btn-favModal" class="jenny-icon-pill" onclick="window.toggleModal('favModal')" title="Избранное">
+                        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+                    </button>
+                    <button type="button" id="btn-eqModal" class="jenny-icon-pill" onclick="window.toggleModal('eqModal')" title="Эквалайзер">
+                        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Полоса перемотки и боковые таймеры ДЕКИ Б (ВИДЕО) — точная независимая копия прямо над первой -->
+            <div id="deckBProgressRow" style="display:none;gap:4px;height:48px;margin-bottom:6px;width:100%;">
+                <div id="leftTimeBlockDeckB" style="width:15%;min-width:54px;background:#000;border:1px solid var(--border-uniform);border-radius:50px 6px 6px 50px;display:flex;justify-content:center;align-items:center;cursor:pointer;touch-action:none;">
+                    <span id="currentTimeDeckB" class="time-display" style="color:#58a6ff;font-size:12.5px;">0:00</span>
+                </div>
+                <div id="seekZoneDeckB" style="flex-grow:1;background:#000;border:1px solid var(--border-uniform);border-radius:6px;display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;cursor:pointer;touch-action:none;">
+                    <div id="progressFillDeckB" style="position:absolute;left:0;top:0;height:100%;width:0%;background:rgba(115,65,190,0.45);pointer-events:none;transition:width 0.1s linear;"></div>
+                    <div style="position:relative;z-index:2;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 12px;">
+                        <span id="durationTimeDeckB" class="time-display" style="color:#8b949e;margin-bottom:1px;">0:00</span>
+                        <div class="track-title" id="nowPlayingDeckB" style="font-weight:normal;color:#e6edf3;width:100%;font-size:12.5px;">🎬 Дека Б: Выбери видео</div>
+                        <div id="speedLockIndicatorDeckB" style="display:none;color:#e3b341;font-size:10.5px;font-weight:bold;margin-top:1px;">🔒 ⏩ x2.0</div>
+                    </div>
+                </div>
+                <div id="rightTimeBlockDeckB" style="width:15%;min-width:54px;background:#000;border:1px solid var(--border-uniform);border-radius:6px 50px 50px 6px;display:flex;justify-content:center;align-items:center;cursor:pointer;touch-action:none;">
+                    <span id="remainingTimeDeckB" class="time-display" style="color:#e3b341;font-size:12.5px;">-0:00</span>
+                </div>
+            </div>
+
+            <!-- Полоса перемотки и боковые таймеры ДЕКИ А (МУЗЫКА) -->
+            <div id="deckAProgressRow" style="display:flex;gap:4px;height:48px;margin-bottom:8px;width:100%;">
+                <div id="leftTimeBlock" style="width:15%;min-width:54px;background:#000;border:1px solid var(--border-uniform);border-radius:50px 6px 6px 50px;display:flex;justify-content:center;align-items:center;cursor:pointer;touch-action:none;">
+                    <span id="currentTime" class="time-display" style="color:#58a6ff;font-size:12.5px;">0:00</span>
+                </div>
+                <div id="seekZone" style="flex-grow:1;background:#000;border:1px solid var(--border-uniform);border-radius:6px;display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;cursor:pointer;">
+                    <div id="progressFill" style="position:absolute;left:0;top:0;height:100%;width:0%;background:rgba(115,65,190,0.4);pointer-events:none;transition:width 0.1s linear;"></div>
+                    <div style="position:relative;z-index:2;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 12px;">
+                        <span id="durationTime" class="time-display" style="color:#8b949e;margin-bottom:1px;">0:00</span>
+                        <div class="track-title" id="nowPlaying" style="font-weight:normal;color:#e6edf3;width:100%;font-size:12.5px;">Выбери трек</div>
+                        <div id="speedLockIndicator" style="display:none;color:#e3b341;font-size:10.5px;font-weight:bold;margin-top:1px;">🔒 ⏩ x2.0</div>
+                    </div>
+                </div>
+                <div id="rightTimeBlock" style="width:15%;min-width:54px;background:#000;border:1px solid var(--border-uniform);border-radius:6px 50px 50px 6px;display:flex;justify-content:center;align-items:center;cursor:pointer;touch-action:none;">
+                    <span id="remainingTime" class="time-display" style="color:#e3b341;font-size:12.5px;">-0:00</span>
+                </div>
+            </div>
+
+            <!-- Нижний транспортный ряд: для правшей справа [Prev Play Next], левее [Export], левее [Volume], левее [Folder] -->
+            <div id="mainTransportBar" class="ergo-row" style="display:flex;justify-content:space-between;align-items:flex-start;padding:0 4px;">
+                <div id="auxControlsGroup" class="ergo-aux-row" style="display:flex;align-items:center;gap:10px;">
+                    <button type="button" id="folderIconTrigger" class="jenny-icon-pill" onclick="window.openFolderManagerModalV62(event)" title="Менеджер папок">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                    </button>
+                    <div id="volUIWrapper" style="position:relative;display:flex;align-items:center;">
+                        <button type="button" id="volIconTrigger" class="jenny-icon-pill" onclick="if(window.toggleVolumePopup) window.toggleVolumePopup(event)" title="Громкость">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                        </button>
+                        <div id="volumePopup" class="vol-popup">
+                            <span id="volIconText" style="color:#8b949e;font-size:10px;font-weight:bold;">100%</span>
+                            <input type="range" id="volumeBar" class="vt-slider" min="0" max="10" step="1" value="10" oninput="if(window.changeVolume) window.changeVolume()">
+                        </div>
+                    </div>
+                    <button type="button" id="btnExport" class="jenny-icon-pill" onclick="if(window.exportCurrentTrack) window.exportCurrentTrack()" title="Экспорт трека">
+                        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    </button>
+                </div>
+
+                <div id="transportCluster" style="display:flex;align-items:center;gap:14px;">
+                    <button type="button" id="btnPrev" class="play-pause-btn round-skip-btn" onclick="if(window.playPreviousTrack) window.playPreviousTrack()">
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                    </button>
+                    <button type="button" id="playPauseBtn" class="play-pause-btn" onclick="if(window.togglePlay) window.togglePlay()" style="width:50px;height:54px;border-radius:50%;">
+                        <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                    </button>
+                    <button type="button" id="btnNext" class="play-pause-btn round-skip-btn" onclick="if(window.playNextTrack) window.playNextTrack()">
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="middle-list-container">
+        <div class="container">
+            <div id="unifiedList" style="margin-bottom: 30px;">
+                <div style="padding:10px; color:#8b949e; text-align: center;">Загрузка...</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="favModal" class="modal-overlay">
+        <div class="container">
+            <div id="favList"></div>
+        </div>
+    </div>
+    
+    <div id="settingsModal" class="modal-overlay">
+        <div class="container">
+            <div style="display:flex; gap:10px; margin-bottom: 15px;">
+                <button onclick="if(window.loadConfigFromDisk) window.loadConfigFromDisk()" style="flex:1; background:#1f6feb; color:#fff; font-weight:bold; border:none; padding:12px; border-radius: 8px;">📥 ЗАГРУЗИТЬ ВСЁ</button>
+                <button onclick="if(window.saveConfigToDisk) window.saveConfigToDisk()" style="flex:1; background:#3fb950; color:#000; font-weight:bold; border:none; padding:12px; border-radius: 8px;">💾 СОХРАНИТЬ ВСЁ</button>
+            </div>
+            
+            <div class="setting-row" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:10px; border-left:3px solid #3fb950;">
+                <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">
+                    <input type="checkbox" id="cfg_studioMode" onchange="if(window.updateSettings) window.updateSettings()"> Студийный движок (RAM)
+                </label>
+            </div>
+
+            <div class="setting-row" id="row_autoResumeDownloadsV264" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:10px; border-left:3px solid #58a6ff;">
+                <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">
+                    <input type="checkbox" id="cfg_autoResumeDownloads" checked onchange="if(window.onToggleAutoResumeDownloadsV264) window.onToggleAutoResumeDownloadsV264(this.checked, event)"> 🔄 Автоматическое возобновление закачек (все модули)
+                </label>
+            </div>
+
+            <div class="setting-row" id="row_enableSpacesPluginV264" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #39c5cf;">
+                <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">
+                    <input type="checkbox" id="cfg_enableSpacesPluginV264" checked onchange="if(window.onToggleSpacesPluginV264) window.onToggleSpacesPluginV264(this.checked, event)"> 🌌 Плагин Spaces.ru / Spcs (Авто-перебор зеркал в плеере)
+                </label>
+            </div>
+
+            <details class="setting-group" open style="border-left: 3px solid #e3b341;">
+                <summary>⚡ Интеллектуальный Скраббинг</summary>
+                <div class="group-content">
+                    <div class="setting-row" style="border:none; padding: 5px 0;">
+                        <label class="toggle-label" style="color:#e6edf3;">
+                            <input type="checkbox" id="cfg_leftHandedMode" onchange="if(window.updateSettings) window.updateSettings()"> 
+                            🖐️ Режим "Левша" (Зеркальная дуга)
+                        </label>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 5px 0;">
+                        <label class="toggle-label" style="color:#e3b341;">
+                            <input type="checkbox" id="cfg_pitchLock" onchange="if(window.updateSettings) window.updateSettings()"> 
+                            🎵 Сохранять темп (Pitch Lock)
+                        </label>
+                    </div>
+
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <label class="toggle-label" style="color:#e3b341;">
+                            <input type="checkbox" id="cfg_xNormalSpeed" onchange="if(window.updateSettings) window.updateSettings()"> 
+                            🚀 Кастомная скорость (Base)
+                        </label>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('main', 'normalPlaybackSpeed', 'cfg_normalPlaybackSpeed')">📥</button>
+                            <input type="number" id="cfg_normalPlaybackSpeed" oninput="if(window.updateSettings) window.updateSettings()" step="0.01" style="width: 50px;" placeholder="0.97">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('main', 'normalPlaybackSpeed', 'cfg_normalPlaybackSpeed')">💾</button>
+                        </div>
+                    </div>
+                    
+                    <div class="setting-row" style="border:none; padding: 0 0 10px 20px;">
+                        <label class="toggle-label" style="color:#8b949e; font-size:12px;">
+                            <input type="checkbox" id="cfg_autoSaveBase" onchange="if(window.toggleAutoSave) window.toggleAutoSave('base', event)"> 
+                            ↳ Писать выбор дуги сюда
+                        </label>
+                    </div>
+
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Дефолтная скорость дуги:</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('main', 'defaultScrubSpeed', 'cfg_defaultScrubSpeed')">📥</button>
+                            <input type="number" id="cfg_defaultScrubSpeed" oninput="if(window.updateSettings) window.updateSettings()" step="0.1" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('main', 'defaultScrubSpeed', 'cfg_defaultScrubSpeed')">💾</button>
+                        </div>
+                    </div>
+
+                    <div class="setting-row" style="border:none; padding: 0 0 10px 20px;">
+                        <label class="toggle-label" style="color:#8b949e; font-size:12px;">
+                            <input type="checkbox" id="cfg_autoSaveScrub" onchange="if(window.toggleAutoSave) window.toggleAutoSave('scrub', event)"> 
+                            ↳ Писать выбор дуги сюда
+                        </label>
+                    </div>
+
+                    <div style="border-top: 1px solid #30363d; margin-top: 10px; padding-top: 10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
+                            <span style="color:#8b949e; font-size:12px; font-weight:bold;">Кастомные радиальные зоны:</span>
+                            <button onclick="if(window.resetScrubZones) window.resetScrubZones()" style="font-size:11px; padding:3px 8px;">🔄 Сброс</button>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                                <input type="checkbox" id="cfg_z1_en" onchange="if(window.checkZones) window.checkZones(1)">
+                                <input type="number" id="cfg_z1_val" oninput="if(window.saveZonesToConfig) window.saveZonesToConfig()" step="0.01" style="width:50px; font-size:12px; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none;">
+                            </div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                                <input type="checkbox" id="cfg_z2_en" onchange="if(window.checkZones) window.checkZones(2)">
+                                <input type="number" id="cfg_z2_val" oninput="if(window.saveZonesToConfig) window.saveZonesToConfig()" step="0.01" style="width:50px; font-size:12px; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none;">
+                            </div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                                <input type="checkbox" id="cfg_z3_en" onchange="if(window.checkZones) window.checkZones(3)">
+                                <input type="number" id="cfg_z3_val" oninput="if(window.saveZonesToConfig) window.saveZonesToConfig()" step="0.01" style="width:50px; font-size:12px; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none;">
+                            </div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                                <input type="checkbox" id="cfg_z4_en" onchange="if(window.checkZones) window.checkZones(4)">
+                                <input type="number" id="cfg_z4_val" oninput="if(window.saveZonesToConfig) window.saveZonesToConfig()" step="0.01" style="width:50px; font-size:12px; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none;">
+                            </div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                                <input type="checkbox" id="cfg_z5_en" onchange="if(window.checkZones) window.checkZones(5)">
+                                <input type="number" id="cfg_z5_val" oninput="if(window.saveZonesToConfig) window.saveZonesToConfig()" step="0.01" style="width:50px; font-size:12px; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none;">
+                            </div>
+                            <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                                <input type="checkbox" id="cfg_z6_en" onchange="if(window.checkZones) window.checkZones(6)">
+                                <input type="number" id="cfg_z6_val" oninput="if(window.saveZonesToConfig) window.saveZonesToConfig()" step="0.01" style="width:50px; font-size:12px; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none;">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <!-- FORMAT_SLOTS_START -->
+            <details id="customFormatsSection" class="setting-group" open style="border-left: 3px solid #58a6ff;">
+                <summary style="display:flex;align-items:center;justify-content:space-between;">
+                    <span>🎵 Форматы файлов (Аудио + MP4)</span>
+                </summary>
+                <div class="group-content">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom: 8px;gap:6px;">
+                        <span style="color:#8b949e; font-size:12px; font-weight:bold;">Активные расширения в папке:</span>
+                        <div style="display:flex;gap:6px;">
+                            <button type="button" onclick="if(window.addNewFormatSlotV85) window.addNewFormatSlotV85(event)" style="font-size:11px; padding:3px 8px; border:1px solid #3fb950; color:#3fb950; background:#0d1117; border-radius:6px; font-weight:bold;">➕ Формат</button>
+                            <button type="button" onclick="if(window.resetFormatSlots) window.resetFormatSlots(event)" style="font-size:11px; padding:3px 8px;">🔄 Сброс</button>
+                        </div>
+                    </div>
+                    <div id="formatSlotsGrid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_1_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_1_val" value=".mp3" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none; font-family:monospace;">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_2_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_2_val" value=".opus" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none; font-family:monospace;">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_3_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_3_val" value=".m4a" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none; font-family:monospace;">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_4_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_4_val" value=".flac" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none; font-family:monospace;">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_5_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_5_val" value=".wav" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none; font-family:monospace;">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_6_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_6_val" value=".ogg" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none; font-family:monospace;">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_7_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_7_val" value=".mp4" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none; font-family:monospace;">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_8_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_8_val" value=".aac" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#58a6ff; border:none; outline:none; font-family:monospace;">
+                        </div>
+                        <div style="display:flex; align-items:center; justify-content:space-between; background:#0d1117; padding:4px 8px; border-radius:4px; border:1px solid #30363d;">
+                            <input type="checkbox" id="cfg_fmt_9_en" checked onchange="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)">
+                            <input type="text" id="cfg_fmt_9_val" value=".xflac" oninput="if(window.saveFormatSlotsToConfig) window.saveFormatSlotsToConfig(true)" style="width:60px; font-size:12px; font-weight:bold; padding:2px; text-align:center; background:transparent; color:#3fb950; border:none; outline:none; font-family:monospace;">
+                        </div>
+                    </div>
+                </div>
+            </details>
+            <!-- FORMAT_SLOTS_END -->
+
+            <div class="setting-row" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #e3b341;">
+                <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">
+                    <input type="checkbox" id="cfg_amoledMode" onchange="if(window.updateSettings) window.updateSettings()"> 🖤 Режим AMOLED
+                </label>
+            </div>
+
+            <div class="setting-row" style="border:none; padding-bottom:10px; background:var(--bg-setting-box); padding:10px; border-radius:6px; margin-bottom:15px; border-left:3px solid #7341be;">
+                <label class="toggle-label" style="color:#e6edf3; font-weight:bold;">
+                    <input type="checkbox" id="cfg_volSlider" onchange="if(window.updateSettings) window.updateSettings(); if(window.toggleVolUI) window.toggleVolUI();"> 🔊 Показывать ползунок громкости
+                </label>
+            </div>
+
+            <details class="setting-group" open>
+                <summary>✨ FIR-Сатуратор (Ламповый окрас)</summary>
+                <div class="group-content">
+                    <div class="setting-row" style="border:none; padding: 5px 0 10px 0;">
+                        <label class="toggle-label" style="color:#e6edf3; font-weight:bold;"><input type="checkbox" id="cfg_firEnabled" onchange="if(window.updateSettings) window.updateSettings()"> Включить FIR</label>
+                        <button onclick="if(window.resetFIR) window.resetFIR()" style="font-size:11px; padding:3px 8px;">🔄 Сброс</button>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Усиление (Gain):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('firSettings', 'gain', 'cfg_fir_gain')">📥</button>
+                            <input type="number" id="cfg_fir_gain" oninput="if(window.updateSettings) window.updateSettings()" step="0.1" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('firSettings', 'gain', 'cfg_fir_gain')">💾</button>
+                        </div>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Импульс (ms):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('firSettings', 'decay', 'cfg_fir_decay')">📥</button>
+                            <input type="number" id="cfg_fir_decay" oninput="if(window.updateSettings) window.updateSettings()" step="0.01" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('firSettings', 'decay', 'cfg_fir_decay')">💾</button>
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <details class="setting-group" open>
+                <summary>🎚️ Многополосный кроссовер (3-Band)</summary>
+                <div class="group-content">
+                    <div class="setting-row" style="border:none; padding: 5px 0 10px 0;">
+                        <label class="toggle-label" style="color:#e6edf3; font-weight:bold;"><input type="checkbox" id="cfg_multiBandEnabled" onchange="if(window.updateSettings) window.updateSettings()"> Разделение частот</label>
+                        <button onclick="if(window.resetMultiBand) window.resetMultiBand()" style="font-size:11px; padding:3px 8px;">🔄 Сброс</button>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Отсечка Баса (Hz):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('multiBandSettings', 'low', 'cfg_mb_low')">📥</button>
+                            <input type="number" id="cfg_mb_low" oninput="if(window.updateSettings) window.updateSettings()" step="10" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('multiBandSettings', 'low', 'cfg_mb_low')">💾</button>
+                        </div>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Отсечка Верх (Hz):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('multiBandSettings', 'high', 'cfg_mb_high')">📥</button>
+                            <input type="number" id="cfg_mb_high" oninput="if(window.updateSettings) window.updateSettings()" step="100" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('multiBandSettings', 'high', 'cfg_mb_high')">💾</button>
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <details class="setting-group" open>
+                <summary>🗜️ Лимитер (Soft Clipper)</summary>
+                <div class="group-content">
+                    <div class="setting-row" style="border:none; padding: 5px 0 10px 0;">
+                        <label class="toggle-label" style="color:#e6edf3; font-weight:bold;"><input type="checkbox" id="cfg_limiterEnabled" onchange="if(window.updateSettings) window.updateSettings()"> Включить лимитер</label>
+                        <button onclick="if(window.resetLimiter) window.resetLimiter()" style="font-size:11px; padding:3px 8px;">🔄 Сброс</button>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Порог (dB):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('limiterSettings', 'threshold', 'cfg_lim_threshold')">📥</button>
+                            <input type="number" id="cfg_lim_threshold" oninput="if(window.updateSettings) window.updateSettings()" step="1" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('limiterSettings', 'threshold', 'cfg_lim_threshold')">💾</button>
+                        </div>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Смягчение (Knee):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('limiterSettings', 'knee', 'cfg_lim_knee')">📥</button>
+                            <input type="number" id="cfg_lim_knee" oninput="if(window.updateSettings) window.updateSettings()" step="1" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('limiterSettings', 'knee', 'cfg_lim_knee')">💾</button>
+                        </div>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Сжатие (Ratio):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('limiterSettings', 'ratio', 'cfg_lim_ratio')">📥</button>
+                            <input type="number" id="cfg_lim_ratio" oninput="if(window.updateSettings) window.updateSettings()" step="1" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('limiterSettings', 'ratio', 'cfg_lim_ratio')">💾</button>
+                        </div>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Атака (ms):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('limiterSettings', 'attack', 'cfg_lim_attack')">📥</button>
+                            <input type="number" id="cfg_lim_attack" oninput="if(window.updateSettings) window.updateSettings()" step="1" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('limiterSettings', 'attack', 'cfg_lim_attack')">💾</button>
+                        </div>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Спад (ms):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('limiterSettings', 'release', 'cfg_lim_release')">📥</button>
+                            <input type="number" id="cfg_lim_release" oninput="if(window.updateSettings) window.updateSettings()" step="10" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('limiterSettings', 'release', 'cfg_lim_release')">💾</button>
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <details class="setting-group" open>
+                <summary>🎛️ Эквалайзер (EQ IIR)</summary>
+                <div class="group-content">
+                    <div class="setting-row" style="border:none; padding: 5px 0;">
+                        <label class="toggle-label" style="color:#e6edf3; font-weight:bold;"><input type="checkbox" id="cfg_eqEnabled" onchange="if(window.updateSettings) window.updateSettings()"> Активировать EQ</label>
+                    </div>
+                </div>
+            </details>
+
+            <details class="setting-group" open>
+                <summary>🚀 Усилитель (Овердрайв)</summary>
+                <div class="group-content">
+                    <div class="setting-row" style="border:none; padding: 5px 0;">
+                        <label class="toggle-label" style="color:#e6edf3; font-weight:bold;"><input type="checkbox" id="cfg_boosterEnabled" onchange="if(window.updateSettings) window.updateSettings()"> Активировать Овердрайв</label>
+                    </div>
+                    <div class="setting-row" style="border:none; padding: 4px 0;">
+                        <span style="color:#8b949e; font-size:13px;">Мощность (1-20):</span>
+                        <div style="display:flex; gap:4px; align-items: center;">
+                            <button class="io-btn" onclick="if(window.loadSingle) window.loadSingle('main', 'boosterPower', 'cfg_boosterPower')">📥</button>
+                            <input type="number" id="cfg_boosterPower" oninput="if(window.updateSettings) window.updateSettings()" min="1" max="20" style="width: 50px;">
+                            <button class="io-btn" onclick="if(window.saveSingle) window.saveSingle('main', 'boosterPower', 'cfg_boosterPower')">💾</button>
+                        </div>
+                    </div>
+                </div>
+            </details>
+        </div>
+    </div>
+    
+    <div id="eqModal" class="modal-overlay">
+        <div class="container">
+            <div class="setting-row" style="flex-direction: column; align-items: stretch; gap: 20px; border: none; padding-top:20px;">
+                <input type="range" class="hz-slider" id="eq_60" min="-12" max="12" step="1" value="0" oninput="if(window.changeEQ) window.changeEQ()">
+                <input type="range" class="hz-slider" id="eq_230" min="-12" max="12" step="1" value="0" oninput="if(window.changeEQ) window.changeEQ()">
+                <input type="range" class="hz-slider" id="eq_910" min="-12" max="12" step="1" value="0" oninput="if(window.changeEQ) window.changeEQ()">
+                <input type="range" class="hz-slider" id="eq_3600" min="-12" max="12" step="1" value="0" oninput="if(window.changeEQ) window.changeEQ()">
+                <input type="range" class="hz-slider" id="eq_14000" min="-12" max="12" step="1" value="0" oninput="if(window.changeEQ) window.changeEQ()">
+            </div>
+        </div>
+    </div>
+
+    <div id="scrubOverlay"></div>
+    <div id="speedArcContainer"></div>
+
+    <!-- ПОДКЛЮЧЕНИЕ РОДНЫХ СКРИПТОВ (С ШИНОЙ ИЗОЛЯЦИИ ПОТОКОВ И АВТОНОМНЫМ ДВИЖКОМ ДЕКИ Б) -->
+    <script src="/engine_audio.js?v=379"></script>
+    <script src="/engine_video_deck_b.js?v=379"></script>
+    <script src="/engine_heads.js?v=379"></script>
+    <script src="/engine_fav.js?v=379"></script>
+    <script src="/ui_init.js?v=379"></script>
+    <script src="/ui_config.js?v=379"></script>
+    <script src="/ui_render.js?v=379"></script>
+    <script src="/ui_playback.js?v=379"></script>
+    <script src="/ui_scrub_engine.js?v=379"></script>
+    <script src="/ui_touch_arc.js?v=379"></script>
+    <script src="/ui_controls.js?v=379"></script>
+    <script src="/ui_export.js?v=379"></script>
+    <!-- Две склейки модулей ui_*.js: списки и порядок — в player.py (JENNY_BUNDLE_STUDIO / JENNY_BUNDLE_PLAYER), карта — FILES.md -->
+    <script src="/bundle_1_studio.js?v=379"></script>
+    <script src="/bundle_2_player.js?v=379"></script>
+    <script src="/jenny_deck_b_modals.js?v=379"></script>
+
+</body>
+</html>
