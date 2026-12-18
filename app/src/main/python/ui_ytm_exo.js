@@ -119,11 +119,12 @@ function startExoPolling() {
                     let html = '';
                     for (let sid in data.streams) {
                         const s = data.streams[sid];
-                        html += \`<div style="background:#222; padding:8px; margin-bottom:5px; border-radius:6px; border-left:3px solid \${s.saved ? '#0f0' : '#f0f'};">
-                            <span style="color:#aaa; font-size:12px;">ID: \${sid.substring(0,8)}...</span><br>
-                            <span style="color:#fff;">Чанки: \${s.chunks ? s.chunks.length : 0} | </span>
-                            <span style="color:\${s.saved ? '#0f0' : '#fa0'};">\${s.saved ? 'РАСШИФРОВАНО' : 'ОЖИДАНИЕ...'}</span>
-                        </div>\`;
+                        // [FIX-YTM-EXO-BACKTICK] Здесь стояли \` и \${ (обратная косая перед кавычкой) — это ошибка записи кода, из-за неё не запускалась вся склейка bundle_2_player (20 модулей интерфейса). Косые убраны.
+                        html += `<div style="background:#222; padding:8px; margin-bottom:5px; border-radius:6px; border-left:3px solid ${s.saved ? '#0f0' : '#f0f'};">
+                            <span style="color:#aaa; font-size:12px;">ID: ${sid.substring(0,8)}...</span><br>
+                            <span style="color:#fff;">Чанки: ${s.chunks ? s.chunks.length : 0} | </span>
+                            <span style="color:${s.saved ? '#0f0' : '#fa0'};">${s.saved ? 'РАСШИФРОВАНО' : 'ОЖИДАНИЕ...'}</span>
+                        </div>`;
                     }
                     streamsDiv.innerHTML = html;
                 }
