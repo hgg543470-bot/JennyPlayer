@@ -368,6 +368,8 @@ def process_audio_stream(stream_id, data):
                                     title = o_data['title']
                                 if o_data.get('author_name') and artist == 'Unknown Artist':
                                     artist = o_data['author_name']
+                                    # [FIX-YTM-EXO-TOPIC] у авто-каналов YouTube имя «Артист - Topic» — хвост убираем, как в ветке yt-dlp выше
+                                    if artist.endswith(' - Topic'): artist = artist[:-8]
                                 dprint(f"🌐 oEmbed спас: {artist} - {title}")
                         except Exception:
                             dprint(f"❌ yt-dlp и oEmbed не смогли. Оставляем базу.")

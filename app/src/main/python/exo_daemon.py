@@ -60,10 +60,34 @@ def _logcat_collector():
     except Exception as e:
         dprint(f"⚠️ Ошибка сборщика логов: {e}")
 
+_seen_keys = set()
+
+def _retry_ignored_on_new_keys():
+    # [FIX-YTM-EXO-RETRY] Раньше поток, к которому не подошёл ни один ключ, попадал в ignored.txt навсегда —
+    # даже если позже трек переслушали и его ключ появился в журнале. Теперь при появлении НОВОГО ключа
+    # список «пропущенных» сбрасывается, и каждый такой поток пробуется ещё раз (не подойдёт — снова в список).
+    import re
+    keys = set(re.findall(r"EXO_KEY_DUMP:\s*(\[[^\]]+\])", "".join(exo_config.raw_log_buffer)))
+    new = keys - _seen_keys
+    if not new:
+        return
+    first = not _seen_keys
+    _seen_keys.update(keys)
+    if exo_config.ignored_files:
+        n = len(exo_config.ignored_files)
+        exo_config.ignored_files.clear()
+        try:
+            open(exo_config.IGNORED_FILE, "w", encoding="utf-8").close()
+        except Exception:
+            pass
+        dprint(("🔑 Ключи из журнала получены" if first else "🔑 Новый ключ в журнале") +
+               f" — пробую ещё раз пропущенные куски ({n})", write_log=False)
+
 def _daemon_worker():
     while is_running:
         time.sleep(1)
         try:
+            _retry_ignored_on_new_keys()
             current_streams = scan_directory(exo_config.YTM_DATA_DIR)
             # [FIX-YTM-EXO-STATUS] список потоков для панели в плейлисте (раньше не заполнялся)
             exo_config.cached_streams_out = {
