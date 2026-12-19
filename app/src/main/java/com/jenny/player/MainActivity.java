@@ -1743,6 +1743,7 @@ public class MainActivity extends AppCompatActivity {
         // чтобы не пугать пользователя системными окнами до загрузки интерфейса.
 
         if (webView != null) {
+            attachWebViewToThisActivityV1();   // [FIX-WEBVIEW-SELECT-V1]
             if (webView.getParent() instanceof android.view.ViewGroup) {
                 ((android.view.ViewGroup) webView.getParent()).removeView(webView);
             }
@@ -1754,7 +1755,15 @@ public class MainActivity extends AppCompatActivity {
             evalJs("if(window.checkAndroidPendingTorrentV114) window.checkAndroidPendingTorrentV114();");
             return;
         }
-        webView = new WebView(getApplicationContext()) {
+        // [FIX-WEBVIEW-SELECT-V1] Причина (сообщение пользователя 19.12.2026: «выпадающий список ни один не работает,
+        // не первый раз»): страница создавалась на контексте приложения — new WebView(getApplicationContext()).
+        // Выпадающий список <select> WebView показывает отдельным всплывающим окном, а ему нужен экран (Activity);
+        // с контекстом приложения список молча не открывается (на стенде в обычном браузере всё работало — так
+        // было и со списком формата в окне экспорта, сборка #485). Страница одна на всё время работы и переживает
+        // пересоздание экрана, поэтому — «переходник» MutableContextWrapper: при открытии экрана ему подставляется
+        // этот экран, при закрытии — снова контекст приложения (старые экраны в памяти не держатся).
+        // было: webView = new WebView(getApplicationContext()) {
+        webView = new WebView(new android.content.MutableContextWrapper(this)) {
             @Override
             public void onWindowVisibilityChanged(int visibility) {
                 super.onWindowVisibilityChanged(View.VISIBLE);
@@ -3090,4 +3099,25 @@ public class MainActivity extends AppCompatActivity {
         }
     }
     // === END JENNY_V238_DIRECT_MEDIA_CLIENT ===
+
+    // [FIX-WEBVIEW-SELECT-V1] см. создание webView: подставить текущий экран в «переходник» страницы
+    private void attachWebViewToThisActivityV1() {
+        try {
+            if (webView != null && webView.getContext() instanceof android.content.MutableContextWrapper) {
+                ((android.content.MutableContextWrapper) webView.getContext()).setBaseContext(this);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onDestroy() {
+        // [FIX-WEBVIEW-SELECT-V1] экран закрывается — страница (она живёт дольше экрана) снова на контексте приложения
+        try {
+            if (webView != null && webView.getContext() instanceof android.content.MutableContextWrapper) {
+                android.content.MutableContextWrapper w = (android.content.MutableContextWrapper) webView.getContext();
+                if (w.getBaseContext() == this) w.setBaseContext(getApplicationContext());
+            }
+        } catch (Exception ignored) {}
+        super.onDestroy();
+    }
 }
