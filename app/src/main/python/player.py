@@ -31,6 +31,10 @@ try:
     import killall_routes  # [FIX-KILL-ALL-SAVE-V1] «выключить все модули»: сохранить запись радио, торренты на паузу, выгрузить демоны
 except Exception:
     pass
+try:
+    import torinfo_routes  # [FIX-TOR-FILE-INFO-V1] сведения о файле раздачи до скачивания (долгое нажатие на файл)
+except Exception:
+    pass
 from bottle import hook, route, run, get, post, response, static_file, request
 
 bottle.BaseRequest.MEMFILE_MAX = 150 * 1024 * 1024
@@ -276,6 +280,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_exportfmt_v456.js',   # [FIX-EXPORT-FORMAT-LIST-V456] окно экспорта: список «Формат файла» и выбор режима по типу трека (без потерь -> XFLAC, сжатый -> родной формат)
     'ui_khsplit_v1.js',       # [FIX-KH-SPLIT-V1] Game OST и Archive.org — два отдельных окна-модуля, каждое в списке недавних
     'ui_selectstyle_v1.js',   # [FIX-SELECT-STYLE-V1] выпадающие списки открывают свою панель в стиле плеера вместо системного окна
+    'ui_torfileinfo_v1.js',   # [FIX-TOR-FILE-INFO-V1] долгое нажатие на файл раздачи — окно сведений о файле до скачивания
 ]
 
 
