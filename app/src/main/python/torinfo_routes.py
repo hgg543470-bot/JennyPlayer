@@ -132,8 +132,11 @@ def api_torrent_file_info_v1():
             try:
                 b, e = int(f.get('begin_piece', 0)), int(f.get('end_piece', 0))
                 seg = pm[b:e] if pm else ''
+                # [FIX-TOR-FILE-INFO-V1] карта кусков движка (buildPiecesMapString): '4' готов, '3' частично,
+                # '2' высокий приоритет, '1' в очереди, '0' не нужен. Раньше считалась '1' — выходило «0 готовых».
                 res['file_pieces'] = {'begin': b, 'end': e, 'count': max(0, e - b),
-                                      'complete': seg.count('1') if seg else None}
+                                      'complete': seg.count('4') if seg else None,
+                                      'partial': seg.count('3') if seg else None}
             except Exception:
                 pass
     try:

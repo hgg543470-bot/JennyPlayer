@@ -39,6 +39,10 @@ try:
     import permgrant_routes  # [FIX-PERM-SHEET-V1] стартовый гид: выдать все разрешения сразу через Shizuku
 except Exception:
     pass
+try:
+    import omnifix_routes  # [FIX-KNABEN-MOVED-V1] ядра поиска: запросы к Knaben пересылаются на новый адрес api.knaben.org
+except Exception:
+    pass
 from bottle import hook, route, run, get, post, response, static_file, request
 
 bottle.BaseRequest.MEMFILE_MAX = 150 * 1024 * 1024

@@ -3252,7 +3252,10 @@ func searchKnaben(ctx context.Context, query string, logger *SearchLogger) []Tor
 		return nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.knaben.eu/v1", bytes.NewReader(body))
+	// [FIX-KNABEN-MOVED-V1] api.knaben.eu отвечает 301 на api.knaben.org; Go при 301 превращает POST в GET без тела,
+	// и Knaben отдавал ленту свежих раздач на ЛЮБОЙ запрос (так «ововлв» находил аниме). Готовые ядра в jniLibs
+	// пропатчены на http://127.0.0.1:8080/kb (та же длина строки) — плеер пересылает на новый адрес (omnifix_routes.py).
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.knaben.org/v1", bytes.NewReader(body))
 	if err != nil {
 		return nil
 	}

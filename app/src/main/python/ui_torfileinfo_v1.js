@@ -140,7 +140,7 @@
             var pl = t.piece_length || m.piece_length;
             if (fp) {
                 add('Куски файла', '№' + fp.begin + '…' + Math.max(fp.begin, fp.end - 1) + ' — ' + fp.count + ' шт.' + (pl ? ' по ' + human(pl).replace(/ \(.*\)$/, '') : ''));
-                if (fp.complete !== null && fp.complete !== undefined) add('Готовых кусков файла', fp.complete + ' из ' + fp.count + (fp.count ? ' (' + Math.round(fp.complete * 100 / fp.count) + '%)' : ''));
+                if (fp.complete !== null && fp.complete !== undefined) add('Готовых кусков файла', fp.complete + ' из ' + fp.count + (fp.count ? ' (' + Math.round(fp.complete * 100 / fp.count) + '%)' : '') + (fp.partial ? ', ещё ' + fp.partial + ' частично' : ''));
             }
             if (fe.is_lead !== undefined) add('Начало файла уже в приоритете', fe.is_lead ? 'да' : 'нет');
             if (fe.selected !== undefined) add('Выбран для закачки', fe.selected ? 'да' : 'нет');
