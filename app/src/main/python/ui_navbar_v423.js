@@ -592,4 +592,42 @@
 
     // Число на значке списка: обновляем нечасто и только когда оно изменилось
     setInterval(function() { ensureBackgroundButtons(); hideWindowCrosses(); dropSupersededHidden(); reportCount(); }, 1500);   // [FIX-NAV-SWIPE-CLOSE-V439]
+    // [FIX-NAV-MODULE-RECENTS-V1] Просьба пользователя (19.12.2026): «чтоб модуль каждый открывался и фиксировался
+    // в недавних просто по тапу на него — и из шапки, и из подменю. Прокликал все значки — и ничего нет в недавних».
+    // Причина (проверено на телефоне): при открытии модуля его код прячет окно предыдущего модуля (display:none),
+    // минуя кнопку «в фон», — список окон этого не видел, и в нём оставался только последний открытый модуль
+    // (радио и архив пропадали, хотя их окна оставались на странице). Теперь: окна модулей, которые были
+    // открыты до нажатия и спрятались после него сами (не крестиком и не смахиванием в списке), запоминаются
+    // как «в фоне». Явное закрытие (кнопка ✕/«Закрыть» окна, смахивание строки) — как раньше, закрывает.
+    function isModuleWin(el) {
+        if (!el || !el.id) return false;
+        if (typeof window.isModuleWindowV427 === 'function') return window.isModuleWindowV427(el);
+        return /^jenny[A-Za-z0-9]*Modal/.test(el.id);
+    }
+    document.addEventListener('click', function(ev) {
+        try {
+            if (suppressBgTracking) return;
+            var t = ev.target;
+            var btn = t && t.closest ? t.closest('button, .cp-close-btn') : null;
+            if (btn) {
+                var w0 = btn.closest(WINDOW_SELECTOR);
+                if (w0 && buttonKind(btn, w0) === 'close') return;      // явное «закрыть» — не трогаем
+            }
+            var before = openWindows().filter(isModuleWin);
+            if (!before.length) return;
+            var check = function() {
+                if (suppressBgTracking) return;
+                var hit = false;
+                before.forEach(function(el) {
+                    if (!el.isConnected || isShown(el)) return;
+                    for (var i = 0; i < minimized.length; i++) if (minimized[i].el === el) return;
+                    rememberAsBackground(el);
+                    hit = true;
+                });
+                if (hit) reportCount();
+            };
+            setTimeout(check, 700);
+            setTimeout(check, 1800);
+        } catch (e) {}
+    }, true);
 })();
