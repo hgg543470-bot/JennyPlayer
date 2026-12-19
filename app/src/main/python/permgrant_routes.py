@@ -117,3 +117,32 @@ def api_perm_autostart_state_v1():
     else:
         st = "unknown"
     return {"status": "ok", "state": st, "raw": out.strip()[:300]}
+
+
+# [FIX-ADB-PORT-V1] Порт «Отладки по Wi-Fi» — сразу, без перебора (просьба пользователя 19.12.2026).
+# Телефон показывает порт только на экране настроек, а Termux список портов не видит. Через Shizuku (права
+# shell) виден /proc/net/tcp*: порт отладки — тот, что слушает служба adbd (пользователь 2000) на всех
+# адресах. Отдаётся только номер порта; если Shizuku не запущен — честно «нет Shizuku».
+@route('/api/dev/adb_port', method='GET')
+def api_dev_adb_port_v1():
+    if not exo_shell.ready():
+        return {"status": "need_shizuku", "ports": []}
+    try:
+        txt = exo_shell.run_text("cat /proc/net/tcp6 /proc/net/tcp 2>/dev/null", 5000)
+    except Exception as e:
+        return {"status": "error", "error": str(e)[:200], "ports": []}
+    ports = []
+    for ln in txt.splitlines():
+        f = ln.split()
+        if len(f) < 8 or f[3] != "0A" or f[7] != "2000":
+            continue
+        addr, _, ph = f[1].partition(":")
+        if addr.strip("0") not in ("", "FFFF"):      # только «слушает всё» (0.0.0.0 / ::), не 127.0.0.1
+            continue
+        try:
+            p = int(ph, 16)
+        except Exception:
+            continue
+        if p not in ports and p != 5037:
+            ports.append(p)
+    return {"status": "ok", "ports": ports}
