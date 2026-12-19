@@ -191,10 +191,9 @@
     function onDone() {
         setView('done'); vib(40);
         if (!(S && S.active)) {
-            api('/api/omni/switch_core', { core_id: 'cs52' }).then(function() {
-                try { if (window.syncOmniCoreBackendV139) window.syncOmniCoreBackendV139(null, false); } catch (e) {}
-                loadSettings();
-            }).catch(function() {});
+            // [FIX-CS-ACTIVATE-RACE-V1] один путь переключения ядра — как у выпадающего списка (см. ui_claudesearch_v1.js)
+            if (window.syncOmniCoreBackendV139) Promise.resolve(window.syncOmniCoreBackendV139('cs52', false)).then(loadSettings, loadSettings);
+            else api('/api/omni/switch_core', { core_id: 'cs52' }).then(loadSettings).catch(function() {});
         } else loadSettings();
     }
 

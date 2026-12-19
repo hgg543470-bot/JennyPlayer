@@ -514,7 +514,7 @@ _EASY_OR_PREFER = ["google/gemini", "z-ai/glm-5", "google/gemma-4-31b", "google/
                    "meta-llama/llama-3.3-70b", "qwen/qwen3", "nvidia/nemotron-3-ultra", "nvidia/nemotron-3.5-super",
                    "mistralai/mistral-small", "openai/gpt-oss", "moonshotai/kimi", "z-ai/glm"]
 # крошечные и «инструментальные» модели плохо знают названия — их в самый конец
-_EASY_OR_LAST = ("toolcall", "1.7b", "nano", "lightning", "flint", "~")
+_EASY_OR_LAST = ("toolcall", "1.7b", "nano", "lightning", "flint", "~", "-vl")   # -vl: модели для картинок, названия знают хуже
 _EASY_GEMINI_PREFER = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest",
                        "gemini-flash-lite-latest"]
 
@@ -767,3 +767,20 @@ def api_cs_nano_status_v1():
     response.content_type = 'application/json; charset=utf-8'
     return json.dumps({"status": "ok", "nano": nano_status()}, ensure_ascii=False)
 # === END [FIX-EASY-AI-KEY-V1] ===
+
+
+# [FIX-ASSIST-FIND-V1] «🔎 Помочь найти» под поиском торрентов: описание словами → одна строка для поиска.
+@route('/api/cs/assist', method='POST')
+def api_cs_assist_v1():
+    response.content_type = 'application/json; charset=utf-8'
+    d = _json_body() or {}
+    m = core()
+    if not hasattr(m, "assist"):
+        return json.dumps({"status": "error", "error": "своя копия ядра старая — в ней нет «Помочь найти»; удалите её или обновите"}, ensure_ascii=False)
+    try:
+        r = m.assist(d.get("text") or "", d.get("rejected") or [])
+        return json.dumps({"status": "ok", "answer": r}, ensure_ascii=False)
+    except LookupError:
+        return json.dumps({"status": "need_setup"}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)[:400]}, ensure_ascii=False)

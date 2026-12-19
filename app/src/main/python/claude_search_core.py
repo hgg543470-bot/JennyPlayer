@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 5          # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 6          # увеличивать при каждой правке встроенной версии
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -1062,10 +1062,15 @@ def llm_ready():
     return bool(llm_key() and settings().get("llm_model"))
 
 
-def llm_ask(q, log, model=None, timeout=20):
+def _llm_chat(messages, model=None, timeout=20):
+    """Один вопрос модели (OpenRouter / Google / в телефоне). Возвращает (текст ответа, модель, размышления, конец)."""
     prov = LLM_PROVIDERS[llm_provider()]
     if llm_provider() == "nano":
-        return _nano_ask(q, log, timeout)
+        ask = NANO.get("ask")
+        if not ask:
+            raise OSError("Gemini Nano доступен только в самом плеере на телефоне")
+        flat = "\n\n".join(str(m.get("content") or "") for m in messages)
+        return _llm_text(ask(flat, int(max(5, timeout) * 1000))), NANO_MODEL, "", ""
     key = llm_key()
     model = model or settings().get("llm_model") or ""
     if not key:
@@ -1076,12 +1081,10 @@ def llm_ask(q, log, model=None, timeout=20):
     # «думающие» модели тратят весь запас слов (было max_tokens 400) на размышления, а сам ответ — пустой.
     # Теперь запас больше, у OpenRouter просим думать поменьше, а если ответ всё же пуст — ищем
     # названия в размышлениях; непонятный ответ пишется в журнал как есть.
-    req = {"model": model, "temperature": 0.2, "max_tokens": 1500,
-           "messages": [{"role": "system", "content": LLM_PROMPT}, {"role": "user", "content": q}]}
+    req = {"model": model, "temperature": 0.2, "max_tokens": 1500, "messages": messages}
     if llm_provider() == "openrouter":
         req["reasoning"] = {"effort": "low", "exclude": False}
     body = json.dumps(req).encode("utf-8")
-    t0 = time.time()
     st, data, _ = http_fetch(prov["chat"], data=body, timeout=timeout,
                              headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
                              verified_only=True)
@@ -1091,21 +1094,151 @@ def llm_ask(q, log, model=None, timeout=20):
         if isinstance(d, list) and d:
             err = (d[0] or {}).get("error") or {}
         raise OSError("%s ответил %s: %s" % (prov["title"], st, (err.get("message") if isinstance(err, dict) else err) or ""))
-    msg = ((d.get("choices") or [{}])[0].get("message") or {}) if isinstance(d, dict) else {}
-    txt = _llm_text(msg.get("content"))
+    ch = ((d.get("choices") or [{}])[0]) if isinstance(d, dict) else {}
+    msg = ch.get("message") or {}
+    reasoning = _llm_text(msg.get("reasoning")) or _llm_text(msg.get("reasoning_content"))
+    return _llm_text(msg.get("content")), model, reasoning, ch.get("finish_reason") or ""
+
+
+def llm_ask(q, log, model=None, timeout=20):
+    if llm_provider() == "nano":
+        return _nano_ask(q, log, timeout)
+    t0 = time.time()
+    txt, model, reasoning, fin = _llm_chat([{"role": "system", "content": LLM_PROMPT}, {"role": "user", "content": q}],
+                                           model=model, timeout=timeout)
     res = _llm_json(txt)
-    if not res.get("queries"):
-        alt = _llm_text(msg.get("reasoning")) or _llm_text(msg.get("reasoning_content"))
-        r2 = _llm_json(alt) if alt else {}
+    if not res.get("queries") and reasoning:
+        r2 = _llm_json(reasoning)
         if r2.get("queries"):
             res = r2
     qs = [str(x).strip() for x in (res.get("queries") or []) if str(x).strip()][:4]
     if log:
         log("🤖 Модель %s за %d мс: %s → %s" % (model, int((time.time() - t0) * 1000), res.get("explain") or "", qs))
         if not qs:
-            fin = ((d.get("choices") or [{}])[0].get("finish_reason") if isinstance(d, dict) else "") or ""
             log("   🤖 ответ без названий (%s): %s" % (fin or "?", (txt or "— пусто —")[:300].replace("\n", " ")))
     return {"kind": res.get("kind") or "", "queries": qs, "explain": res.get("explain") or "", "model": model}
+
+
+# ------------------------------------------------------------------------------------------------
+#  [FIX-ASSIST-FIND-V1] «🔎 Помочь найти» — кнопка под поиском торрентов (просьба пользователя 19.12.2026):
+#  человек пишет как может («музыка из фильма сорвиголова»), модель по жёсткой инструкции отвечает ОДНОЙ
+#  строкой для поиска, плеер сразу вставляет её в поиск. «🙅 Не то» — модель получает список отвергнутых
+#  ответов и предлагает другой.
+# ------------------------------------------------------------------------------------------------
+ASSIST_PROMPT = (
+    "You are the search helper inside a music/video player that searches BitTorrent trackers. The user describes, "
+    "in their own words (usually Russian, often with typos), something they want: a song, an album, a soundtrack, "
+    "a film, a series, a game, a book. Work out the single most likely specific thing. Reply with ONLY one JSON "
+    "object and nothing else:\n"
+    "{\"query\": \"...\", \"what\": \"...\", \"kind\": \"music|movie|series|anime|game|book|software|other\"}\n"
+    "query — the best search string for torrent trackers, written the way release titles are named: "
+    "song → \"Artist - Title\"; album → \"Artist - Album\"; music from a film/series/game → "
+    "\"<original title> soundtrack\" (or \"Artist - Title\" if one well-known song is meant); film or series → "
+    "\"<original title> <year>\". Use the original title (usually English/Latin); use Russian only for Russian works. "
+    "2-6 words, no quotes, no words like download/torrent/mp3/скачать.\n"
+    "what — one short sentence in Russian saying what exactly you think it is, with the original title and year.\n"
+    "If earlier answers were rejected by the user, they are listed: give a DIFFERENT likely candidate "
+    "(another song or film that fits the description, or a broader/narrower query). Never repeat a rejected query.")
+
+_OR_FREE_PREFER = ["google/gemini", "z-ai/glm-5", "google/gemma-4-31b", "google/gemma", "deepseek/deepseek-chat",
+                   "meta-llama/llama-3.3-70b", "qwen/qwen3", "nvidia/nemotron-3-ultra", "mistralai/mistral-small",
+                   "openai/gpt-oss", "moonshotai/kimi", "z-ai/glm", "openrouter/free"]
+_OR_FREE_LAST = ("toolcall", "1.7b", "nano", "lightning", "flint", "~", "-vl")
+_FREE_CACHE = {"t": 0.0, "ids": []}
+
+
+def _free_models():
+    if time.time() - _FREE_CACHE["t"] < 3600 and _FREE_CACHE["ids"]:
+        return _FREE_CACHE["ids"]
+    ids = [m["id"] for m in llm_models() if m.get("free") and str(m.get("id") or "").endswith(":free")]
+
+    def rank(i):
+        for n, p in enumerate(_OR_FREE_PREFER):
+            if i.startswith(p):
+                return n
+        return len(_OR_FREE_PREFER)
+    ids.sort(key=lambda i: (any(w in i for w in _OR_FREE_LAST), rank(i), i))
+    _FREE_CACHE.update(t=time.time(), ids=ids)
+    return ids
+
+
+def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
+    """Спросить выбранную модель; если она занята/ошиблась/молчит — сама пробует другие бесплатные
+    и запоминает ту, что ответила (чтобы человеку не перебирать модели вручную)."""
+    t_end = time.time() + total_s
+    tried, errors = [], []
+    cur = settings().get("llm_model") or ""
+    cands = [cur] if cur else []
+    if llm_provider() == "openrouter":
+        try:
+            cands += [m for m in _free_models() if m != cur][:5]
+        except Exception as e:
+            errors.append("список моделей: %s" % str(e)[:80])
+    elif llm_provider() == "gemini":
+        cands += [m for m in ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest") if m != cur]
+    for mid in cands:
+        left = t_end - time.time()
+        if left < 4:
+            break
+        tried.append(mid)
+        try:
+            txt, model, reasoning, fin = _llm_chat(messages, model=mid or None, timeout=min(25, left))
+            res = parse(txt) if parse else txt
+            if (not res) and reasoning and parse:
+                res = parse(reasoning)
+            if not res:
+                errors.append("%s: пустой ответ" % mid)
+                continue
+            if mid and mid != cur and llm_provider() != "nano":
+                update_settings({"llm_model": mid})
+                if log:
+                    log("🤖 Модель %s не ответила — теперь работает %s" % (cur, mid))
+            return res, model
+        except Exception as e:
+            msg = str(e)
+            errors.append("%s: %s" % (mid, (msg or "не ответила вовремя")[:120]))
+            low = msg.lower()
+            if llm_provider() == "nano" or "401" in msg or ("403" in msg and "management" not in low) or "location" in low:
+                break        # ключ/страна — другие модели ответят так же
+    raise OSError("; ".join(errors[-3:]) or "модель не ответила")
+
+
+def _assist_parse(txt):
+    for m in reversed(list(re.finditer(r"\{[^{}]*\}", txt or "", re.S))):
+        try:
+            d = json.loads(m.group(0))
+        except Exception:
+            continue
+        q = " ".join(str(d.get("query") or "").replace('"', " ").split())
+        if q and len(q) <= 120:
+            return {"query": q, "what": str(d.get("what") or "").strip()[:300], "kind": str(d.get("kind") or "")}
+    return None
+
+
+def assist(text, rejected=None):
+    text = " ".join(str(text or "").split())[:500]
+    if not text:
+        raise OSError("опишите, что ищете")
+    if not llm_ready():
+        raise LookupError("need_setup")
+    rej = [r for r in (rejected or []) if isinstance(r, dict) and r.get("query")][-8:]
+    user = "Описание: " + text
+    if rej:
+        user += "\nОтклонено пользователем (это НЕ то):\n" + "\n".join(
+            "%d) %s — %s" % (i + 1, r.get("query"), r.get("what") or "") for i, r in enumerate(rej))
+    log = Log(bool(_log_path()), _log_path())
+    t0 = time.time()
+    res, model = _chat_with_fallback([{"role": "system", "content": ASSIST_PROMPT}, {"role": "user", "content": user}],
+                                     log=log, parse=_assist_parse)
+    bad = set(" ".join(latin_tokens(r.get("query"))) for r in rej)
+    if " ".join(latin_tokens(res["query"])) in bad and rej:
+        raise OSError("модель повторила отвергнутый ответ — нажмите «Не то» ещё раз")
+    res["model"] = model
+    log("🔎🤖 Помочь найти: «%s»%s → «%s» (%s) — %s, %d мс" % (
+        text, (" [не то: %s]" % ", ".join(r.get("query") for r in rej)) if rej else "", res["query"], res["what"],
+        model, int((time.time() - t0) * 1000)))
+    log.flush()
+    return res
 
 
 def _llm_text(c):
@@ -1352,26 +1485,41 @@ def search(q, req_cfg=None):
         if (llm_f is None and not exact and llm_ready()
                 and mode in ("fallback", "auto") and _count_ok() < 3 and deadline - time.time() > 4):
             llm_f = pool.submit(llm_ask, q, log)
-        if llm_f is not None:
-            try:
-                llm_info = llm_f.result(timeout=max(1, min(15, deadline + 3 - time.time())))
-                for i, mq in enumerate(llm_info.get("queries") or []):
-                    _add_variant(variants, mq, 0.8 - 0.05 * i, "подсказала модель: " + (llm_info.get("explain") or ""), "llm")
-            except Exception as e:
-                log("   ⚠️ Модель: %s" % str(e)[:160])
-
-        # 2) остальные варианты — по уверенности, пока хватает бюджета
+        # [FIX-LLM-NOT-BLOCKING-V1] Раньше поиск ждал модель (бесплатные думают до 15 с) и только потом шёл по
+        # догадкам — на телефоне (19.12.2026, «музыка из фильма сарвиголова») Википедия и Deezer нашли
+        # «Сорвиголова», но до сайтов это так и не дошло: время кончилось на ожидании модели.
+        # Теперь догадки идут на сайты сразу, а ответ модели — следом, как только придёт.
         done_keys = set(v["key"] for v in first)
-        rest = [v for v in sorted(variants, key=lambda x: -x["conf"]) if v["key"] not in done_keys]
-        rest = rest[:max(0, int(s.get("max_variants", 5)) - len(first))]
-        if rest and deadline - time.time() > 2:
-            log("🪜 Догадки, которые идут на сайты: " + "; ".join("«%s» (%d%%, %s)" % (v["text"], int(v["conf"] * 100), v["reason"]) for v in rest))
-            ix2 = {}
-            for v in rest:
+        ix2 = {}
+
+        def _launch(vs):
+            for v in vs:
+                done_keys.add(v["key"])
                 for src in active:
                     if src["id"] in broken:
                         continue
                     ix2[pool.submit(run_indexer, src, v["text"], log, min(src_timeout, max(2, deadline - time.time())))] = (src["id"], v["key"])
+
+        rest = [v for v in sorted(variants, key=lambda x: -x["conf"]) if v["key"] not in done_keys]
+        rest = rest[:max(0, int(s.get("max_variants", 5)) - len(first))]
+        if rest and deadline - time.time() > 2:
+            log("🪜 Догадки, которые идут на сайты: " + "; ".join("«%s» (%d%%, %s)" % (v["text"], int(v["conf"] * 100), v["reason"]) for v in rest))
+            _launch(rest)
+        if llm_f is not None:
+            try:
+                llm_info = llm_f.result(timeout=max(0.5, deadline - 2.5 - time.time()))
+                lv = []
+                for i, mq in enumerate(llm_info.get("queries") or []):
+                    _add_variant(variants, mq, 0.8 - 0.05 * i, "подсказала модель: " + (llm_info.get("explain") or ""), "llm")
+                for v in variants:
+                    if v["kind"] == "llm" and v["key"] not in done_keys:
+                        lv.append(v)
+                if lv and deadline - time.time() > 1.5:
+                    log("🤖➡️ Варианты модели идут на сайты: " + "; ".join("«%s»" % v["text"] for v in lv[:4]))
+                    _launch(lv[:4])
+            except Exception as e:
+                log("   ⚠️ Модель: %s" % (str(e)[:160] or "не ответила за отведённое время (бесплатные модели бывают медленными)"))
+        if ix2:
             got = _collect(ix2.keys(), deadline)
             for f, r, e in got:
                 raw[ix2[f]] = (r[0] if r else [])

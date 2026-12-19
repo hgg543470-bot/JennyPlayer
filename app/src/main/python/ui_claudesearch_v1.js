@@ -156,10 +156,12 @@
             return;
         }
         if (act === 'activate') {
-            api('/api/omni/switch_core', { core_id: 'cs52' }).then(function() {
-                S.active = true; paint(); toast('🤖 Теперь ищет Claude Search 5.2');
-                try { if (window.syncOmniCoreBackendV139) window.syncOmniCoreBackendV139(null, false); } catch (e) {}
-            });
+            // [FIX-CS-ACTIVATE-RACE-V1] Было: switch_core на сервере, а затем syncOmniCoreBackendV139(null) — она брала
+            // ядро из памяти окна (прежнее, например 3.6) и отправляла его обратно: в настройках зелёная точка,
+            // а в торренте стоит 3.6 (пользователь, 19.12.2026). Теперь — один путь, как у выпадающего списка ядер.
+            var done = function() { S.active = true; paint(); toast('🤖 Теперь ищет Claude Search 5.2'); };
+            if (window.syncOmniCoreBackendV139) Promise.resolve(window.syncOmniCoreBackendV139('cs52', false)).then(done, done);
+            else api('/api/omni/switch_core', { core_id: 'cs52' }).then(done);
             return;
         }
         if (act === 'check') {

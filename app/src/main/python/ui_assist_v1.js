@@ -1,0 +1,116 @@
+/* ================= [FIX-ASSIST-FIND-V1] «🔎 Помочь найти» под поиском торрентов =================
+ * Просьба пользователя (19.12.2026): кнопка под поиском — пишешь как можешь («музыка из фильма сарвиголова»),
+ * ИИ по жёсткой инструкции отвечает одной строкой для поиска, она сразу вставляется в поиск и ищется.
+ * После первого ответа кнопка становится «🙅 Не то» и такой остаётся: каждое нажатие — другой вариант
+ * (ИИ получает список уже отвергнутых). Если человек сам поменял текст в поле — всё начинается заново.
+ * Ответ даёт ядро Claude Search (/api/cs/assist → claude_search_core.assist); искать можно любым ядром.
+ * Если ИИ ещё не подключён — открывается окно «🎁 Бесплатный ИИ» (ui_easyai_v1.js).
+ * Модуль — в конце JENNY_BUNDLE_PLAYER (player.py). */
+;(function() {
+    if (window._jennyAssistFindV1) return;
+    window._jennyAssistFindV1 = true;
+
+    var BAR_ID = 'jennyAssistBarV1';
+    var A = { orig: '', rejected: [], last: null, busy: false, setting: false, note: '', err: '' };
+
+    function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function toast(t) { try { if (window.showToast) window.showToast(t); } catch (e) {} }
+    function vib(ms) { try { navigator.vibrate(ms); } catch (e) {} }
+    function input() { return document.getElementById('torMagnetInpV91'); }
+
+    function reset() { A.orig = ''; A.rejected = []; A.last = null; A.note = ''; A.err = ''; }
+
+    function html() {
+        var label = A.busy ? '⏳ Думаю…' : (A.last ? '🙅 Не то' : '🔎 Помочь найти');
+        var col = A.last ? '#e3b341' : '#d2a8ff';
+        var line = '';
+        if (A.err) line = '<span style="color:#ff7b72;">⚠️ ' + esc(A.err) + '</span>';
+        else if (A.last) line = '🤖 Похоже, это: <b style="color:#e6edf3;">' + esc(A.last.what || A.last.query) + '</b>' +
+            (A.rejected.length ? ' <span style="color:#6e7681;">(вариант ' + (A.rejected.length + 1) + ')</span>' : '');
+        else line = '<span style="color:#6e7681;">Не знаете названия? Опишите своими словами в поле выше и нажмите.</span>';
+        return '<div style="display:flex;gap:6px;align-items:center;">' +
+                '<button type="button" data-as-act="go"' + (A.busy ? ' disabled' : '') + ' style="flex:none;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;border:1.5px solid ' + col + ';background:#161b22;color:' + col + ';">' + label + '</button>' +
+                (A.last && !A.busy ? '<button type="button" data-as-act="reset" aria-label="Начать заново" style="flex:none;padding:6px 9px;border-radius:8px;font-size:12px;cursor:pointer;border:1px solid #30363d;background:#11161f;color:#8b949e;">↺</button>' : '') +
+                '<div style="flex:1;min-width:0;font-size:11px;color:#8b949e;line-height:1.35;overflow-wrap:anywhere;">' + line + '</div>' +
+            '</div>';
+    }
+    function paint() { var b = document.getElementById(BAR_ID); if (b) b.innerHTML = html(); }
+
+    function bar() {
+        var inp = input();
+        if (!inp || !inp.parentElement || !inp.parentElement.parentElement) return;
+        var row = inp.parentElement;
+        var b = document.getElementById(BAR_ID);
+        if (b && b.isConnected && b.previousElementSibling === row) return;
+        if (!b) { b = document.createElement('div'); b.id = BAR_ID; }
+        row.parentElement.insertBefore(b, row.nextSibling);
+        paint();
+    }
+
+    function runSearch(q) {
+        var inp = input();
+        if (!inp) return;
+        A.setting = true;
+        inp.value = q;
+        try { inp.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+        A.setting = false;
+        try { if (typeof window.runTorrentActionV96 === 'function') window.runTorrentActionV96(true); } catch (e) {}
+    }
+
+    function go() {
+        if (A.busy) return;
+        var inp = input();
+        var cur = String((inp && inp.value) || '').trim();
+        var pushed = false;
+        if (A.last) { A.rejected.push({ query: A.last.query, what: A.last.what || '' }); pushed = true; }
+        else {
+            if (!cur || cur.toLowerCase().indexOf('magnet:?') === 0) {
+                A.err = 'Сначала опишите в поле поиска, что ищете — например «музыка из фильма сорвиголова».';
+                paint(); try { inp && inp.focus(); } catch (e) {}
+                return;
+            }
+            A.orig = cur;
+        }
+        A.busy = true; A.err = ''; paint(); vib(15);
+        fetch('/api/cs/assist', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ text: A.orig, rejected: A.rejected }) })
+            .then(function(r) { return r.json(); })
+            .then(function(d) {
+                A.busy = false;
+                if (d && d.status === 'ok' && d.answer && d.answer.query) {
+                    A.last = d.answer; A.err = '';
+                    paint();
+                    runSearch(d.answer.query);
+                    return;
+                }
+                if (pushed) A.rejected.pop();          // ответа нет — отвергнутый вариант остаётся текущим
+                if (d && d.status === 'need_setup') {
+                    A.err = 'ИИ ещё не подключён — сейчас откроется окно, это пара нажатий.';
+                    paint();
+                    try { if (window.jennyEasyAiOpenV1) window.jennyEasyAiOpenV1(); } catch (e) {}
+                    return;
+                }
+                A.err = 'ИИ не ответил: ' + ((d && d.error) || 'попробуйте ещё раз');
+                paint();
+            })
+            .catch(function() { if (pushed) A.rejected.pop(); A.busy = false; A.err = 'Плеер не ответил — попробуйте ещё раз'; paint(); });
+    }
+
+    document.addEventListener('click', function(ev) {
+        var t = ev.target && ev.target.closest && ev.target.closest('#' + BAR_ID + ' [data-as-act]');
+        if (!t) return;
+        ev.preventDefault();
+        var act = t.getAttribute('data-as-act');
+        if (act === 'go') go();
+        else if (act === 'reset') { reset(); paint(); vib(10); }
+    }, false);
+    // человек сам поменял текст — значит, новое описание: «Помочь найти» начинается заново
+    document.addEventListener('input', function(ev) {
+        if (A.setting || !ev.target || ev.target.id !== 'torMagnetInpV91') return;
+        if (A.last || A.err) { reset(); paint(); }
+    }, true);
+
+    setInterval(bar, 1200);
+    setTimeout(bar, 800);
+    window.jennyAssistFindStateV1 = function() { return JSON.parse(JSON.stringify(A)); };
+})();
