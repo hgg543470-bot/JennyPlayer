@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 4          # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 5          # увеличивать при каждой правке встроенной версии
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -1072,9 +1072,15 @@ def llm_ask(q, log, model=None, timeout=20):
         raise OSError("нет ключа %s" % prov["title"])
     if not model:
         raise OSError("не выбрана модель")
-    body = json.dumps({"model": model, "temperature": 0.2, "max_tokens": 400,
-                       "messages": [{"role": "system", "content": LLM_PROMPT},
-                                    {"role": "user", "content": q}]}).encode("utf-8")
+    # [FIX-LLM-EMPTY-ANSWER-V1] На телефоне (19.12.2026) nvidia/nemotron-3.5-super-vl:free ответил пусто:
+    # «думающие» модели тратят весь запас слов (было max_tokens 400) на размышления, а сам ответ — пустой.
+    # Теперь запас больше, у OpenRouter просим думать поменьше, а если ответ всё же пуст — ищем
+    # названия в размышлениях; непонятный ответ пишется в журнал как есть.
+    req = {"model": model, "temperature": 0.2, "max_tokens": 1500,
+           "messages": [{"role": "system", "content": LLM_PROMPT}, {"role": "user", "content": q}]}
+    if llm_provider() == "openrouter":
+        req["reasoning"] = {"effort": "low", "exclude": False}
+    body = json.dumps(req).encode("utf-8")
     t0 = time.time()
     st, data, _ = http_fetch(prov["chat"], data=body, timeout=timeout,
                              headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
@@ -1085,13 +1091,43 @@ def llm_ask(q, log, model=None, timeout=20):
         if isinstance(d, list) and d:
             err = (d[0] or {}).get("error") or {}
         raise OSError("%s ответил %s: %s" % (prov["title"], st, (err.get("message") if isinstance(err, dict) else err) or ""))
-    txt = (((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-    m = re.search(r"\{.*\}", txt, re.S)
-    res = json.loads(m.group(0)) if m else {"queries": [], "explain": txt[:200]}
+    msg = ((d.get("choices") or [{}])[0].get("message") or {}) if isinstance(d, dict) else {}
+    txt = _llm_text(msg.get("content"))
+    res = _llm_json(txt)
+    if not res.get("queries"):
+        alt = _llm_text(msg.get("reasoning")) or _llm_text(msg.get("reasoning_content"))
+        r2 = _llm_json(alt) if alt else {}
+        if r2.get("queries"):
+            res = r2
     qs = [str(x).strip() for x in (res.get("queries") or []) if str(x).strip()][:4]
     if log:
         log("🤖 Модель %s за %d мс: %s → %s" % (model, int((time.time() - t0) * 1000), res.get("explain") or "", qs))
+        if not qs:
+            fin = ((d.get("choices") or [{}])[0].get("finish_reason") if isinstance(d, dict) else "") or ""
+            log("   🤖 ответ без названий (%s): %s" % (fin or "?", (txt or "— пусто —")[:300].replace("\n", " ")))
     return {"kind": res.get("kind") or "", "queries": qs, "explain": res.get("explain") or "", "model": model}
+
+
+def _llm_text(c):
+    """Текст ответа модели: строка или список кусочков; размышления <think>…</think> отбрасываются."""
+    if isinstance(c, list):
+        c = "".join(str((x or {}).get("text") or "") if isinstance(x, dict) else str(x) for x in c)
+    t = str(c or "")
+    t = re.sub(r"(?s)<think>.*?</think>", "", t)
+    return t.strip()
+
+
+def _llm_json(txt):
+    if not txt:
+        return {"queries": [], "explain": ""}
+    for m in reversed(list(re.finditer(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", txt, re.S))):
+        try:
+            res = json.loads(m.group(0))
+            if isinstance(res, dict) and ("queries" in res or "explain" in res):
+                return res
+        except Exception:
+            continue
+    return {"queries": [], "explain": txt[:200]}
 
 
 def _nano_ask(q, log, timeout=20):
@@ -1101,11 +1137,7 @@ def _nano_ask(q, log, timeout=20):
     t0 = time.time()
     # у маленькой модели в телефоне нет отдельной «роли системы» — инструкция идёт в начале вопроса
     txt = ask(LLM_PROMPT + "\n\nUser query: " + (q or ""), int(max(5, timeout) * 1000))
-    m = re.search(r"\{.*\}", txt or "", re.S)
-    try:
-        res = json.loads(m.group(0)) if m else {"queries": [], "explain": (txt or "")[:200]}
-    except Exception:
-        res = {"queries": [], "explain": (txt or "")[:200]}
+    res = _llm_json(_llm_text(txt))
     qs = [str(x).strip() for x in (res.get("queries") or []) if str(x).strip()][:4]
     if log:
         log("🤖 Gemini Nano (в телефоне) за %d мс: %s → %s" % (int((time.time() - t0) * 1000), res.get("explain") or "", qs))
