@@ -134,7 +134,8 @@
         "for(let i=0;i<L.length;i++){b[w]=(L[i]+R[i])*0.5;w=(w+1)&8191;}this.w=w;this.n+=L.length;this.fresh+=L.length;" +
         "if(this.n>=1024&&this.fresh>=4096){this.n=0;const out=new Float32Array(4096);let r=(w-4096)&8191;for(let i=0;i<4096;i++){out[i]=b[r];r=(r+1)&8191;}" +
         "this.port.postMessage({end:currentFrame+L.length,d:out},[out.buffer]);}return true;}}registerProcessor('jenny-tap-v430',JennyTapV430);";
-    function ensureTap() {
+    // [FIX-TAP-NO-WORKLET] старый датчик на AudioWorklet оставлен ниже под другим именем, но больше не вызывается.
+    function ensureTapWorkletV430() {
         var ctx = window.audioCtx, hg = window.htmlGain;
         if (tapNode || tapLoading || !ctx || !hg || !ctx.audioWorklet || typeof AudioWorkletNode !== 'function') return;
         tapLoading = true;
@@ -153,6 +154,71 @@
             }, function() { tapLoading = false; });
         } catch (e) { tapLoading = false; }
     }
+    // [FIX-TAP-NO-WORKLET] Новый датчик — без AudioWorklet.
+    // Причина (замеры на телефоне 18.12.2026): стоит странице ОДИН раз подключить узел AudioWorklet, и браузер
+    // до перезагрузки страницы переносит всю обработку звука в отдельный поток «Realtime AudioWorklet». На горячем
+    // телефоне (ядра урезаны до 0.9 ГГц) этот поток то не успевает, то навёрстывает: часы звука шли x0.87…x1.08,
+    // слышно как хруст и «то обгоняет, то отстаёт». Отключение узла после стыка не помогает (опыт 5-секундными окнами:
+    // подключён x1.05, отключён x1.10). Без узла — x0.99…1.02 и чисто.
+    // Теперь датчик — ScriptProcessor (обычный поток страницы), подключается ТОЛЬКО пока tapOn и отключается после.
+    // Точная метка времени: во второй канал датчика подаётся «метроном» — щелчок каждые TAP_TICK отсчётов,
+    // запущенный в известный отсчёт. По положению щелчка в куске точно известно, к какому отсчёту часов кусок
+    // относится; задержка самого ScriptProcessor (на телефоне она «плавает» на 128 отсчётов) так не мешает.
+    var TAP_BS = 2048, TAP_TICK = 1024, spTap = null;
+    function dropTap() {
+        var t = spTap;
+        spTap = null; tapNode = null;
+        if (!t) return;
+        try { t.sp.onaudioprocess = null; } catch (e) {}
+        try { t.tick.stop(); } catch (e) {}
+        try { t.tick.disconnect(); } catch (e) {}
+        try { window.htmlGain && window.htmlGain.disconnect(t.merger); } catch (e) {}
+        try { t.merger.disconnect(); } catch (e) {}
+        try { t.sp.disconnect(); } catch (e) {}
+    }
+    function ensureTap() {
+        var ctx = window.audioCtx, hg = window.htmlGain;
+        if (spTap || !ctx || !hg || typeof ctx.createScriptProcessor !== 'function') return;
+        try {
+            var sr = ctx.sampleRate;
+            var merger = ctx.createChannelMerger(2);           // вход 0: звук <audio> (сведён в моно 0.5·(L+R)), вход 1: метроном
+            var sp = ctx.createScriptProcessor(TAP_BS, 2, 1);
+            var tb = ctx.createBuffer(1, TAP_TICK, sr);
+            tb.getChannelData(0)[0] = 1;
+            // метроном создаётся конструктором, а не createBufferSource(): ту обёртывают «сторож одного источника»
+            // и эстафета — они приняли бы метроном за трек (на стенде так и вышло: эстафета выключала датчик)
+            var tick = new AudioBufferSourceNode(ctx, { buffer: tb, loop: true });
+            var when = ctx.currentTime + 0.02;
+            var tickF0 = Math.round(when * sr);
+            var ring = new Float32Array(8192), w = 0, filled = 0;
+            sp.onaudioprocess = function(e) {
+                try { e.outputBuffer.getChannelData(0).fill(0); } catch (e0) {}
+                if (!tapOn || spTap !== st) return;
+                var L = e.inputBuffer.getChannelData(0), K = e.inputBuffer.getChannelData(1), n = L.length;
+                var ti = -1;
+                for (var i = 0; i < n; i++) { if (K[i] > 0.5) { ti = i; break; } }
+                for (var j = 0; j < n; j++) { ring[w] = L[j]; w = (w + 1) & 8191; }
+                filled += n;
+                if (ti < 0) return;                            // метроном ещё не дошёл — метки нет, ждём следующий кусок
+                var rough = Math.round(e.playbackTime * sr) - n + 128 - (n - ti);   // грубо: отсчёт щелчка
+                var k = Math.round((rough - tickF0) / TAP_TICK);
+                if (k < 0) return;
+                var endFrame = tickF0 + k * TAP_TICK + (n - ti);
+                if (filled < 4096) return;
+                var out = new Float32Array(4096), r = (w - 4096) & 8191;
+                for (var q = 0; q < 4096; q++) { out[q] = ring[r]; r = (r + 1) & 8191; }
+                tapSnap = { endFrame: endFrame, data: out };
+            };
+            hg.connect(merger, 0, 0);
+            tick.connect(merger, 0, 1);
+            merger.connect(sp);
+            sp.connect(ctx.destination);                       // выход пустой (нули); подключение нужно, чтобы датчик работал
+            tick.start(when);
+            var st = { sp: sp, merger: merger, tick: tick };
+            spTap = st;
+            tapNode = merger;                                  // чтобы «кран» (см. hg.disconnect выше) переподключал датчик
+        } catch (e) { dropTap(); }
+    }
     function setTap(on, autoOffMs) {
         tapOn = Boolean(on);
         if (!tapOn) tapSnap = null;
@@ -160,8 +226,9 @@
         if (tapOn) {
             ensureTap();
             tapOffTimer = setTimeout(function() { setTap(false); }, autoOffMs || 90000);
+        } else {
+            dropTap();                                         // [FIX-TAP-NO-WORKLET] ничего не висит в звуковой цепи после стыка
         }
-        if (tapNode) { try { tapNode.port.postMessage({ on: tapOn }); } catch (e) {} }
     }
     function isRamGearNow() {
         var g = (window.appConfig && window.appConfig.gearKeyV66) || 'jbuf-lock';
@@ -330,7 +397,8 @@
     }
     function shouldDefer(node) {
         var ctx = window.audioCtx;
-        if (!gate || !ctx || !ctx.audioWorklet || typeof AudioWorkletNode !== 'function' || node._deferDoneV431 || node._deferV431) return false;
+        // [FIX-TAP-NO-WORKLET] датчик теперь ScriptProcessor — проверяем его, а не AudioWorklet
+        if (!gate || !ctx || typeof ctx.createScriptProcessor !== 'function' || node._deferDoneV431 || node._deferV431) return false;
         if (inflight && ctx.currentTime < inflight.startWhen + inflight.xf) return false;
         if (tapFresh()) return false;
         var realVal = gate.desc.get.call(gate.param);

@@ -5931,3 +5931,77 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         }
     }
 })();
+
+// [FIX-OMNI-CORE-TAP] Выбор ядра поиска (v3.6, v4.0, Classic…) — сразу по тапу.
+// Причина (сообщение пользователя 18.12.2026: «не включаются по тапу, а только если развернуть список и свернуть»):
+//   1) syncOmniCoreBackendV139 перерисовывал полоску только ПОСЛЕ запуска ядра на сервере и запроса списка ядер
+//      (на телефоне — от 1.5 до нескольких секунд), а при любой ошибке не перерисовывал вовсе; разворот списка
+//      просто перерисовывал полоску из уже записанного выбора, поэтому выглядело «выбралось только после свёртки»;
+//   2) повторный поиск после переключения звал window.runTorrentSearchV82 — такой функции больше нет
+//      (поиск сейчас — runTorrentActionV96), поэтому поиск на новом ядре не перезапускался.
+// Теперь: подсветка сразу + «⏳» до готовности ядра, тапы выполняются по очереди и побеждает последний,
+// после готовности поиск перезапускается на новом ядре, при неудаче — сообщение.
+(function installOmniCoreTapFixV1() {
+    if (window._omniCoreTapFixV1 || typeof window.syncOmniCoreBackendV139 !== 'function') return;
+    window._omniCoreTapFixV1 = true;
+    var origSync = window.syncOmniCoreBackendV139;
+    var origRender = window.renderOmniCoreSwitcherBarV139;
+    var seq = 0, chain = Promise.resolve();
+
+    window.renderOmniCoreSwitcherBarV139 = function() {
+        var r = origRender.apply(this, arguments);
+        try {
+            var st = window._omniCoreStateV139;
+            if (st && st.switchingV1) {
+                document.querySelectorAll('#jennyOmniCoreSwitcherBarV139 button, #jennyOmniCoreSettingsBoxV139 button').forEach(function(b) {
+                    var oc = b.getAttribute('onclick') || '';
+                    if (oc.indexOf("syncOmniCoreBackendV139('" + st.switchingV1 + "'") >= 0 && b.textContent.indexOf('⏳') < 0) b.textContent += ' ⏳';
+                });
+            }
+        } catch (e) {}
+        return r;
+    };
+
+    function rerunSearch() {
+        try {
+            var modal = document.getElementById('jennyTorrentModalV91');
+            var inp = document.getElementById('torMagnetInpV91');
+            if (!modal || !inp || getComputedStyle(modal).display === 'none') return;
+            var v = inp.value.trim();
+            if (!v || v.toLowerCase().indexOf('magnet:?') === 0) return;
+            if (window._torScreenModeV112 === 'files') return;
+            if (typeof window.runTorrentActionV96 === 'function') window.runTorrentActionV96(true);
+        } catch (e) {}
+    }
+
+    window.syncOmniCoreBackendV139 = function(targetCoreId, triggerReSearch) {
+        var st = window._omniCoreStateV139;
+        var my = ++seq;
+        if (targetCoreId && st) {
+            st.active_core = targetCoreId;
+            st.switchingV1 = targetCoreId;
+            try { localStorage.setItem('ytm_omni_active_core_v139', targetCoreId); } catch (e) {}
+            try { window.renderOmniCoreSwitcherBarV139(); } catch (e) {}
+        }
+        var job = chain.then(function() {
+            if (my !== seq) return;                       // уже тапнули другое ядро — это переключение не нужно
+            return Promise.resolve(origSync.call(window, targetCoreId || null, false)).then(function() {
+                if (my !== seq) return;
+                if (targetCoreId && st) {
+                    st.switchingV1 = null;
+                    var ok = st.active_core === targetCoreId && st.alive;
+                    if (!ok) {
+                        var c = (st.cores || []).find(function(x) { return x.id === targetCoreId; });
+                        try { window.showToast && window.showToast('⚠️ Ядро «' + ((c && c.title) || targetCoreId) + '» не запустилось' + (st.active_core !== targetCoreId ? ' — оставлено «' + st.active_core + '»' : '')); } catch (e) {}
+                    }
+                    try { window.renderOmniCoreSwitcherBarV139(); } catch (e) {}
+                    if (ok && triggerReSearch) rerunSearch();
+                }
+            });
+        }).catch(function() {
+            if (my === seq && st) { st.switchingV1 = null; try { window.renderOmniCoreSwitcherBarV139(); } catch (e) {} }
+        });
+        chain = job;
+        return job;
+    };
+})();
