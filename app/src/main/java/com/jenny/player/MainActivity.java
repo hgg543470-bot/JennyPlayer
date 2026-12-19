@@ -2328,6 +2328,69 @@ public class MainActivity extends AppCompatActivity {
                 startService(svc);
             }
         }
+
+        // === [FIX-EASY-AI-KEY-V1] «🎁 Бесплатный ИИ в пару нажатий» ===
+        // Страница входа открывается во «вкладке Chrome», а не в нашем окне: Google запрещает вход в аккаунт
+        // во встроенных окнах приложений, а во вкладке Chrome вход в Google-аккаунт телефона уже есть.
+        @JavascriptInterface
+        public boolean openInChromeTabV1(final String url) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return false;
+            runOnUiThread(() -> {
+                Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                Bundle extras = new Bundle();
+                extras.putBinder("android.support.customtabs.extra.SESSION", null);   // «вкладка Chrome» без библиотеки
+                it.putExtras(extras);
+                it.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", 0xFF0D1117);
+                try {
+                    Intent chrome = new Intent(it);
+                    chrome.setPackage("com.android.chrome");
+                    startActivity(chrome);
+                } catch (Throwable e1) {
+                    try { startActivity(it); } catch (Throwable ignored) {}
+                }
+            });
+            return true;
+        }
+
+        // Ключ из буфера обмена — только если там именно ключ (Google: AIza…, OpenRouter: sk-or-v1-…);
+        // остальное содержимое буфера странице не отдаётся.
+        @JavascriptInterface
+        public String readAiKeyFromClipboardV1() {
+            final String[] out = {""};
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(() -> {
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    android.content.ClipData clip = (cm != null) ? cm.getPrimaryClip() : null;
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence cs = clip.getItemAt(0).coerceToText(MainActivity.this);
+                        String txt = cs == null ? "" : cs.toString();
+                        java.util.regex.Matcher m = java.util.regex.Pattern
+                                .compile("(AIza[0-9A-Za-z_\\-]{35}|sk-or-v1-[0-9a-fA-F]{40,80})").matcher(txt);
+                        if (m.find()) out[0] = m.group(1);
+                    }
+                } catch (Throwable ignored) {}
+                latch.countDown();
+            });
+            try { latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}
+            return out[0];
+        }
+
+        // Страна сети/сим-карты (без разрешений и без запросов в интернет) — чтобы сразу предложить
+        // путь, который работает: в России, Беларуси и ещё нескольких странах Google без VPN не работает.
+        @JavascriptInterface
+        public String getNetworkCountryV1() {
+            try {
+                android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) getSystemService(TELEPHONY_SERVICE);
+                if (tm != null) {
+                    String c = tm.getNetworkCountryIso();
+                    if (c == null || c.isEmpty()) c = tm.getSimCountryIso();
+                    if (c != null) return c.toLowerCase(Locale.ROOT);
+                }
+            } catch (Throwable ignored) {}
+            return "";
+        }
+        // === END [FIX-EASY-AI-KEY-V1] ===
     }
 
     @Override

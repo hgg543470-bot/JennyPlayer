@@ -295,6 +295,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_torfileinfo_v1.js',   # [FIX-TOR-FILE-INFO-V1] долгое нажатие на файл раздачи — окно сведений о файле до скачивания
     'ui_permsheet_v1.js',     # [FIX-PERM-SHEET-V1] стартовый гид: все разрешения на одной странице, проверка выдачи, автовыдача через Shizuku
     'ui_claudesearch_v1.js',  # [FIX-CLAUDE-SEARCH-V1] настройки ядра Claude Search 5.2: сайты, прощение, подсказчики, языковая модель
+    'ui_easyai_v1.js',        # [FIX-EASY-AI-KEY-V1] «🎁 Бесплатный ИИ в пару нажатий»: ключ OpenRouter/Google без копирования и вставки
 ]
 
 
