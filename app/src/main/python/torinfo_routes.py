@@ -30,6 +30,39 @@ def _port():
     return str(getattr(pl, '_JTORRENT_PORT_V96', '18081')) if pl else '18081'
 
 
+def _post_engine(path, payload):
+    try:
+        req = urllib.request.Request('http://127.0.0.1:' + _port() + path, data=json.dumps(payload).encode('utf-8'),
+                                     headers={'Content-Type': 'application/json'}, method='POST')
+        with urllib.request.urlopen(req, timeout=20) as r:
+            r.read()
+        return True
+    except Exception:
+        return False
+
+
+def _engine_snapshot(h):
+    # [FIX-TOR-PROBE-NO-DOWNLOAD-V1] что было до чтения начала файла: пауза и какие файлы отмечены к закачке
+    for t in (_daemon_status().get('torrents') or []):
+        if str(t.get('hash') or '').lower() == h:
+            sel = [int(f.get('index')) for f in (t.get('all_files') or t.get('files') or [])
+                   if f.get('selected') and f.get('index') is not None]
+            return {'paused': bool(t.get('paused')), 'selected': sel}
+    return None
+
+
+def _engine_restore(h, fi, snap):
+    # Движок на запрос /stream снимает паузу и отмечает файл к закачке целиком (как кнопка ▶).
+    # Для «Медиа» нужно только начало файла, поэтому, если файл не был отмечен, возвращаем как было:
+    # прежний выбор файлов → пауза (она же отменяет заказанные куски) → снять паузу, если её не было.
+    if not snap or int(fi) in snap['selected']:
+        return
+    _post_engine('/download', {'hash': h, 'files': snap['selected']})
+    _post_engine('/control', {'hash': h, 'action': 'pause'})
+    if not snap['paused']:
+        _post_engine('/control', {'hash': h, 'action': 'resume'})
+
+
 def _dec(v):
     if isinstance(v, bytes):
         return v.decode('utf-8', 'replace')
@@ -175,6 +208,7 @@ def api_torrent_file_probe_v1():
         return json.dumps({'status': 'error', 'error': 'ffmpeg не найден'}, ensure_ascii=False)
     url = 'http://127.0.0.1:' + _port() + '/stream?hash=' + h + '&file=' + fi
     with _PROBE_LOCK:
+        snap = _engine_snapshot(h)
         try:
             p = subprocess.run([ff, '-hide_banner', '-nostdin', '-rw_timeout', '20000000', '-probesize', '8M',
                                 '-analyzeduration', '8M', '-i', url],
@@ -184,6 +218,8 @@ def api_torrent_file_probe_v1():
             return json.dumps({'status': 'error', 'error': 'не дождался начала файла (35 с) — мало пиров?'}, ensure_ascii=False)
         except Exception as e:
             return json.dumps({'status': 'error', 'error': str(e)[:120]}, ensure_ascii=False)
+        finally:
+            _engine_restore(h, fi, snap)
     lines = []
     for ln in txt.splitlines():
         s = ln.rstrip()
