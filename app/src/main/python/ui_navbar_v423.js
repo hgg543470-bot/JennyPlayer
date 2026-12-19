@@ -90,6 +90,8 @@
     }
 
     function titleOf(el) {
+        // [FIX-KH-SPLIT-V1] окно может само сказать своё название (OST и архив — одно окно в двух режимах)
+        if (el.dataset && el.dataset.navTitleV1) return el.dataset.navTitleV1;
         var t = TITLES[el.id];
         if (t) return tr(t[0], t[1]);
         var hdr = el.querySelector('.jenny-modal-hdr-v71 span, .cp-title, h1, h2, h3, [id$="Title"]');
@@ -320,6 +322,7 @@
     }
 
     function bringForward(target, rec) {
+        touchUsed(target);    // [FIX-NAV-MRU-ORDER-V1]
         // выводим выбранное окно вперёд: остальные открытые уходят в «свёрнутые»
         openWindows().forEach(function(el) { if (el !== target) minimized.push(hideWindow(el)); });
         if (rec) {
@@ -507,6 +510,12 @@
 
         var items = openWindows().map(function(el) { return { el: el, rec: null }; })
             .concat(minimized.map(function(m) { return { el: m.el, rec: m }; }));
+        // [FIX-NAV-MRU-ORDER-V1] Просьба пользователя (19.12.2026): «нажал домой, в недавних ОСТ вверху; открыл его,
+        // снова домой — он уже в самом низу. Не логично». Причина: список шёл в порядке, в каком окна уходили в фон,
+        // и окно, снова ушедшее в фон, вставало в конец. Теперь — по последнему использованию: сверху то, чем
+        // пользовались последним (открытое сейчас — выше всех), как в недавних приложениях телефона.
+        items.forEach(function(it, i) { it.i = i; it.ts = usedTs(it.el); });
+        items.sort(function(a, b) { return ((a.rec ? 1 : 0) - (b.rec ? 1 : 0)) || (b.ts - a.ts) || (a.i - b.i); });
         if (!items.length) {
             var empty = document.createElement('div'); empty.className = 'jn-empty';
             empty.textContent = tr('Открытых окон нет', 'No open windows'); card.appendChild(empty);
@@ -585,6 +594,9 @@
     // [FIX-AUTOLOAD-PINNED-V445] Вход для ui_autoload_v445.js (автозагрузка прикреплённых модулей при запуске):
     // отправить одно конкретное окно в фон тем же путём, что и кнопка «назад» (окно остаётся в списке).
     // Раньше наружу был выведен только вход «свернуть всё» (home), а он прятал бы и окна, открытые человеком.
+    // [FIX-KH-SPLIT-V1] запомнить уже спрятанное окно как «в фоне» (для отложенного окна OST/архива)
+    window.jennyNavRememberBgV1 = function(el) { try { rememberAsBackground(el); } catch (e) {} reportCount(); };
+    window.jennyNavTouchUsedV1 = function(el) { touchUsed(el); };
     window.jennyNavSendToBackgroundV445 = function(el) {
         try { if (el && el.isConnected && isShown(el)) backOutOfWindow(el); } catch (e) {}
         reportCount();
@@ -599,6 +611,9 @@
     // (радио и архив пропадали, хотя их окна оставались на странице). Теперь: окна модулей, которые были
     // открыты до нажатия и спрятались после него сами (не крестиком и не смахиванием в списке), запоминаются
     // как «в фоне». Явное закрытие (кнопка ✕/«Закрыть» окна, смахивание строки) — как раньше, закрывает.
+    // [FIX-NAV-MRU-ORDER-V1] когда окном пользовались последний раз
+    function touchUsed(el) { try { if (el) el._navUsedTsV1 = Date.now(); } catch (e) {} }
+    function usedTs(el) { return (el && el._navUsedTsV1) || 0; }
     function isModuleWin(el) {
         if (!el || !el.id) return false;
         if (typeof window.isModuleWindowV427 === 'function') return window.isModuleWindowV427(el);
@@ -613,7 +628,13 @@
                 var w0 = btn.closest(WINDOW_SELECTOR);
                 if (w0 && buttonKind(btn, w0) === 'close') return;      // явное «закрыть» — не трогаем
             }
-            var before = openWindows().filter(isModuleWin);
+            var shownBefore = openWindows();
+            var before = shownBefore.filter(isModuleWin);
+            // [FIX-NAV-MRU-ORDER-V1] окно, которое показалось после нажатия (открыли модуль), — использовано сейчас
+            setTimeout(function() {
+                openWindows().forEach(function(el) { if (shownBefore.indexOf(el) < 0) touchUsed(el); });
+                if (shownBefore[0] && isShown(shownBefore[0])) touchUsed(shownBefore[0]);   // работа внутри открытого окна
+            }, 700);
             if (!before.length) return;
             var check = function() {
                 if (suppressBgTracking) return;

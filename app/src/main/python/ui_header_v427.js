@@ -397,6 +397,15 @@
     if (window._killAllSaveReportV1) return;
     window._killAllSaveReportV1 = true;
     window.JENNY_MODULE_KILL_HOOKS_V427 = window.JENNY_MODULE_KILL_HOOKS_V427 || [];
+    // сколько окон модулей было до нажатия (то же правило, что у надписи «В фоне: N» на кнопке)
+    document.addEventListener('click', function(ev) {
+        try {
+            var b = ev.target && ev.target.closest && ev.target.closest('#btnKillAllSourcesV94, [onclick*="killAllSourceModulesV94"]');
+            if (!b) return;
+            window._killAllWinCountV1 = Array.prototype.slice.call(document.querySelectorAll('[id^="jenny"]'))
+                .filter(window.isModuleWindowV427).length;
+        } catch (e) {}
+    }, true);
     window.JENNY_MODULE_KILL_HOOKS_V427.push(function spacesUnloadV1() {
         if (typeof window.unloadSpacesPluginResourcesV264 === 'function') window.unloadSpacesPluginResourcesV264();
     });
@@ -410,7 +419,11 @@
                 if (r.radio_error) parts.push('📻 запись не сохранилась: ' + r.radio_error);
                 if (r.torrents_paused && r.torrents_paused.length) parts.push('🧲 на паузе: ' + r.torrents_paused.length + ' (' + r.torrents_paused.slice(0, 2).join(', ') + (r.torrents_paused.length > 2 ? '…' : '') + ')');
                 if (r.youtube_paused) parts.push('▶️ YouTube на паузе — «Докачать» продолжит');
-                if (r.processes_unloaded) parts.push('🧹 выгружено фоновых программ: ' + r.processes_unloaded);
+                // [FIX-KILL-ALL-SAVE-V1] было «выгружено фоновых программ: N» — пользователь сравнил с «В фоне: 6» на
+                // кнопке (это ОКНА модулей) и увидел 3 (это процессы сервера). Теперь обе цифры подписаны отдельно.
+                var nWin = window._killAllWinCountV1;
+                if (typeof nWin === 'number') parts.push('🗂 закрыто окон модулей: ' + nWin);
+                if (r.processes_unloaded) parts.push('🧹 остановлено служб в памяти (движок торрентов, ядра поиска): ' + r.processes_unloaded);
                 if (parts.length && typeof window.showToast === 'function') window.showToast('⏻ ' + parts.join(' • '));
             }).catch(function() {});
         }, 400);

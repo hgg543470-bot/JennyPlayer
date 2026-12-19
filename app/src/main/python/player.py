@@ -274,6 +274,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_soundsnap_v452.js',   # [FIX-SOUND-SNAPSHOT-V452] ВРЕМЕННО: нажатие на логотип — 3-секундный замер звука и отчёт (поиск причины треска)
     'ui_swipeguard_v454.js',  # [FIX-SWIPE-NOT-TAP-V454] свайп по ползункам (.hz-slider) и кнопкам частоты/разрядности экспорта не считается нажатием
     'ui_exportfmt_v456.js',   # [FIX-EXPORT-FORMAT-LIST-V456] окно экспорта: список «Формат файла» и выбор режима по типу трека (без потерь -> XFLAC, сжатый -> родной формат)
+    'ui_khsplit_v1.js',       # [FIX-KH-SPLIT-V1] Game OST и Archive.org — два отдельных окна-модуля, каждое в списке недавних
 ]
 
 
@@ -4905,6 +4906,11 @@ def ensure_active_omni_core_v139(core_id=None):
     _OMNI_CORES_STATE_V139["active_core"] = cid
     info = _OMNI_CORE_REGISTRY_V139[cid]
     port = info["port"]
+    # [FIX-OMNI-CORE-HEALTH] Причина (проверено на телефоне 19.12.2026): обёртка urlopen ниже переписывает любой
+    # адрес 127.0.0.1:1899x на порт ТЕКУЩЕГО ядра (_OMNI_PORT_V96). Проверка здоровья нового ядра поэтому
+    # спрашивала старое — «живо», новое не запускалось, а поиск уходил на пустой порт (v4.0: Connection refused;
+    # все ядра показывали версию старого). Порт переключаем до проверки — она спрашивает именно выбранное ядро.
+    _OMNI_PORT_V96 = port
 
     alive = False
     version_str = ""
