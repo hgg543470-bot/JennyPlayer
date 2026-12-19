@@ -122,6 +122,8 @@ def _unload_torrent_processes(pl, rep):
     n = 0
     if _kill_proc(getattr(pl, '_JTORRENT_PROC_V96', None)):
         n += 1
+        rep["torrent_engine_unloaded"] = True
+    cores = 0
     try:
         pl._JTORRENT_PROC_V96 = None
     except Exception:
@@ -132,16 +134,19 @@ def _unload_torrent_processes(pl, rep):
         for cid in list(procs.keys()):
             if _kill_proc(procs.get(cid)):
                 n += 1
+                cores += 1
             procs.pop(cid, None)
     for name in ('_OMNI_PROC_V124', '_OMNI_PROC_V96'):
         if _kill_proc(getattr(pl, name, None)):
             n += 1
+            cores += 1
         try:
             if hasattr(pl, name):
                 setattr(pl, name, None)
         except Exception:
             pass
     rep["processes_unloaded"] = n
+    rep["search_cores_unloaded"] = cores
     _STATE["need_rehydrate"] = True
 
 

@@ -4792,6 +4792,21 @@ def _get_native_lib_dirs_v140():
             dirs.append(extra)
     return dirs
 
+# [FIX-OMNI-CORE-FAST-SWITCH] Причина (замер на телефоне 19.12.2026): каждый тап по ядру поиска ждал ~3 с, даже
+# когда все три ядра уже запущены (сами ядра отвечают за 30 мс). Время уходило на поиск папок с файлами ядер:
+# перебор всей карты библиотек приложения (/proc/self/maps — тысячи строк с проверкой каждой папки), поиск
+# движков и чтение папок на карте памяти — заново при каждом переключении и при каждом запросе списка ядер.
+# Папки за время работы программы не меняются: ищем один раз, потом берём запомненные (пока они существуют).
+_orig_get_native_lib_dirs_v140 = _get_native_lib_dirs_v140
+_NATIVE_LIB_DIRS_CACHE_V1 = None
+def _get_native_lib_dirs_v140():
+    global _NATIVE_LIB_DIRS_CACHE_V1
+    c = _NATIVE_LIB_DIRS_CACHE_V1
+    if not c or not all(os.path.isdir(d) for d in c):
+        c = _orig_get_native_lib_dirs_v140()
+        _NATIVE_LIB_DIRS_CACHE_V1 = c
+    return list(c)
+
 def _prepare_executable_so_v140(src_path, fn):
     if src_path.startswith("/data/"):
         return src_path

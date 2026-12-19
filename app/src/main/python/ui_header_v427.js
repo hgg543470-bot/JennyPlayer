@@ -423,7 +423,12 @@
                 // кнопке (это ОКНА модулей) и увидел 3 (это процессы сервера). Теперь обе цифры подписаны отдельно.
                 var nWin = window._killAllWinCountV1;
                 if (typeof nWin === 'number') parts.push('🗂 закрыто окон модулей: ' + nWin);
-                if (r.processes_unloaded) parts.push('🧹 остановлено служб в памяти (движок торрентов, ядра поиска): ' + r.processes_unloaded);
+                if (r.processes_unloaded) {
+                    var sv = [];
+                    if (r.torrent_engine_unloaded) sv.push('движок торрентов');
+                    if (r.search_cores_unloaded) sv.push('ядер поиска: ' + r.search_cores_unloaded);
+                    parts.push('🧹 выгружено из памяти: ' + (sv.length ? sv.join(', ') : r.processes_unloaded));
+                }
                 if (parts.length && typeof window.showToast === 'function') window.showToast('⏻ ' + parts.join(' • '));
             }).catch(function() {});
         }, 400);
