@@ -27,6 +27,10 @@ try:
     import exo_routes  # [FIX-YTM-EXO-ROUTES] адреса /api/exo/* («Ловля блох»); раньше не применились из player.py.exo.patch
 except Exception:
     pass
+try:
+    import killall_routes  # [FIX-KILL-ALL-SAVE-V1] «выключить все модули»: сохранить запись радио, торренты на паузу, выгрузить демоны
+except Exception:
+    pass
 from bottle import hook, route, run, get, post, response, static_file, request
 
 bottle.BaseRequest.MEMFILE_MAX = 150 * 1024 * 1024

@@ -388,3 +388,31 @@
     }
     [600, 2000, 5000, 12000].forEach(function(ms) { setTimeout(function() { installAll(ms); }, ms); });
 })();
+
+// [FIX-KILL-ALL-SAVE-V1] Дополнение к рубильнику «выключить все модули» (см. killall_routes.py):
+//   — Spaces выгружается полностью (окно уже убирает общее правило выше, а слушатель сообщений страницы
+//     оставался в памяти — снимаем его штатной unloadSpacesPluginResourcesV264);
+//   — после выключения — сводка: что сохранено и что поставлено на паузу (запись радио, торренты, YouTube).
+(function installKillAllSaveReportV1() {
+    if (window._killAllSaveReportV1) return;
+    window._killAllSaveReportV1 = true;
+    window.JENNY_MODULE_KILL_HOOKS_V427 = window.JENNY_MODULE_KILL_HOOKS_V427 || [];
+    window.JENNY_MODULE_KILL_HOOKS_V427.push(function spacesUnloadV1() {
+        if (typeof window.unloadSpacesPluginResourcesV264 === 'function') window.unloadSpacesPluginResourcesV264();
+    });
+    window.JENNY_MODULE_KILL_HOOKS_V427.push(function killAllReportV1() {
+        setTimeout(function() {
+            fetch('/api/sources/kill_all_last').then(function(r) { return r.json(); }).then(function(d) {
+                var r = d && d.report;
+                if (!r) return;
+                var parts = [];
+                if (r.radio_saved) parts.push('📻 запись сохранена: ' + r.radio_saved);
+                if (r.radio_error) parts.push('📻 запись не сохранилась: ' + r.radio_error);
+                if (r.torrents_paused && r.torrents_paused.length) parts.push('🧲 на паузе: ' + r.torrents_paused.length + ' (' + r.torrents_paused.slice(0, 2).join(', ') + (r.torrents_paused.length > 2 ? '…' : '') + ')');
+                if (r.youtube_paused) parts.push('▶️ YouTube на паузе — «Докачать» продолжит');
+                if (r.processes_unloaded) parts.push('🧹 выгружено фоновых программ: ' + r.processes_unloaded);
+                if (parts.length && typeof window.showToast === 'function') window.showToast('⏻ ' + parts.join(' • '));
+            }).catch(function() {});
+        }, 400);
+    });
+})();
