@@ -59,9 +59,13 @@ android {
 }
 
 dependencies {
-    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.0')
+    // [FIX-NANO-AI-V1] было 1.8.0; библиотеке Gemini Nano нужен kotlin-stdlib 2.0.21 — платформа выравнивает
+    // все части Kotlin до одной версии (иначе «Duplicate class kotlin…» из старых kotlin-stdlib-jdk7/jdk8)
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:2.0.21')
     implementation 'androidx.appcompat:appcompat:1.6.1'
     // [FIX-YTM-EXO-SHIZUKU] «Ловля блох»: команды с правами shell без Termux/rish
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
+    // [FIX-NANO-AI-V1] Gemini Nano — ИИ Google в самом телефоне (служба AICore), без ключа; см. NanoAiV1.java
+    implementation 'com.google.mlkit:genai-prompt:1.0.0'
 }

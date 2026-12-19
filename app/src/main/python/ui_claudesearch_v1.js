@@ -62,7 +62,7 @@
             }).join('') + '</select>';
         var prov = S.llm_provider || 'openrouter';
         var provSel = '<select id="csProviderV1" aria-label="🤖 Сервис языковой модели" style="' + SEL + 'flex:1;min-width:0;">' +
-            [['openrouter', '🌐 OpenRouter — сотни моделей, есть бесплатные (:free)'], ['gemini', '✨ Google AI Studio (Gemini) — бесплатный ключ']].map(function(o) {
+            [['openrouter', '🌐 OpenRouter — сотни моделей, есть бесплатные (:free)'], ['gemini', '✨ Google AI Studio (Gemini) — бесплатный ключ'], ['nano', '📱 Gemini Nano — в телефоне, без ключа (не на всех телефонах)']].map(function(o) {
                 return '<option value="' + o[0] + '"' + (prov === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
             }).join('') + '</select>';
         var keyHint = prov === 'gemini' ? 'ключ Google AI Studio (AIza…) — бесплатно на aistudio.google.com' : 'ключ OpenRouter (sk-or-…) — на openrouter.ai';

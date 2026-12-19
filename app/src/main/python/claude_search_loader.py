@@ -60,6 +60,17 @@ def _bundled_path():
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_search_core.py")
 
 
+def _bundled_src():
+    """[FIX-CS-ORIGINAL-COPY-V1] Текст встроенного ядра. В собранной программе .py хранится только
+    в переведённом виде (Chaquopy), сам файл не читается — поэтому сборка (build.yml) кладёт рядом
+    текстовую копию claude_search_core.src.txt. Без неё своя копия и «оригинал» недоступны."""
+    p = _bundled_path()
+    if os.path.isfile(p):
+        return p
+    t = os.path.join(os.path.dirname(p), "claude_search_core.src.txt")
+    return t if os.path.isfile(t) else ""
+
+
 def _load_file(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
@@ -87,13 +98,14 @@ def load_core(force=False):
         except Exception:
             pass
         bundled = _bundled_path()
+        bundled_src = _bundled_src()
         override = os.path.join(root, "claude_search_core.py")
         # копия встроенной версии рядом — с неё удобно начинать свою правку
         try:
             orig = os.path.join(root, "claude_search_core.original.py")
-            if os.path.isfile(bundled) and (not os.path.isfile(orig) or _build_of(orig) != _build_of(bundled)
-                                            or os.path.getsize(orig) != os.path.getsize(bundled)):
-                shutil.copyfile(bundled, orig)
+            if bundled_src and (not os.path.isfile(orig) or _build_of(orig) != _build_of(bundled_src)
+                                or os.path.getsize(orig) != os.path.getsize(bundled_src)):
+                shutil.copyfile(bundled_src, orig)
             readme = os.path.join(root, "README.txt")
             if not os.path.isfile(readme):
                 with open(readme, "w", encoding="utf-8") as f:
@@ -108,7 +120,14 @@ def load_core(force=False):
         except Exception:
             pass
         path = bundled
-        if os.path.isfile(override) and _build_of(override) >= _build_of(bundled):
+        # номер сборки встроенного ядра: из текста, а если текста нет — у Python-модуля (иначе -1 пропускал любую копию)
+        b_build = _build_of(bundled_src) if bundled_src else -1
+        if b_build < 0:
+            try:
+                b_build = int(getattr(_load_file(bundled, "claude_search_core_probe"), "CORE_BUILD", -1))
+            except Exception:
+                b_build = -1
+        if os.path.isfile(override) and _build_of(override) >= b_build:
             path = override
         try:
             mt = os.path.getmtime(path)
@@ -133,7 +152,64 @@ def load_core(force=False):
 
 
 def core():
-    return load_core(False)
+    m = load_core(False)
+    _nano_attach(m)
+    return m
+
+
+# [FIX-NANO-AI-V1] Gemini Nano в телефоне: ядро зовёт NANO["ask"], а здесь это вызов NanoAiV1.java.
+_NANO_J = {"cls": None, "ctx": None, "tried": False}
+
+
+def _nano_java():
+    if not _NANO_J["tried"]:
+        _NANO_J["tried"] = True
+        try:
+            from java import jclass
+            _NANO_J["ctx"] = jclass("com.chaquo.python.Python").getPlatform().getApplication()
+            _NANO_J["cls"] = jclass("com.jenny.player.NanoAiV1")
+        except Exception:
+            _NANO_J["cls"] = None
+    return _NANO_J["cls"]
+
+
+def nano_status():
+    c = _nano_java()
+    if c is None:
+        return {"status": "unavailable", "error": "это не телефон или в сборке нет Gemini Nano"}
+    try:
+        return json.loads(str(c.status(_NANO_J["ctx"])))
+    except Exception as e:
+        return {"status": "unavailable", "error": str(e)[:300]}
+
+
+def nano_download():
+    c = _nano_java()
+    if c is None:
+        return {"status": "unavailable", "error": "это не телефон или в сборке нет Gemini Nano"}
+    try:
+        return json.loads(str(c.download(_NANO_J["ctx"])))
+    except Exception as e:
+        return {"status": "unavailable", "error": str(e)[:300]}
+
+
+def _nano_ask_java(prompt, timeout_ms):
+    c = _nano_java()
+    if c is None:
+        raise OSError("Gemini Nano недоступен")
+    d = json.loads(str(c.ask(_NANO_J["ctx"], prompt, int(timeout_ms))))
+    if d.get("status") != "ok":
+        raise OSError("Gemini Nano: %s" % (d.get("error") or "не ответил"))
+    return d.get("text") or ""
+
+
+def _nano_attach(m):
+    try:
+        if hasattr(m, "NANO") and m.NANO.get("ask") is None and _nano_java() is not None:
+            m.NANO["ask"] = _nano_ask_java
+            m.NANO["status"] = nano_status
+    except Exception:
+        pass
 
 
 def core_info():
@@ -615,6 +691,8 @@ def api_cs_easy_retry_v1():
     m = core()
     if prov not in m.LLM_PROVIDERS:
         prov = m.llm_provider()
+    if prov == "nano":
+        return api_cs_easy_nano_v1()
     key = m.secret().get(m.LLM_PROVIDERS[prov]["key"]) or ""
     if not key:
         return json.dumps({"status": "error", "error": "Ключа ещё нет."}, ensure_ascii=False)
@@ -624,4 +702,68 @@ def api_cs_easy_retry_v1():
         _EASY.update(stage="testing", provider=prov, msg="🔁 Проверяю ещё раз…", error="", kind="")
     threading.Thread(target=_easy_setup, args=(prov, key), name="cs-easy-setup", daemon=True).start()
     return json.dumps({"status": "ok"}, ensure_ascii=False)
+
+
+# [FIX-NANO-AI-V1] третий путь помощника: ИИ в самом телефоне. Если телефон его не умеет — честно
+# говорим «не судьба» с причиной, а не молчим (просьба пользователя 19.12.2026).
+_NANO_REASONS = {
+    "unavailable": "Google не разрешает встроенный ИИ на этом телефоне (или служба AICore выключена).",
+}
+
+
+def _easy_nano():
+    try:
+        m = core()
+        _easy_set(stage="testing", provider="nano", msg="📱 Спрашиваю телефон, есть ли в нём ИИ Google…", error="", kind="", model="")
+        st = nano_status()
+        if st.get("status") == "downloadable":
+            nano_download()
+            st = {"status": "downloading"}
+        t0 = time.time()
+        while st.get("status") == "downloading" and time.time() - t0 < 1800:
+            mb = int((nano_status().get("bytes") or 0) / 1048576)
+            dl = str(st.get("download") or "")
+            if dl.startswith("failed"):
+                _easy_set(stage="error", kind="nano_no", error="Скачивание не удалось: %s" % dl[7:].strip())
+                return
+            _easy_set(msg="📥 Телефон скачивает ИИ Google (бесплатно, один раз)… %s" % ("%d МБ" % mb if mb else "начинаю"))
+            time.sleep(2)
+            st = nano_status()
+        if st.get("status") != "available" and str(st.get("download") or "").startswith("failed"):
+            _easy_set(stage="error", kind="nano_no", error="Скачивание не удалось: %s" % str(st.get("download"))[7:].strip())
+            return
+        if st.get("status") != "available":
+            _easy_set(stage="error", kind="nano_no",
+                      error=(st.get("error") or _NANO_REASONS.get(st.get("status"), "")) + (" [%s]" % st.get("status") if st.get("status") else ""))
+            return
+        _easy_set(msg="🧪 Проверяю ИИ в телефоне…")
+        m.update_settings({"llm_provider": "nano", "llm_model": m.NANO_MODEL})
+        try:
+            r = m.llm_ask(_EASY_TEST_Q, None, timeout=30)
+        except Exception as e:
+            _easy_set(stage="error", kind="nano_no", error="ИИ в телефоне есть, но не ответил: %s" % str(e)[:250])
+            return
+        if (m.settings().get("llm_mode") or "off") == "off":
+            m.update_settings({"llm_mode": "auto"})
+        _easy_set(stage="done", model=m.NANO_MODEL, kind="",
+                  msg="✅ Работает ИИ прямо в телефоне (%s). Проверка «%s» → %s" % (st.get("model") or "Gemini Nano", _EASY_TEST_Q, ", ".join(r.get("queries") or []) or "—"))
+    except Exception as e:
+        _easy_set(stage="error", kind="nano_no", error=str(e)[:300])
+
+
+@route('/api/cs/easy/nano', method='POST')
+def api_cs_easy_nano_v1():
+    response.content_type = 'application/json; charset=utf-8'
+    with _EASY_LOCK:
+        if _EASY["stage"] == "testing":
+            return json.dumps({"status": "ok"}, ensure_ascii=False)
+        _EASY.update(stage="testing", provider="nano", msg="📱 Спрашиваю телефон…", error="", kind="")
+    threading.Thread(target=_easy_nano, name="cs-easy-nano", daemon=True).start()
+    return json.dumps({"status": "ok"}, ensure_ascii=False)
+
+
+@route('/api/cs/nano/status', method='GET')
+def api_cs_nano_status_v1():
+    response.content_type = 'application/json; charset=utf-8'
+    return json.dumps({"status": "ok", "nano": nano_status()}, ensure_ascii=False)
 # === END [FIX-EASY-AI-KEY-V1] ===

@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     package="com.jenny.player">
+
+    <!-- [FIX-NANO-AI-V1] библиотека Gemini Nano заявляет Android 8.0+, а плеер ставится с 7.0:
+         разрешаем её подключить; на 7.x NanoAiV1 её не вызывает и отвечает «нужен Android 8.0». -->
+    <uses-sdk tools:overrideLibrary="com.google.mlkit.genai.prompt,com.google.mlkit.genai.common,com.google.mlkit.genai.schema" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />

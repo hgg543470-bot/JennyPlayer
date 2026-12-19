@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 3          # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 4          # увеличивать при каждой правке встроенной версии
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -186,6 +186,8 @@ def update_settings(patch):
         if "llm_provider" in patch and patch["llm_provider"] in LLM_PROVIDERS:
             if patch["llm_provider"] != s.get("llm_provider"):
                 s["llm_model"] = ""     # у другого сервиса другие названия моделей
+            if patch["llm_provider"] == "nano":
+                s["llm_model"] = NANO_MODEL
         for kname in ("openrouter_key", "gemini_key", "llm_key"):
             if kname in patch:
                 k = str(patch.pop(kname) or "").strip()
@@ -1037,7 +1039,12 @@ LLM_PROVIDERS = {
     "gemini": {"title": "Google AI Studio (Gemini)",
                "chat": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
                "models": "https://generativelanguage.googleapis.com/v1beta/openai/models", "key": "gemini_key"},
+    # [FIX-NANO-AI-V1] Gemini Nano — ИИ Google в самом телефоне (служба AICore): без интернета, ключа и VPN,
+    # но есть не на всех телефонах. Вопрос задаёт загрузчик через Android (NANO["ask"]), здесь только формат.
+    "nano": {"title": "Gemini Nano (в телефоне)", "chat": None, "models": None, "key": "nano_key"},
 }
+NANO = {"ask": None, "status": None}     # заполняет claude_search_loader.py (вызов NanoAiV1.java)
+NANO_MODEL = "gemini-nano"
 
 
 def llm_provider():
@@ -1046,6 +1053,8 @@ def llm_provider():
 
 
 def llm_key():
+    if llm_provider() == "nano":
+        return "в телефоне" if NANO.get("ask") else ""      # ключ не нужен
     return secret().get(LLM_PROVIDERS[llm_provider()]["key"]) or ""
 
 
@@ -1055,6 +1064,8 @@ def llm_ready():
 
 def llm_ask(q, log, model=None, timeout=20):
     prov = LLM_PROVIDERS[llm_provider()]
+    if llm_provider() == "nano":
+        return _nano_ask(q, log, timeout)
     key = llm_key()
     model = model or settings().get("llm_model") or ""
     if not key:
@@ -1083,8 +1094,28 @@ def llm_ask(q, log, model=None, timeout=20):
     return {"kind": res.get("kind") or "", "queries": qs, "explain": res.get("explain") or "", "model": model}
 
 
+def _nano_ask(q, log, timeout=20):
+    ask = NANO.get("ask")
+    if not ask:
+        raise OSError("Gemini Nano доступен только в самом плеере на телефоне")
+    t0 = time.time()
+    # у маленькой модели в телефоне нет отдельной «роли системы» — инструкция идёт в начале вопроса
+    txt = ask(LLM_PROMPT + "\n\nUser query: " + (q or ""), int(max(5, timeout) * 1000))
+    m = re.search(r"\{.*\}", txt or "", re.S)
+    try:
+        res = json.loads(m.group(0)) if m else {"queries": [], "explain": (txt or "")[:200]}
+    except Exception:
+        res = {"queries": [], "explain": (txt or "")[:200]}
+    qs = [str(x).strip() for x in (res.get("queries") or []) if str(x).strip()][:4]
+    if log:
+        log("🤖 Gemini Nano (в телефоне) за %d мс: %s → %s" % (int((time.time() - t0) * 1000), res.get("explain") or "", qs))
+    return {"kind": res.get("kind") or "", "queries": qs, "explain": res.get("explain") or "", "model": NANO_MODEL}
+
+
 def llm_models(log=None):
     prov = LLM_PROVIDERS[llm_provider()]
+    if llm_provider() == "nano":
+        return [{"id": NANO_MODEL, "name": "Gemini Nano — в телефоне, без интернета", "in": None, "out": None, "free": True}]
     hdr = {}
     if llm_provider() == "gemini":
         if not llm_key():

@@ -170,6 +170,9 @@ jobs:
         s = re.sub(r"versionCode\s+\d+", lambda _: f"versionCode {bnum}", s)
         s = re.sub(r'versionName\s+"[^"]*"', lambda _: f'versionName "#{bnum} ({msg})"', s)
         open("app/build.gradle", "w", encoding="utf-8").write(s)
+        # [FIX-CS-ORIGINAL-COPY-V1] текст ядра Claude Search для правок без пересборки (в APK .py не читается)
+        import shutil
+        shutil.copyfile("app/src/main/python/claude_search_core.py", "app/src/main/python/claude_search_core.src.txt")
         STAMP_EOF
 
     - name: Сборка APK №1 — отдельно под 64-bit (arm64-v8a)

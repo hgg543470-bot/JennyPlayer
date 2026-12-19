@@ -17,6 +17,7 @@
     // страны, где Google AI Studio без VPN не работает
     var NO_GOOGLE = ['ru', 'by', 'ir', 'kp', 'cu', 'sy', 'cn', 'hk', 'mo'];
     var S = null, view = 'choose', E = {}, pollTimer = null, gWaiting = false, lastErr = '';
+    var NANO = null;   // [FIX-NANO-AI-V1] состояние ИИ в телефоне: available / downloadable / downloading / unavailable
 
     function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function toast(t) { try { if (window.showToast) window.showToast(t); } catch (e) {} }
@@ -66,9 +67,20 @@
             var orBtn = bigBtn('or', '#3fb950', '🌐 Простой способ (OpenRouter)', 'Войти через Google и нажать одну кнопку. Работает и в России.');
             var gBtn = bigBtn('google', '#58a6ff', '✨ Через Google' + (blocked ? ' — нужен VPN' : ''),
                 blocked ? 'В вашей стране Google это без VPN не даёт.' : 'Нажать «Create API key» и «Copy» — остальное плеер сделает сам.');
+            // [FIX-NANO-AI-V1] ИИ прямо в телефоне — первым, если телефон его умеет
+            var ns = NANO && NANO.status, nanoBtn = '';
+            if (bridge()) {
+                nanoBtn = ns === 'unavailable'
+                    ? bigBtn('nano', '#6e7681', '📱 ИИ прямо в телефоне — похоже, не судьба', 'Google не разрешает его на этом телефоне. Нажмите, чтобы проверить ещё раз.')
+                    : bigBtn('nano', '#e3b341', '📱 ИИ прямо в телефоне (Gemini Nano)',
+                        ns === 'available' ? 'Уже есть в телефоне. Без интернета, ключей и VPN — одно нажатие.'
+                        : ns === 'downloadable' || ns === 'downloading' ? 'Есть на этом телефоне: телефон один раз скачает его (бесплатно), дальше без ключей и VPN.'
+                        : 'Без ключей и VPN, но есть не на всех телефонах — нажмите, проверю.');
+            }
+            var firstNano = ns === 'available' || ns === 'downloadable' || ns === 'downloading';
             return '<p style="margin:0 0 10px;font-size:15px;color:#c9d1d9;line-height:1.45;">ИИ помогает поиску, когда вы пишете своими словами: <i>«тот фильм, где…»</i>. ' +
                 'Это бесплатно. Для этого нужен «ключ» — плеер получит его сам, вам надо только нажать пару кнопок.</p>' +
-                '<div style="display:flex;flex-direction:column;gap:10px;">' + (blocked ? orBtn + gBtn : gBtn + orBtn) + '</div>' +
+                '<div style="display:flex;flex-direction:column;gap:10px;">' + (firstNano ? nanoBtn : '') + (blocked ? orBtn + gBtn : gBtn + orBtn) + (firstNano ? '' : nanoBtn) + '</div>' +
                 '<p style="margin:12px 0 0;font-size:12px;color:#6e7681;">Поиск работает и без ИИ — это только добавка.</p>';
         }
         if (view === 'or') {
@@ -103,6 +115,11 @@
         }
         if (view === 'error') {
             var k = E.kind || 'other', txt, btns;
+            if (k === 'nano_no') {
+                return '<div style="font-size:40px;text-align:center;">📱🤷</div><p style="font-size:15px;color:#e6edf3;line-height:1.45;"><b>Не судьба.</b> ИИ прямо в телефоне здесь не работает — Google включает его только на части телефонов. Возьмите другой способ, он тоже бесплатный.</p>' +
+                    (E.error ? '<p style="font-size:11.5px;color:#6e7681;word-break:break-word;">Причина: ' + esc(E.error) + '</p>' : '') +
+                    '<div style="display:flex;flex-direction:column;gap:8px;">' + bigBtn('or', '#3fb950', '🌐 Простой способ (OpenRouter)', '') + smallBtn('back', '#8b949e', '← Выбрать способ') + '</div>';
+            }
             if (k === 'region') {
                 txt = 'Google ответил, что в вашей стране это не работает. Можно включить VPN и попробовать снова — или взять простой способ, он работает везде.';
                 btns = bigBtn('or', '#3fb950', '🌐 Простой способ (OpenRouter)', '') + smallBtn('retry', '#58a6ff', '🔁 Включил VPN — проверить ещё раз');
@@ -239,6 +256,11 @@
         if (act === 'close') return close();
         if (act === 'back') { stopPoll(); gWaiting = false; lastErr = ''; return setView('choose'); }
         if (act === 'or') return startOpenRouter();
+        if (act === 'nano') {
+            api('/api/cs/easy/nano', {}).then(function() { E = { stage: 'testing', msg: '📱 Спрашиваю телефон…' }; setView('testing'); startPoll(); })
+                .catch(function() { toast('⚠️ Плеер не ответил — попробуйте ещё раз'); });
+            return;
+        }
         if (act === 'google') return startGoogle();
         if (act === 'gpaste') { tryClipboard(true); return; }
         if (act === 'gmanual') {
@@ -259,6 +281,7 @@
     function open() {
         view = 'choose'; E = {}; lastErr = ''; gWaiting = false;
         modal(); paint();
+        if (bridge()) api('/api/cs/nano/status').then(function(d) { NANO = (d && d.nano) || null; if (view === 'choose') paint(); }).catch(function() {});
     }
     window.jennyEasyAiOpenV1 = open;
 
