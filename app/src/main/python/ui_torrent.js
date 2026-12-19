@@ -6020,7 +6020,7 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
     window._torCompactUiV1 = true;
 
     function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-    var SEL_CSS = 'background:#0d1117 !important;color:#e6edf3 !important;border:1px solid #30363d !important;border-radius:8px;font-size:11px;font-weight:800;padding:4px 6px;min-width:0;';
+    var SEL_CSS = 'background-color:#0d1117 !important;color:#e6edf3 !important;border:1px solid #30363d !important;border-radius:8px;font-size:11px;font-weight:800;padding:4px 6px;min-width:0;';
 
     // ---------- ядро поиска ----------
     function coreRowHtml(st) {
@@ -6034,7 +6034,7 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         else stat = '<span style="color:#f85149;">🔴 не запущено</span>';
         return '<div style="display:flex;align-items:center;gap:6px;width:100%;">' +
             '<span style="font-size:11px;color:#8b949e;font-weight:bold;flex-shrink:0;">🧠 Ядро</span>' +
-            '<select id="jennyOmniCoreSelectV1" onchange="window.syncOmniCoreBackendV139(this.value, true)" style="flex:1;' + SEL_CSS + '">' + opts + '</select>' +
+            '<select id="jennyOmniCoreSelectV1" aria-label="🧠 Ядро поиска P2P" onchange="window.syncOmniCoreBackendV139(this.value, true)" style="flex:1;' + SEL_CSS + '">' + opts + '</select>' +
             '<span style="font-size:10.5px;font-weight:bold;font-family:monospace;white-space:nowrap;flex-shrink:0;">' + stat + '</span>' +
             '</div>';
     }
@@ -6122,7 +6122,7 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
             var yInp = document.getElementById('torYearInpV125');
             bar.innerHTML =
                 '<div id="torTopFilterRowV214" style="display:flex;gap:4px;width:100%;align-items:center;">' +
-                    '<select id="torFormatSelectV1" onchange="window.selectTorrentFormatTagV101(this.value)" style="flex:1;' + SEL_CSS + 'color:' + (cur === 'all' ? '#58a6ff' : '#3fb950') + ' !important;">' +
+                    '<select id="torFormatSelectV1" aria-label="📦 Формат раздачи" onchange="window.selectTorrentFormatTagV101(this.value)" style="flex:1;' + SEL_CSS + 'color:' + (cur === 'all' ? '#58a6ff' : '#3fb950') + ' !important;">' +
                         opt(AUDIO[0]) + '<optgroup label="Аудио">' + AUDIO.slice(1).map(opt).join('') + '</optgroup>' +
                         '<optgroup label="Видео">' + VIDEO.map(opt).join('') + '</optgroup>' +
                     '</select>' +

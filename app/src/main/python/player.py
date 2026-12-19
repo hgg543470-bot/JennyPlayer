@@ -275,6 +275,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_swipeguard_v454.js',  # [FIX-SWIPE-NOT-TAP-V454] свайп по ползункам (.hz-slider) и кнопкам частоты/разрядности экспорта не считается нажатием
     'ui_exportfmt_v456.js',   # [FIX-EXPORT-FORMAT-LIST-V456] окно экспорта: список «Формат файла» и выбор режима по типу трека (без потерь -> XFLAC, сжатый -> родной формат)
     'ui_khsplit_v1.js',       # [FIX-KH-SPLIT-V1] Game OST и Archive.org — два отдельных окна-модуля, каждое в списке недавних
+    'ui_selectstyle_v1.js',   # [FIX-SELECT-STYLE-V1] выпадающие списки открывают свою панель в стиле плеера вместо системного окна
 ]
 
 
