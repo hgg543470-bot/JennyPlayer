@@ -21,10 +21,14 @@
     function reset() { A.orig = ''; A.rejected = []; A.last = null; A.note = ''; A.err = ''; }
 
     function html() {
-        var label = A.busy ? '⏳ Думаю…' : (A.last ? '🙅 Не то' : '🔎 Помочь найти');
+        // [FIX-ASSIST-FIND-V2] счётчик секунд: бесплатные модели бывают заняты, ядро перебирает их до 40 с —
+        // без счётчика казалось, что кнопка заела (пользователь, 19.12.2026)
+        var secs = A.busy && A.t0 ? Math.round((Date.now() - A.t0) / 1000) : 0;
+        var label = A.busy ? ('⏳ Думаю… ' + secs + ' с') : (A.last ? '🙅 Не то' : '🔎 Помочь найти');
         var col = A.last ? '#e3b341' : '#d2a8ff';
         var line = '';
-        if (A.err) line = '<span style="color:#ff7b72;">⚠️ ' + esc(A.err) + '</span>';
+        if (A.busy) line = secs >= 8 ? '<span style="color:#e3b341;">Бесплатные модели сейчас заняты — пробую другие…</span>' : '<span style="color:#8b949e;">Спрашиваю ИИ…</span>';
+        else if (A.err) line = '<b style="color:#ff7b72;">⚠️ ' + esc(A.err) + '</b>';
         else if (A.last) line = '🤖 Похоже, это: <b style="color:#e6edf3;">' + esc(A.last.what || A.last.query) + '</b>' +
             (A.rejected.length ? ' <span style="color:#6e7681;">(вариант ' + (A.rejected.length + 1) + ')</span>' : '');
         else line = '<span style="color:#6e7681;">Не знаете названия? Опишите своими словами в поле выше и нажмите.</span>';
@@ -71,7 +75,8 @@
             }
             A.orig = cur;
         }
-        A.busy = true; A.err = ''; paint(); vib(15);
+        A.busy = true; A.err = ''; A.t0 = Date.now(); paint(); vib(15);
+        var tick = setInterval(function() { if (!A.busy) { clearInterval(tick); return; } paint(); }, 1000);
         fetch('/api/cs/assist', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                   body: JSON.stringify({ text: A.orig, rejected: A.rejected }) })
             .then(function(r) { return r.json(); })
@@ -90,7 +95,10 @@
                     try { if (window.jennyEasyAiOpenV1) window.jennyEasyAiOpenV1(); } catch (e) {}
                     return;
                 }
-                A.err = 'ИИ не ответил: ' + ((d && d.error) || 'попробуйте ещё раз');
+                var em = String((d && d.error) || '');
+                A.err = /429|rate|занят|не ответила вовремя|timed? ?out/i.test(em)
+                    ? 'Все бесплатные модели сейчас заняты — попробуйте через минуту. (' + em.slice(0, 120) + ')'
+                    : 'ИИ не ответил: ' + (em || 'попробуйте ещё раз');
                 paint();
             })
             .catch(function() { if (pushed) A.rejected.pop(); A.busy = false; A.err = 'Плеер не ответил — попробуйте ещё раз'; paint(); });

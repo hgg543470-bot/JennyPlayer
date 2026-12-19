@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 6          # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 7          # увеличивать при каждой правке встроенной версии
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -1100,17 +1100,28 @@ def _llm_chat(messages, model=None, timeout=20):
     return _llm_text(msg.get("content")), model, reasoning, ch.get("finish_reason") or ""
 
 
-def llm_ask(q, log, model=None, timeout=20):
+def llm_ask(q, log, model=None, timeout=20, total=None):
     if llm_provider() == "nano":
         return _nano_ask(q, log, timeout)
     t0 = time.time()
-    txt, model, reasoning, fin = _llm_chat([{"role": "system", "content": LLM_PROMPT}, {"role": "user", "content": q}],
-                                           model=model, timeout=timeout)
-    res = _llm_json(txt)
-    if not res.get("queries") and reasoning:
-        r2 = _llm_json(reasoning)
-        if r2.get("queries"):
-            res = r2
+    msgs = [{"role": "system", "content": LLM_PROMPT}, {"role": "user", "content": q}]
+    txt, fin = "", ""
+    if model is None and total:
+        # [FIX-ASSIST-FIND-V2] в поиске: занятая модель (429) — сразу пробуем другую бесплатную, пока есть время
+        def _p(t):
+            r = _llm_json(t)
+            return r if r.get("queries") else None
+        try:
+            res, model = _chat_with_fallback(msgs, log=log, total_s=total, parse=_p)
+        except OSError:
+            raise
+    else:
+        txt, model, reasoning, fin = _llm_chat(msgs, model=model, timeout=timeout)
+        res = _llm_json(txt)
+        if not res.get("queries") and reasoning:
+            r2 = _llm_json(reasoning)
+            if r2.get("queries"):
+                res = r2
     qs = [str(x).strip() for x in (res.get("queries") or []) if str(x).strip()][:4]
     if log:
         log("🤖 Модель %s за %d мс: %s → %s" % (model, int((time.time() - t0) * 1000), res.get("explain") or "", qs))
@@ -1140,9 +1151,11 @@ ASSIST_PROMPT = (
     "If earlier answers were rejected by the user, they are listed: give a DIFFERENT likely candidate "
     "(another song or film that fits the description, or a broader/narrower query). Never repeat a rejected query.")
 
-_OR_FREE_PREFER = ["google/gemini", "z-ai/glm-5", "google/gemma-4-31b", "google/gemma", "deepseek/deepseek-chat",
-                   "meta-llama/llama-3.3-70b", "qwen/qwen3", "nvidia/nemotron-3-ultra", "mistralai/mistral-small",
-                   "openai/gpt-oss", "moonshotai/kimi", "z-ai/glm", "openrouter/free"]
+# [FIX-ASSIST-FIND-V2] порядок — по тому, как модели знают фильмы и музыку (19.12.2026, на телефоне слабая
+# nemotron-nano назвала российский фильм «Бой с тенью» игрой Shadow Fight; intellect-4 верно нашёл «Сорвиголову»)
+_OR_FREE_PREFER = ["z-ai/glm-5", "nvidia/nemotron-3-ultra", "prime-intellect/intellect", "google/gemini",
+                   "deepseek/deepseek-chat", "google/gemma-4-31b", "meta-llama/llama-3.3-70b", "qwen/qwen3",
+                   "openai/gpt-oss", "moonshotai/kimi", "google/gemma", "z-ai/glm", "openrouter/free"]
 _OR_FREE_LAST = ("toolcall", "1.7b", "nano", "lightning", "flint", "~", "-vl")
 _FREE_CACHE = {"t": 0.0, "ids": []}
 
@@ -1158,6 +1171,7 @@ def _free_models():
                 return n
         return len(_OR_FREE_PREFER)
     ids.sort(key=lambda i: (any(w in i for w in _OR_FREE_LAST), rank(i), i))
+    ids.append("openrouter/free")      # «любая свободная бесплатная» — OpenRouter сам выбирает незанятую
     _FREE_CACHE.update(t=time.time(), ids=ids)
     return ids
 
@@ -1171,7 +1185,14 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
     cands = [cur] if cur else []
     if llm_provider() == "openrouter":
         try:
-            cands += [m for m in _free_models() if m != cur][:5]
+            free = _free_models()
+            if not cur or cur.endswith(":free") or cur == "openrouter/free":
+                # [FIX-ASSIST-FIND-V2] бесплатные — сильные первыми, а не та, что запомнилась, когда сильные были заняты
+                cands = free[:6]
+                if cur and cur not in cands:
+                    cands.append(cur)
+            else:
+                cands += [m for m in free if m != cur][:5]     # платную, выбранную человеком, пробуем первой
         except Exception as e:
             errors.append("список моделей: %s" % str(e)[:80])
     elif llm_provider() == "gemini":
@@ -1182,21 +1203,25 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
             break
         tried.append(mid)
         try:
-            txt, model, reasoning, fin = _llm_chat(messages, model=mid or None, timeout=min(25, left))
+            txt, model, reasoning, fin = _llm_chat(messages, model=mid or None, timeout=min(15, left))
             res = parse(txt) if parse else txt
             if (not res) and reasoning and parse:
                 res = parse(reasoning)
             if not res:
                 errors.append("%s: пустой ответ" % mid)
+                if log:
+                    log("   🤖 %s: пустой ответ — пробую другую" % mid)
                 continue
             if mid and mid != cur and llm_provider() != "nano":
                 update_settings({"llm_model": mid})
                 if log:
-                    log("🤖 Модель %s не ответила — теперь работает %s" % (cur, mid))
+                    log("🤖 Ответила %s — запомнил её (была %s)" % (mid, cur or "не выбрана"))
             return res, model
         except Exception as e:
             msg = str(e)
             errors.append("%s: %s" % (mid, (msg or "не ответила вовремя")[:120]))
+            if log:
+                log("   🤖 %s: %s — пробую другую" % (mid, (msg or "не ответила вовремя")[:120]))
             low = msg.lower()
             if llm_provider() == "nano" or "401" in msg or ("403" in msg and "management" not in low) or "location" in low:
                 break        # ключ/страна — другие модели ответят так же
@@ -1228,8 +1253,14 @@ def assist(text, rejected=None):
             "%d) %s — %s" % (i + 1, r.get("query"), r.get("what") or "") for i, r in enumerate(rej))
     log = Log(bool(_log_path()), _log_path())
     t0 = time.time()
-    res, model = _chat_with_fallback([{"role": "system", "content": ASSIST_PROMPT}, {"role": "user", "content": user}],
-                                     log=log, parse=_assist_parse)
+    log("🔎🤖 Помочь найти: «%s»%s — спрашиваю ИИ…" % (text, (" [не то: %s]" % ", ".join(r.get("query") for r in rej)) if rej else ""))
+    try:
+        res, model = _chat_with_fallback([{"role": "system", "content": ASSIST_PROMPT}, {"role": "user", "content": user}],
+                                         log=log, total_s=40, parse=_assist_parse)
+    except Exception as e:
+        log("   ❌ Помочь найти: ИИ не ответил за %d с — %s" % (int(time.time() - t0), str(e)[:300]))
+        log.flush()
+        raise
     bad = set(" ".join(latin_tokens(r.get("query"))) for r in rej)
     if " ".join(latin_tokens(res["query"])) in bad and rej:
         raise OSError("модель повторила отвергнутый ответ — нажмите «Не то» ещё раз")
@@ -1456,7 +1487,7 @@ def search(q, req_cfg=None):
         mode = s.get("llm_mode", "auto")
         want_llm_now = (not exact) and llm_ready() and (
             mode == "always" or (mode == "auto" and looks_like_description(q)))
-        llm_f = pool.submit(llm_ask, q, log) if want_llm_now else None
+        llm_f = pool.submit(llm_ask, q, log, None, 15, max(4.0, deadline - time.time() - 3)) if want_llm_now else None
 
         broken = set()
         for f, r, e in _collect(canary_f.keys(), min(deadline, time.time() + 9)):
@@ -1484,7 +1515,7 @@ def search(q, req_cfg=None):
             return n
         if (llm_f is None and not exact and llm_ready()
                 and mode in ("fallback", "auto") and _count_ok() < 3 and deadline - time.time() > 4):
-            llm_f = pool.submit(llm_ask, q, log)
+            llm_f = pool.submit(llm_ask, q, log, None, 15, max(4.0, deadline - time.time() - 3))
         # [FIX-LLM-NOT-BLOCKING-V1] Раньше поиск ждал модель (бесплатные думают до 15 с) и только потом шёл по
         # догадкам — на телефоне (19.12.2026, «музыка из фильма сарвиголова») Википедия и Deezer нашли
         # «Сорвиголова», но до сайтов это так и не дошло: время кончилось на ожидании модели.
