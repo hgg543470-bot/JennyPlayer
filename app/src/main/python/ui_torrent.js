@@ -6005,3 +6005,136 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         return job;
     };
 })();
+
+// [FIX-TOR-COMPACT-UI-V1] Окно торрента и настройки — компактнее и без дублей.
+// Просьба пользователя (19.12.2026): «плашка с настройками ядер, логов и т. д. — и в торренте, и в настройках.
+// В настройках оставить переключатели логов и прочее (то, что в рамке), а ядра — отдельно в самом торренте, не
+// дублируя в настройках. Фильтры поиска — на месте, но грамотнее, красивее, логичнее и компактнее. Выбор ядер —
+// выпадающим списком». Было: в торренте ряд кнопок ядер + кнопка ⚙️ с семью переключателями, в настройках —
+// то же самое ещё раз; фильтры — три-четыре строки (3 флажка + год, 11 кнопок форматов).
+// Стало: в торренте одна строка «🧠 Ядро [список] 🟢 v… :порт»; в настройках — только переключатели, по группам;
+// фильтры — одна строка: формат списком (Все / Аудио / Видео), три коротких флажка, год.
+// Старые функции не правились: их результат перерисовывается здесь же, после них.
+(function installTorCompactUiV1() {
+    if (window._torCompactUiV1) return;
+    window._torCompactUiV1 = true;
+
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    var SEL_CSS = 'background:#0d1117 !important;color:#e6edf3 !important;border:1px solid #30363d !important;border-radius:8px;font-size:11px;font-weight:800;padding:4px 6px;min-width:0;';
+
+    // ---------- ядро поиска ----------
+    function coreRowHtml(st) {
+        var opts = (st.cores || []).map(function(c) {
+            var t = c.title + (st.switchingV1 === c.id ? ' ⏳' : '');
+            return '<option value="' + esc(c.id) + '"' + (c.id === st.active_core ? ' selected' : '') + '>' + esc(t) + '</option>';
+        }).join('');
+        var stat;
+        if (st.switchingV1) stat = '<span style="color:#e3b341;">⏳ запуск…</span>';
+        else if (st.alive) stat = '<span style="color:#3fb950;">🟢' + (st.version ? ' v' + esc(st.version) : '') + (st.port ? ' :' + esc(st.port) : '') + '</span>';
+        else stat = '<span style="color:#f85149;">🔴 не запущено</span>';
+        return '<div style="display:flex;align-items:center;gap:6px;width:100%;">' +
+            '<span style="font-size:11px;color:#8b949e;font-weight:bold;flex-shrink:0;">🧠 Ядро</span>' +
+            '<select id="jennyOmniCoreSelectV1" onchange="window.syncOmniCoreBackendV139(this.value, true)" style="flex:1;' + SEL_CSS + '">' + opts + '</select>' +
+            '<span style="font-size:10.5px;font-weight:bold;font-family:monospace;white-space:nowrap;flex-shrink:0;">' + stat + '</span>' +
+            '</div>';
+    }
+    function flagBtn(k, label, col, cfg) {
+        var on = Boolean(cfg[k]);
+        return '<button type="button" onclick="window.toggleOmniCoreFlagV139(\'' + k + '\')" style="padding:4px 8px;border-radius:7px;font-size:10.5px;font-weight:bold;border:1px solid ' + (on ? col : '#30363d') + ';background:#0d1117;color:' + (on ? col : '#8b949e') + ';">' + label + ': ' + (on ? 'ВКЛ' : 'ВЫКЛ') + '</button>';
+    }
+    function settingsHtml(st) {
+        var cfg = st.config || {};
+        var cur = (st.cores || []).find(function(x) { return x.id === st.active_core; });
+        var grp = function(title, inner) {
+            return '<div style="display:flex;flex-direction:column;gap:4px;"><span style="font-size:10px;color:#8b949e;font-weight:bold;text-transform:uppercase;letter-spacing:0.5px;">' + title + '</span><div style="display:flex;flex-wrap:wrap;gap:5px;">' + inner + '</div></div>';
+        };
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                '<b style="font-size:11.5px;color:#58a6ff;">🧠 Поиск P2P — настройки ядер</b>' +
+                '<span style="font-size:10px;color:#8b949e;">сейчас: ' + esc((cur && cur.title) || st.active_core || '?') + ' · выбор — в окне торрента</span>' +
+            '</div>' +
+            grp('Источники', flagBtn('enable_soundcloud', '☁️ SoundCloud 10 слотов', '#ff7b72', cfg) + flagBtn('enable_seeker_p2p', '🐦 Seeker P2P', '#58a6ff', cfg)) +
+            grp('Логи', flagBtn('enable_simple_log', '📝 Simple', '#d2a8ff', cfg) + flagBtn('enable_trace_log', '🔬 Trace', '#e3b341', cfg) + flagBtn('disable_logs', '🚫 Без логов', '#f85149', cfg)) +
+            grp('Посмотреть', '<button type="button" onclick="window.openOmniLiveLogModalV139(\'simple\')" style="padding:4px 8px;border-radius:7px;font-size:10.5px;border:1px solid #58a6ff;background:#161b22;color:#58a6ff;font-weight:bold;">👁️ Simple-лог</button>' +
+                '<button type="button" onclick="window.openOmniLiveLogModalV139(\'trace\')" style="padding:4px 8px;border-radius:7px;font-size:10.5px;border:1px solid #e3b341;background:#161b22;color:#e3b341;font-weight:bold;">🔬 Trace-лог</button>');
+    }
+    var prevRender = window.renderOmniCoreSwitcherBarV139;
+    if (typeof prevRender === 'function') {
+        window.renderOmniCoreSwitcherBarV139 = function() {
+            var r = prevRender.apply(this, arguments);
+            try {
+                var st = window._omniCoreStateV139;
+                if (!st) return r;
+                var bar = document.getElementById('jennyOmniCoreSwitcherBarV139');
+                if (bar) {
+                    bar.innerHTML = coreRowHtml(st);
+                    bar.style.padding = '5px 8px';
+                    bar.style.margin = '4px 0 6px 0';
+                }
+                var sBar = document.getElementById('jennyOmniCoreSettingsBoxV139');
+                if (sBar) sBar.innerHTML = settingsHtml(st);
+            } catch (e) {}
+            return r;
+        };
+    }
+
+    // Переключатели (SoundCloud, Seeker, логи) отзывались по 2–3 с: старая toggleOmniCoreFlagV139 меняла флаг,
+    // но перерисовывала кнопки только после ответа сервера (переключение ядра + список ядер). Теперь кнопка
+    // меняется сразу, а настройки уходят ядру в фоне; если нажимать часто, отправляется только последнее.
+    var flagTimer = null;
+    window.toggleOmniCoreFlagV139 = function(flagKey) {
+        var st = window._omniCoreStateV139;
+        if (!st) return;
+        var cfg = st.config || (st.config = {});
+        cfg[flagKey] = !cfg[flagKey];
+        try { window.renderOmniCoreSwitcherBarV139(); } catch (e) {}
+        if (flagTimer) clearTimeout(flagTimer);
+        flagTimer = setTimeout(function() {
+            flagTimer = null;
+            var want = JSON.stringify(cfg);
+            fetch('/api/omni/switch_core', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ core_id: st.active_core, config: cfg })
+            }).then(function(r) { return r.json(); }).then(function(d) {
+                if (d && typeof d.alive !== 'undefined' && !st.switchingV1) { st.alive = Boolean(d.alive); }
+                if (JSON.stringify(cfg) === want) { try { window.renderOmniCoreSwitcherBarV139(); } catch (e) {} }
+            }).catch(function() {
+                try { window.showToast && window.showToast('⚠️ Настройка ядра не дошла до сервера — попробуйте ещё раз'); } catch (e) {}
+            });
+        }, 350);
+    };
+
+    // ---------- фильтры поиска ----------
+    var AUDIO = [['all', '🌐 Все форматы'], ['flac', '💎 FLAC / lossless'], ['wav', '🌊 WAV / DSD'], ['mp3', '🎵 MP3'], ['m4a', '🍏 M4A / AAC / OGG']];
+    var VIDEO = [['video', '🎬 Любое видео'], ['mkv', '📽️ MKV'], ['mp4', '🎞️ MP4'], ['avi', '📼 AVI'], ['1080p', '📺 1080p'], ['4k', '🔥 4K']];
+    function chip(ts, k, icon, label, col) {
+        var on = Boolean(ts[k]);
+        return '<button type="button" title="' + esc(label) + '" onclick="window.toggleTorrentFilterPillV99(\'' + k + '\')" style="flex:0 0 auto;padding:4px 6px;font-size:10.5px;border-radius:8px;font-weight:bold;white-space:nowrap;background:' + (on ? 'rgba(63,185,80,0.16)' : '#11161f') + ';border:1px solid ' + (on ? col : '#30363d') + ';color:' + (on ? col : '#8b949e') + ';">' + icon + ' ' + label + '</button>';
+    }
+    var prevFilter = window.renderTorrentFilterBarV99;
+    window.renderTorrentFilterBarV99 = function() {
+        var r = (typeof prevFilter === 'function') ? prevFilter.apply(this, arguments) : undefined;
+        try {
+            var bar = document.getElementById('torFilterPillsBarV99');
+            if (!bar) return r;
+            var ts = window._torStateV96 || {};
+            var cur = ts.formatTag || 'all';
+            var opt = function(a) { return '<option value="' + a[0] + '"' + (cur === a[0] ? ' selected' : '') + '>' + a[1] + '</option>'; };
+            var yInp = document.getElementById('torYearInpV125');
+            bar.innerHTML =
+                '<div id="torTopFilterRowV214" style="display:flex;gap:4px;width:100%;align-items:center;">' +
+                    '<select id="torFormatSelectV1" onchange="window.selectTorrentFormatTagV101(this.value)" style="flex:1;' + SEL_CSS + 'color:' + (cur === 'all' ? '#58a6ff' : '#3fb950') + ' !important;">' +
+                        opt(AUDIO[0]) + '<optgroup label="Аудио">' + AUDIO.slice(1).map(opt).join('') + '</optgroup>' +
+                        '<optgroup label="Видео">' + VIDEO.map(opt).join('') + '</optgroup>' +
+                    '</select>' +
+                    chip(ts, 'exactSearch', '🎯', 'Точно', '#58a6ff') +
+                    chip(ts, 'minTwoSeeds', '👥', '≥2', '#e3b341') +
+                    chip(ts, 'hideZeroSeeds', '🚫', 'без 0', '#3fb950') +
+                '</div>';
+            if (yInp) bar.querySelector('#torTopFilterRowV214').appendChild(yInp);
+            if (typeof window.ensureTorrentYearInputV125 === 'function') window.ensureTorrentYearInputV125();
+            var y = document.getElementById('torYearInpV125');
+            if (y) { y.style.width = '54px'; y.placeholder = 'Год'; }
+        } catch (e) {}
+        return r;
+    };
+})();
