@@ -43,6 +43,10 @@ try:
     import omnifix_routes  # [FIX-KNABEN-MOVED-V1] ядра поиска: запросы к Knaben пересылаются на новый адрес api.knaben.org
 except Exception:
     pass
+try:
+    import claude_search_loader  # [FIX-CLAUDE-SEARCH-V1] ядро поиска «🤖 Claude Search 5.2» (Python, правится без пересборки)
+except Exception:
+    pass
 from bottle import hook, route, run, get, post, response, static_file, request
 
 bottle.BaseRequest.MEMFILE_MAX = 150 * 1024 * 1024
@@ -290,6 +294,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_selectstyle_v1.js',   # [FIX-SELECT-STYLE-V1] выпадающие списки открывают свою панель в стиле плеера вместо системного окна
     'ui_torfileinfo_v1.js',   # [FIX-TOR-FILE-INFO-V1] долгое нажатие на файл раздачи — окно сведений о файле до скачивания
     'ui_permsheet_v1.js',     # [FIX-PERM-SHEET-V1] стартовый гид: все разрешения на одной странице, проверка выдачи, автовыдача через Shizuku
+    'ui_claudesearch_v1.js',  # [FIX-CLAUDE-SEARCH-V1] настройки ядра Claude Search 5.2: сайты, прощение, подсказчики, языковая модель
 ]
 
 

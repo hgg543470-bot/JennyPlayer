@@ -130,6 +130,10 @@
         var myOpen = w._tfiOpenSeq = (w._tfiOpenSeq || 0) + 1;
         if (!hash) { lines.pop(); sec('⚠️ Неизвестен хэш раздачи — показано только то, что есть в списке'); render(w); return; }
         var q = 'hash=' + encodeURIComponent(hash) + '&file=' + encodeURIComponent(idx);
+        // [FIX-CLAUDE-SEARCH-V1] «откуда эта раздача в поиске» — знает только ядро Claude Search 5.2
+        w._tfiExplain = null;
+        fetch('/api/omni/explain?hash=' + encodeURIComponent(hash)).then(function(r) { return r.json(); })
+            .then(function(x) { if (w._tfiOpenSeq === myOpen && x && x.explain) w._tfiExplain = x.explain; }).catch(function() {});
         fetch('/api/torrent/file_info?' + q).then(function(r) { return r.json(); }).then(function(d) {
             if (w._tfiOpenSeq !== myOpen) return;
             lines = [];
@@ -180,6 +184,17 @@
                 (m.web_seeds || []).forEach(function(u, i) { add('Веб-сид ' + (i + 1), u); });
                 (m.trackers || []).forEach(function(u, i) { add('Трекер ' + (i + 1), u); });
                 add('Файл на телефоне', m.torrent_file);
+            }
+            var ex = w._tfiExplain;
+            if (ex) {
+                sec('🔎 Как нашлось в поиске');
+                add('Ядро', ex.core);
+                add('Ваш запрос', ex.query);
+                add('Совпало по варианту', ex.variant + (ex.reason && ex.reason !== 'как ввели' ? ' — ' + ex.reason : ' (как ввели)'));
+                add('Уверенность в варианте', Math.round((ex.conf || 0) * 100) + '%');
+                add('Совпало слов варианта', Math.round((ex.coverage || 0) * 100) + '%' + (ex.hits && ex.hits.length ? ' — ' + ex.hits.join(', ') : ''));
+                add('Нашли сайты', (ex.sources || []).join(', '));
+                if (ex.found_by && ex.found_by !== ex.variant) add('Сайт прислал её на запрос', ex.found_by);
             }
             sec('🔬 Медиа (по началу файла)');
             add('Состояние', '⏳ читаю начало файла… (движок скачивает первые куски)');
