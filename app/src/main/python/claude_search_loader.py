@@ -255,11 +255,21 @@ def _install():
     orig_discover = pl._discover_custom_cores_v139
 
     def _discover_with_claude_v1(*a, **kw):
+        # [FIX-CS-ACTIVE-RESET-V1] Причина «ядро не запустилось» (проверено на телефоне 19.12.2026): прежний
+        # поиск ядер в конце сбрасывает выбранное ядро на первое, если его нет среди файлов libomni*.so, —
+        # а наше ядро добавляется в список уже после этого. Любой запрос списка ядер возвращал Classic.
+        # Запоминаем выбор до пересчёта и возвращаем его, когда наше ядро снова в списке.
+        try:
+            was = pl._OMNI_CORES_STATE_V139.get("active_core")
+        except Exception:
+            was = None
         r = orig_discover(*a, **kw)
         try:
             pl._OMNI_CORE_REGISTRY_V139[CORE_ID] = {
                 "id": CORE_ID, "title": "🤖 Claude Search 5.2", "desc": "Python-ядро внутри программы (:%d)" % PORT,
                 "custom_path": None, "so_name": "claude_search_core.py", "port": PORT}
+            if was == CORE_ID:
+                pl._OMNI_CORES_STATE_V139["active_core"] = CORE_ID
         except Exception:
             pass
         return r
@@ -293,14 +303,58 @@ def _json_body():
             return {}
 
 
+# [FIX-OR-MANAGEMENT-KEY-V1] Пользователь (19.12.2026) создал на openrouter.ai «ключ управления»
+# (Management key) — им можно только создавать/удалять другие ключи, а модель отвечает 403
+# «Management key does not have permission for this request». Теперь при сохранении ключ проверяется
+# (/api/v1/key → is_management_key); если это ключ управления — плеер сам создаёт им обычный ключ
+# (/api/v1/keys) и сохраняет уже его, а ключ управления на телефоне не хранит.
+def _or_fix_key_patch(m, patch):
+    if not isinstance(patch, dict):
+        return patch, ""
+    s = m.settings()
+    for kname in ("llm_key", "openrouter_key"):
+        k = str(patch.get(kname) or "").strip()
+        if not k:
+            continue
+        if kname == "llm_key" and (patch.get("llm_provider") or s.get("llm_provider") or "openrouter") != "openrouter":
+            continue
+        st, data, _ = m.http_fetch("https://openrouter.ai/api/v1/key", timeout=15, verified_only=True,
+                                   headers={"Authorization": "Bearer " + k})
+        info = (json.loads(data.decode("utf-8", "ignore") or "{}") or {}).get("data") or {} if st == 200 else {}
+        if st in (401, 403):
+            return patch, "⚠️ OpenRouter не узнал этот ключ — скопируй его ещё раз целиком."
+        if not info.get("is_management_key"):
+            return patch, ""
+        body = json.dumps({"name": "Поиск в плеере"}).encode("utf-8")
+        st2, data2, _ = m.http_fetch("https://openrouter.ai/api/v1/keys", data=body, timeout=20, verified_only=True,
+                                     headers={"Authorization": "Bearer " + k, "Content-Type": "application/json"})
+        d2 = json.loads(data2.decode("utf-8", "ignore") or "{}") if data2 else {}
+        nk = str((d2 or {}).get("key") or "") if st2 in (200, 201) else ""
+        if nk.startswith("sk-or-"):
+            patch[kname] = nk
+            return patch, "🔑 Это был ключ управления — им модель не отвечает. Плеер сам сделал обычный ключ «Поиск в плеере» и сохранил его."
+        patch.pop(kname, None)
+        return patch, ("⚠️ Это ключ управления (Management key) — им модель не отвечает, а обычный ключ сделать не вышло "
+                       "(OpenRouter ответил %s). Создай на openrouter.ai/keys обычный ключ или нажми «🎁 Включить бесплатный ИИ»." % st2)
+    return patch, ""
+
+
 @route('/api/cs/settings', method=['GET', 'POST'])
 def api_cs_settings_v1():
     response.content_type = 'application/json; charset=utf-8'
     m = core()
+    note = ""
     if request.method == 'POST':
-        d = m.update_settings(_json_body())
+        patch = _json_body()
+        try:
+            patch, note = _or_fix_key_patch(m, patch)
+        except Exception:
+            pass
+        d = m.update_settings(patch)
     else:
         d = m.public_settings()
+    if note:
+        d["key_note"] = note
     d["loader"] = core_info()
     pl = _pl()
     try:

@@ -136,7 +136,7 @@
         saveTimer = setTimeout(function() {
             var p = pending; pending = {}; saveTimer = null;
             api('/api/cs/settings', p).then(function(d) {
-                if (d && d.settings) { var keepMods = S && S.active; S = d.settings; if (S.active === undefined) S.active = keepMods; paint(); }
+                if (d && d.settings) { var keepMods = S && S.active; S = d.settings; if (S.active === undefined) S.active = keepMods; paint();  if (d.settings.key_note) toast(d.settings.key_note); /* [FIX-OR-MANAGEMENT-KEY-V1] */ }
             }).catch(function() { toast('⚠️ Настройка ядра не сохранилась — попробуй ещё раз'); });
         }, 300);
     }
