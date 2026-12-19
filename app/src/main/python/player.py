@@ -35,6 +35,10 @@ try:
     import torinfo_routes  # [FIX-TOR-FILE-INFO-V1] сведения о файле раздачи до скачивания (долгое нажатие на файл)
 except Exception:
     pass
+try:
+    import permgrant_routes  # [FIX-PERM-SHEET-V1] стартовый гид: выдать все разрешения сразу через Shizuku
+except Exception:
+    pass
 from bottle import hook, route, run, get, post, response, static_file, request
 
 bottle.BaseRequest.MEMFILE_MAX = 150 * 1024 * 1024
@@ -281,6 +285,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_khsplit_v1.js',       # [FIX-KH-SPLIT-V1] Game OST и Archive.org — два отдельных окна-модуля, каждое в списке недавних
     'ui_selectstyle_v1.js',   # [FIX-SELECT-STYLE-V1] выпадающие списки открывают свою панель в стиле плеера вместо системного окна
     'ui_torfileinfo_v1.js',   # [FIX-TOR-FILE-INFO-V1] долгое нажатие на файл раздачи — окно сведений о файле до скачивания
+    'ui_permsheet_v1.js',     # [FIX-PERM-SHEET-V1] стартовый гид: все разрешения на одной странице, проверка выдачи, автовыдача через Shizuku
 ]
 
 

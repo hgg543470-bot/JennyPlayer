@@ -2219,6 +2219,25 @@ public class MainActivity extends AppCompatActivity {
         }
         // === END [FIX-AUTOSTART-GUIDE-V444] ===
 
+        // [FIX-PERM-SHEET-V1] Включён ли «Автозапуск» Xiaomi/POCO/Redmi — чтобы страница разрешений гида
+        // зеленела только по настоящей проверке. В MIUI/HyperOS это служебная отметка AppOps с номером 10008
+        // (проверено по adb на POCO F9 Ultra: «ignore» → «allow»). Читается скрытым методом через отражение;
+        // если на этой прошивке не вышло — "unknown", и гид спросит то же самое через Shizuku.
+        @JavascriptInterface
+        public String getAutostartStateV1() {
+            try {
+                android.app.AppOpsManager ops = (android.app.AppOpsManager) getSystemService(android.content.Context.APP_OPS_SERVICE);
+                java.lang.reflect.Method m = android.app.AppOpsManager.class.getMethod("checkOpNoThrow", int.class, int.class, String.class);
+                Object r = m.invoke(ops, 10008, android.os.Process.myUid(), getPackageName());
+                int mode = (r instanceof Integer) ? (Integer) r : -1;
+                if (mode == android.app.AppOpsManager.MODE_ALLOWED) return "allow";
+                if (mode == android.app.AppOpsManager.MODE_IGNORED || mode == android.app.AppOpsManager.MODE_ERRORED) return "deny";
+                return "unknown";
+            } catch (Throwable t) {
+                return "unknown";
+            }
+        }
+
         // === JENNY_V237_DATASYNC_BRIDGE_START ===
         @JavascriptInterface
         public void updateDataSyncState(boolean active, String title, String status, int progressPct) {
