@@ -229,9 +229,15 @@
         }
     }, false);
 
+    // [FIX-CS-STALE-UI-V1] Блок брал настройки один раз — потом показывал старое: «ядро не включено», хотя в
+    // торренте уже выбрано, и прежнюю модель (пользователь, 19.12.2026). Теперь — заново при каждом показе.
+    var wasShown = false;
     setInterval(function() {
         var b = document.getElementById(BOX_ID);
-        if (!b || !b.isConnected) box();
+        if (!b || !b.isConnected) { box(); wasShown = false; return; }
+        var shown = !!(b.offsetParent || b.getClientRects().length);
+        if (shown && !wasShown && !(document.activeElement && b.contains(document.activeElement))) load();
+        wasShown = shown;
     }, 1500);
     setTimeout(box, 900);
     window.jennyClaudeSearchUiStateV1 = function() { return { settings: S, models: models ? models.length : 0 }; };

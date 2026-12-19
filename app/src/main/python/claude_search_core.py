@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 7          # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 8          # увеличивать при каждой правке встроенной версии
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -1212,7 +1212,10 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
                 if log:
                     log("   🤖 %s: пустой ответ — пробую другую" % mid)
                 continue
-            if mid and mid != cur and llm_provider() != "nano":
+            cur_free = (not cur) or cur.endswith(":free") or cur == "openrouter/free"
+            # [FIX-ASSIST-FIND-V3] запоминаем замену, только если стояла бесплатная (её выбрал помощник); модель,
+            # которую человек выбрал сам (платную), не трогаем — пользователь: «выбрал другую, а стоит прежняя»
+            if mid and mid != cur and llm_provider() != "nano" and cur_free:
                 update_settings({"llm_model": mid})
                 if log:
                     log("🤖 Ответила %s — запомнил её (была %s)" % (mid, cur or "не выбрана"))
@@ -1330,6 +1333,8 @@ def llm_models(log=None):
         out.sort(key=lambda x: (("flash" not in x["id"]), x["id"]))
         return out
     for m in d.get("data") or []:
+        if ":batch" in str(m.get("id") or ""):
+            continue      # [FIX-ASSIST-FIND-V3] «пакетные» модели не умеют отвечать сразу (404 у пользователя)
         pr = m.get("pricing") or {}
         try:
             p_in = float(pr.get("prompt") or 0) * 1e6

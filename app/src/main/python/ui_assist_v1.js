@@ -111,7 +111,8 @@
         var act = t.getAttribute('data-as-act');
         if (act === 'go') go();
         else if (act === 'reset') { reset(); paint(); vib(10); }
-    }, false);
+    }, true);   // [FIX-ASSIST-FIND-V3] окно торрента глушит всплытие нажатий (stopPropagation) — на телефоне кнопка
+                // не реагировала вовсе; ловим нажатие на пути вниз (capture), до окна
     // человек сам поменял текст — значит, новое описание: «Помочь найти» начинается заново
     document.addEventListener('input', function(ev) {
         if (A.setting || !ev.target || ev.target.id !== 'torMagnetInpV91') return;

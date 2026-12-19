@@ -316,7 +316,18 @@
         paintCard();
         if (!S) loadSettings();
     }
-    setInterval(card, 1500);
+    // [FIX-CS-STALE-UI-V1] карточка «ИИ включён · модель» — тоже заново при каждом показе настроек
+    var cardShown = false;
+    setInterval(function() {
+        card();
+        var c = document.getElementById(CARD_ID);
+        var shown = !!(c && c.isConnected && (c.offsetParent || c.getClientRects().length));
+        if (shown && !cardShown) loadSettings();
+        cardShown = shown;
+    }, 1500);
+    document.addEventListener('change', function(ev) {
+        if (ev.target && (ev.target.id === 'csModelV1' || ev.target.id === 'csProviderV1' || ev.target.id === 'csLlmModeV1')) setTimeout(loadSettings, 800);
+    }, true);
     setTimeout(card, 1200);
     window.jennyEasyAiStateV1 = function() { return { view: view, easy: E, settings: S ? { key: S.llm_key_set, model: S.llm_model } : null }; };
 })();
