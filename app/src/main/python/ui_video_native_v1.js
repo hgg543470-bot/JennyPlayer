@@ -914,30 +914,41 @@
         }
         if (a.error) { v.muted = false; return; } // звук отдельно не открылся — пусть играет само видео
         if (!v.muted) v.muted = true;
-        var lat = avLatency();
+        var lat0 = avLatency();
+        AV.lat = (AV.lat === undefined || Math.abs(lat0 - AV.lat) > 0.15) ? lat0 : AV.lat * 0.97 + lat0 * 0.03; // [FIX-VIDEO-NATIVE-AVSYNC-SOFT-V1] без дрожи
+        var lat = AV.lat;
         AV.stats.lat = Math.round(lat * 1000);
         var vplaying = !v.paused && !v.ended && v.readyState >= 3 && !v.seeking;
         if (!vplaying) { avStop(); return; }
         var target = v.currentTime + lat * (v.playbackRate || 1);
         var now = performance.now();
         if (a.paused || a.readyState < 2) {
-            if (now - AV.lastSeekTs > 400) { try { a.currentTime = target; } catch (e) {} AV.lastSeekTs = now; }
+            if (now - AV.lastSeekTs > 400) { try { a.currentTime = target; } catch (e) {} AV.lastSeekTs = now; AV.reset = true; }
             a.playbackRate = v.playbackRate || 1;
             a.play().catch(function () {});
             return;
         }
-        var diff = a.currentTime - target; // >0 — звук впереди нужного
+        // [FIX-VIDEO-NATIVE-AVSYNC-SOFT-V1] пользователь: «звук щёлкает». Замер: скорость звука дёргалась 10 раз в
+        // секунду (0,98…1,05) из-за шума в измерениях — каждое изменение скорости давало щелчок. Теперь: измерения
+        // сглаживаются, ±30 мс не трогаем вообще, скорость меняется не чаще раза в 1,5 с и не больше чем на 1 %,
+        // без «сохранения тона» (простое ускорение, без нарезки звука — она и щёлкала).
+        try { if (a.preservesPitch !== false) a.preservesPitch = false; } catch (e) {}
+        var raw = a.currentTime - target; // >0 — звук впереди нужного
+        AV.ema = (AV.ema === undefined || AV.reset) ? raw : AV.ema * 0.85 + raw * 0.15;
+        AV.reset = false;
+        var diff = AV.ema;
         AV.stats.diff = Math.round(diff * 1000);
         var base = v.playbackRate || 1;
-        if (Math.abs(diff) > 0.20) {
-            if (now - AV.lastSeekTs > 700) { try { a.currentTime = target + 0.03; } catch (e) {} AV.lastSeekTs = now; AV.stats.seeks++; }
+        if (Math.abs(raw) > 0.25 && Math.abs(diff) > 0.25) {
+            if (now - AV.lastSeekTs > 1500) { try { a.currentTime = target; } catch (e) {} AV.lastSeekTs = now; AV.stats.seeks++; AV.reset = true; }
             a.playbackRate = base;
-        } else if (Math.abs(diff) > 0.015) {
-            var k = Math.max(-0.05, Math.min(0.05, diff * 0.6));
-            a.playbackRate = base * (1 - k);
-        } else {
-            a.playbackRate = base;
+            AV.rateTs = now;
+            return;
         }
+        if (AV.rateTs && now - AV.rateTs < 1500) return;
+        var want = base;
+        if (Math.abs(diff) > 0.03) want = base * (1 - Math.max(-0.01, Math.min(0.01, diff * 0.1)));
+        if (Math.abs(want - a.playbackRate) > 0.002) { a.playbackRate = want; AV.rateTs = now; }
     }
     setInterval(avTick, 100);
     // ================= END [FIX-VIDEO-NATIVE-AVSYNC-V1] =================
