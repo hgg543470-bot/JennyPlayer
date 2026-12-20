@@ -103,6 +103,7 @@
             '    <button class="jnv-b" data-a="close">✕</button>' +
             '    <div class="jnv-title" id="jnvTitleV1"></div>' +
             '    <button class="jnv-b" data-a="fit" id="jnvFitV1">⛶</button>' +
+            '    <button class="jnv-b" data-a="full" id="jnvFullBtnV1">⛶</button>' + // [FIX-VIDEO-NATIVE-FULL-V1]
             '    <button class="jnv-b" data-a="rot">⟳</button>' +
             '    <button class="jnv-b" data-a="menu">🎬 ▾</button>' +
             '  </div>' +
@@ -295,6 +296,7 @@
             return syncBtns();
         }
         if (a === 'rot') { S.rot = !S.rot; root().classList.toggle('rot', S.rot); return; }
+        if (a === 'full') return toggleFull();
         if (a === 'menu') return toggleMenu();
         if (a === 'old') return openInOld(false);
         if (a === 'oldAlways') return openInOld(true);
@@ -746,7 +748,7 @@
         var r = root();
         if (!r) return;
         if (!S.open) { r.style.bottom = ''; r.style.zIndex = ''; return; }
-        if (S.rot) { r.style.bottom = '0px'; r.style.zIndex = '2147483100'; return; }
+        if (S.rot || S.full) { r.style.bottom = '0px'; r.style.zIndex = '2147483100'; return; }
         r.style.zIndex = '';
         var d = dbDock(), cut = 0;
         if (d) {
@@ -830,9 +832,15 @@
     window.jnvAudioViaDeckBV1 = function () { try { return (localStorage.getItem(AR_KEY) || 'deckb') === 'deckb'; } catch (e) { return true; } };
     var AR = { srcs: [], out: null, ctx: null, via: null };
     window.jnvRouteAudioV1 = function () {
-        try {
-            if (typeof window.initVideoDeckAudioV131 === 'function') window.initVideoDeckAudioV131();
-        } catch (e) {}
+        // [FIX-VIDEO-NATIVE-NO-REBUILD-V1] initVideoDeckAudioV131 в конце ВСЕГДА пересобирает всю цепочку Деки Б
+        // (свёртка, компрессоры…) — раньше это происходило на каждом play/playing, то есть после каждой перемотки и
+        // подгрузки: короткий провал/щелчок звука. Теперь цепочку создаём один раз, дальше только будим.
+        var vd0 = window.videoDeckV131;
+        if (!vd0 || !vd0.ctx || !vd0.inputMixer) {
+            try {
+                if (typeof window.initVideoDeckAudioV131 === 'function') window.initVideoDeckAudioV131();
+            } catch (e) {}
+        }
         var vd = window.videoDeckV131;
         if (!vd || !vd.ctx || !vd.inputMixer) return false;
         try {
@@ -919,6 +927,9 @@
         if (a.error) { v.muted = false; return; } // звук отдельно не открылся — пусть играет само видео
         if (!v.muted) v.muted = true;
         var lat0 = avLatency();
+        // [FIX-VIDEO-NATIVE-AVTRIM-V1] ручная поправка из «радара» Деки Б (±0,1 с) — тоже учитывается
+        var trim = Number(window._jennyVideoUserAvTrimSecV367) || 0;
+        if (Math.abs(trim) <= 2) lat0 = Math.max(0, lat0 + trim);
         AV.lat = (AV.lat === undefined || Math.abs(lat0 - AV.lat) > 0.15) ? lat0 : AV.lat * 0.97 + lat0 * 0.03; // [FIX-VIDEO-NATIVE-AVSYNC-SOFT-V1] без дрожи
         var lat = AV.lat;
         AV.stats.lat = Math.round(lat * 1000);
@@ -1211,8 +1222,38 @@
         if (AR.out && vd && vd.gainNode) {
             var g = (AR.via === 'direct') ? vd.gainNode.gain.value : 1.0;
             if (d && !d.deckB) g = 0;
+            if (vd.mixMode === 'music_only') g = 0; // [FIX-VIDEO-NATIVE-DECKS-V1] микшер «только Музыка» глушит видео и в «напрямую»
             if (Math.abs(AR.out.gain.value - g) > 0.001) AR.out.gain.value = g;
         }
     }, 300);
     // ================= END [FIX-VIDEO-NATIVE-DECKS-V1] =================
+
+    // ================= [FIX-VIDEO-NATIVE-FULL-V1] «Во весь экран» с автоповоротом =================
+    // 20.12.2026, пользователь: «кнопка во весь экран должна сама определять лучшее положение — 90° или вертикально,
+    // в зависимости от разрешения». Широкое видео на вертикально стоящем телефоне — поворот на 90°, вертикальное или
+    // квадратное — вертикально; плеер ложится поверх панели дек. Повторное нажатие — обратно. ⟳ крутит вручную.
+    S.full = false;
+    function bestRot() {
+        var v = vid(), w = v ? v.videoWidth : 0, h = v ? v.videoHeight : 0;
+        if (!w || !h) return false;
+        var phonePortrait = window.innerHeight >= window.innerWidth;
+        var videoWide = w > h * 1.1;
+        return phonePortrait ? videoWide : !videoWide && h > w * 1.1;
+    }
+    function toggleFull() {
+        S.full = !S.full;
+        if (S.full) { S.fullPrevRot = S.rot; S.rot = bestRot(); }
+        else { S.rot = false; }
+        root().classList.toggle('rot', S.rot);
+        var b = document.getElementById('jnvFullBtnV1');
+        if (b) { b.classList.toggle('on', S.full); b.textContent = S.full ? '🗗' : '⛶'; }
+        dbLayout();
+        poke();
+    }
+    window.jnvToggleFullV1 = toggleFull;
+    // при закрытии видео — выходим из полного экрана, чтобы следующее открылось обычно
+    setInterval(function () {
+        if (!S.open && S.full) { S.full = false; S.rot = false; var r = root(); if (r) r.classList.remove('rot'); var b = document.getElementById('jnvFullBtnV1'); if (b) { b.classList.remove('on'); b.textContent = '⛶'; } }
+    }, 500);
+    // ================= END [FIX-VIDEO-NATIVE-FULL-V1] =================
 })();
