@@ -1981,5 +1981,33 @@
         }
     }, 250);
     window.addEventListener('resize', function () { if (S.mini && !MD) miniPlace(false); });
+    // [FIX-VIDEO-NATIVE-PIP-V1] мини-окно → при выходе на рабочий стол системное окно «картинка в картинке».
+    // Сообщаем приложению, свёрнуто ли видео и какие у него пропорции; в окне показываем только картинку.
+    (function () {
+        var st = document.createElement('style');
+        st.textContent = '#jnvRootV1.mini.pip{left:0!important;top:0!important;width:100vw!important;height:100vh!important;border-radius:0!important;box-shadow:none!important}' +
+            'body.jnv-pip #jnvMiniTabV1{display:none!important}';
+        document.head.appendChild(st);
+    })();
+    var PIP = { sent: '', on: false };
+    setInterval(function () {
+        var b = bridge('setNativePipV1'); if (!b) return;
+        var v = vid(), want = !!(S.open && S.mini);
+        var key = want + ':' + ((v && v.videoWidth) || 16) + 'x' + ((v && v.videoHeight) || 9);
+        if (key === PIP.sent) return;
+        PIP.sent = key;
+        try { b.setNativePipV1(want, (v && v.videoWidth) || 16, (v && v.videoHeight) || 9); } catch (e) {}
+    }, 500);
+    window.jnvPipChangedV1 = function (on) {
+        PIP.on = !!on;
+        var r = root();
+        if (r) r.classList.toggle('pip', PIP.on);
+        document.body.classList.toggle('jnv-pip', PIP.on);
+        if (!PIP.on && S.mini) setTimeout(function () { miniPlace(false); }, 200);
+    };
+    window.jnvPipDismissedV1 = function () {
+        if (S.open && isPlaying()) { try { togglePlay(); } catch (e) {} }
+        window.jnvPipChangedV1(false);
+    };
     // ================= END [FIX-VIDEO-NATIVE-MINI-V1] =================
 })();

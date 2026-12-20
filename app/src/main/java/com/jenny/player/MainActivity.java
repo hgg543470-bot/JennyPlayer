@@ -1624,10 +1624,54 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    // [FIX-VIDEO-NATIVE-PIP-V1] 20.12.2026, пользователь: «если выйти на рабочий стол — такое же окно перекочёвывает
+    // туда и одновременно скрыто/не играет в плеере». Если родное видео свёрнуто в мини-окно, при выходе на рабочий
+    // стол приложение уходит в системное окно «картинка в картинке» (вид системный — пользователь согласился).
+    // Страница в это время показывает только видео (window.jnvPipChangedV1). Закрыли окно крестиком — видео на паузу.
+    private static volatile boolean jnvPipWantV1 = false;
+    private static volatile int jnvPipWV1 = 16, jnvPipHV1 = 9;
+    private boolean jnvInPipV1 = false;
+    private long jnvPipExitMsV1 = 0L;
+
+    @android.annotation.TargetApi(26)
+    private android.app.PictureInPictureParams buildJnvPipParamsV1() {
+        int w = Math.max(1, jnvPipWV1), h = Math.max(1, jnvPipHV1);
+        // система принимает пропорции только от 1:2.39 до 2.39:1
+        double r = (double) w / h;
+        if (r > 2.39) { w = 239; h = 100; } else if (r < 1 / 2.39) { w = 100; h = 239; }
+        android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(w, h));
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            b.setAutoEnterEnabled(jnvPipWantV1);
+            b.setSeamlessResizeEnabled(true);
+        }
+        return b.build();
+    }
+
+    @android.annotation.TargetApi(26)
+    private boolean tryEnterJnvPipV1() {
+        if (!jnvPipWantV1 || android.os.Build.VERSION.SDK_INT < 26 || jnvInPipV1) return false;
+        try {
+            if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false;
+            return enterPictureInPictureMode(buildJnvPipParamsV1());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPip, android.content.res.Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPip, newConfig);
+        jnvInPipV1 = isInPip;
+        if (!isInPip) jnvPipExitMsV1 = android.os.SystemClock.uptimeMillis();
+        evalJs("if(window.jnvPipChangedV1) window.jnvPipChangedV1(" + isInPip + ");");
+    }
+
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
         PlaybackService.setAppInForegroundStatic(false);
+        if (tryEnterJnvPipV1()) return; // [FIX-VIDEO-NATIVE-PIP-V1]
         if (isOpeningSettingsV146 || waitingForPermScreenV148 || android.os.SystemClock.uptimeMillis() < permFlowLockUntilMsV152) {
             return;
         }
@@ -1809,6 +1853,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public class WebAppInterface {
+        // [FIX-VIDEO-NATIVE-PIP-V1] страница сообщает: свёрнуто ли видео в мини-окно и какие у него пропорции
+        @android.annotation.TargetApi(26)
+        @JavascriptInterface
+        public void setNativePipV1(boolean want, int w, int h) {
+            jnvPipWantV1 = want;
+            if (w > 0 && h > 0) { jnvPipWV1 = w; jnvPipHV1 = h; }
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                runOnUiThread(() -> {
+                    try { setPictureInPictureParams(buildJnvPipParamsV1()); } catch (Throwable ignored) {}
+                });
+            }
+        }
+
         // === BEGIN [FIX-SYSTEM-ZONES-V423] мост для страницы: подсказка в верхней зоне, число открытых окон, размеры зон ===
         // Возвращает false, если верхней зоны сейчас нет (альбомная ориентация, оверлей) — тогда страница
         // показывает подсказку сама, по-старому.
@@ -2616,6 +2673,12 @@ public class MainActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         PlaybackService.setAppInForegroundStatic(false);
+        // [FIX-VIDEO-NATIVE-PIP-V1] окно «картинка в картинке» закрыли крестиком (или смахнули) — ставим видео на паузу
+        // при закрытии система сначала выходит из режима окна, а потом останавливает приложение — отсюда запас 2 с
+        if (jnvInPipV1 || android.os.SystemClock.uptimeMillis() - jnvPipExitMsV1 < 2000L) {
+            jnvPipExitMsV1 = 0L;
+            evalJs("if(window.jnvPipDismissedV1) window.jnvPipDismissedV1();");
+        }
     }
 
     private void startPythonServer() {
