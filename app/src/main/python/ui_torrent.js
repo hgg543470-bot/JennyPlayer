@@ -6242,3 +6242,29 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         return r;
     };
 })();
+
+/* [FIX-TOR-HUB-FILES-AFTER-RESTART-V1] 20.12.2026, пользователь: после переустановки «пытался сделать скрин перехода в
+ * файлы, но вообще выкидывает в строку поиска». Кнопка «📂 Файлы» в инспекторе открывала раздачу только из памяти окна
+ * (_torMapV112), а после перезапуска там пусто — окно просто закрывалось. Теперь раздача, которую движок вернул после
+ * перезапуска, открывается по её хешу (движок её уже знает, оглавление приходит сразу). */
+;(function() {
+    if (window._torHubFilesAfterRestartV1) return;
+    window._torHubFilesAfterRestartV1 = true;
+    var prev = window.jumpToTorrentFilesFromHubV128;
+    window.jumpToTorrentFilesFromHubV128 = function(hash) {
+        var h = String(hash || '').toLowerCase();
+        var job = window._torMapV112 && (window._torMapV112[hash] || window._torMapV112[h]);
+        if (job || typeof window.openMagnetInGoEngineV96 !== 'function') return prev.apply(this, arguments);
+        var d = (window._torLiveDaemonSnapV128 || []).find(function(t) { return String(t.hash || '').toLowerCase() === h; }) || {};
+        var mag = d.magnet || ('magnet:?xt=urn:btih:' + h + (d.name ? '&dn=' + encodeURIComponent(d.name) : ''));
+        try { document.getElementById('jennyTorInspectorModalV128') && document.getElementById('jennyTorInspectorModalV128').remove(); } catch (e) {}
+        try {
+            var m = document.getElementById('jennyTorrentModalV91');
+            if (!m && typeof window.openTorrentHubPreviewModalV91 === 'function') window.openTorrentHubPreviewModalV91();
+            else if (m) m.style.removeProperty('display');
+        } catch (e) {}
+        var inp = document.getElementById('torMagnetInpV91');
+        if (inp) inp.value = mag;
+        return window.openMagnetInGoEngineV96(mag);
+    };
+})();

@@ -192,9 +192,18 @@
     }
 
     // ---------- ядра: показываем только Claude Search 5.2, пока не попросят старые ----------
+    var autoSwitched = false;
     function applyCores() {
         var csel = document.getElementById('jennyOmniCoreSelectV1');
         var old = showOld();
+        // [FIX-TOR-BAR-V1] после переустановки плеер включал старое ядро (v3.6/v40ir — его выбор нигде не хранится),
+        // а пользователь решил: главное — Claude Search 5.2. Пока старые ядра спрятаны — один раз переключаем на него.
+        if (csel && !old && !autoSwitched && csel.value !== 'cs52' &&
+            Array.prototype.some.call(csel.options, function(o) { return o.value === 'cs52'; }) &&
+            typeof window.syncOmniCoreBackendV139 === 'function') {
+            autoSwitched = true;
+            try { Promise.resolve(window.syncOmniCoreBackendV139('cs52', false)).then(function() { setTimeout(applyCores, 300); }); } catch (e) {}
+        }
         var onCs = csel && csel.value === 'cs52';
         document.body.classList.toggle('jenny-hide-old-cores', !old && Boolean(onCs));
         if (csel) Array.prototype.forEach.call(csel.options, function(o) { o.hidden = !old && o.value !== 'cs52' && o.value !== csel.value; });
