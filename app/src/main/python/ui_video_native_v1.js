@@ -95,6 +95,7 @@
             '  <video id="jnvVidV1" playsinline webkit-playsinline crossorigin="anonymous" preload="auto"></video>' +
             '  <video id="jnvRevAV1" class="hid" playsinline crossorigin="anonymous" preload="auto"></video>' +
             '  <video id="jnvRevBV1" class="hid" playsinline crossorigin="anonymous" preload="auto"></video>' +
+            '  <audio id="jnvSndV1" crossorigin="anonymous" preload="auto"></audio>' + // [FIX-VIDEO-NATIVE-AVSYNC-V1]
             '</div>' +
             '<div id="jnvUiV1">' +
             '  <div class="jnv-top">' +
@@ -115,6 +116,7 @@
             '      <input type="range" id="jnvSeekV1" min="0" max="1000" step="1" value="0"></div>' +
             '    <div class="jnv-row" style="margin-top:6px;justify-content:flex-end">' +
             '      <button class="jnv-b" data-a="audio" id="jnvAudV1" style="display:none">🔊 1</button>' +
+            '      <button class="jnv-b" data-a="fg120" id="jnvFgBtnV1">⚡ 120</button>' + // [FIX-FRAMEGEN-NATIVE-V1]
             '      <button class="jnv-b" data-a="speed" id="jnvSpdV1">1×</button>' +
             '      <button class="jnv-b" data-a="rev" id="jnvRevBtnV1">⏪ REV</button>' +
             '    </div>' +
@@ -293,6 +295,7 @@
         if (a === 'old') return openInOld(false);
         if (a === 'oldAlways') return openInOld(true);
         if (a === 'audio') return nextAudio();
+        if (a === 'fg120') { if (window.jnvToggle120V1) window.jnvToggle120V1(); return; }
         if (a === 'audroute') { if (window.jnvToggleAudioRouteV1) window.jnvToggleAudioRouteV1(); document.getElementById('jnvPopV1').classList.remove('on'); return toggleMenu(); }
         if (a.indexOf('aud:') === 0) return pickAudio(parseInt(a.slice(4), 10) || 0);
     }
@@ -826,7 +829,7 @@
                 AR.out = vd.ctx.createGain();
                 AR.out.gain.value = 1.0;
                 AR.srcs = [];
-                [vid(), revEl(0), revEl(1)].forEach(function (el) {
+                [vid(), revEl(0), revEl(1), document.getElementById('jnvSndV1')].forEach(function (el) {
                     if (!el) return;
                     var n = vd.ctx.createMediaElementSource(el);
                     n.connect(AR.out);
@@ -866,4 +869,155 @@
         }, true);
     });
     // ================= END [FIX-VIDEO-NATIVE-DECKB-AUDIO-V1] =================
+
+    // ================= [FIX-VIDEO-NATIVE-AVSYNC-V1] Автоподстройка звука под картинку =================
+    // 20.12.2026, пользователь: «автопоправку бы сделать чёткую, чтобы не было даже кнопки или настройки».
+    // Замер на телефоне: звук через обработку выходит с задержкой ~0,34 с (Bluetooth), а картинка — сразу.
+    // Поэтому звук играет отдельный скрытый <audio> (тот же файл) на эту задержку ВПЕРЕДИ картинки, а у самого
+    // видео звук выключен. Задержку телефон сообщает сам (outputLatency + baseLatency) и пересчитывается
+    // постоянно — подключил/отключил наушники, и поправка меняется сама. Мелкий уход выравнивается скоростью
+    // звука (на 1–5 %, на слух незаметно), большой — перескоком. В реверсе звук идёт как раньше, из кусочков.
+    var AV = { on: false, lastSeekTs: 0, stats: { lat: 0, diff: 0, seeks: 0 } };
+    window.jnvAvStatsV1 = AV.stats;
+    function snd() { return document.getElementById('jnvSndV1'); }
+    function avLatency() {
+        var vd = window.videoDeckV131, c = vd && vd.ctx;
+        if (!c) return 0;
+        var l = (Number(c.outputLatency) || 0) + (Number(c.baseLatency) || 0);
+        return Math.max(0, Math.min(1.0, l));
+    }
+    function avStop() {
+        var a = snd();
+        if (a && !a.paused) { try { a.pause(); } catch (e) {} }
+    }
+    function avTick() {
+        var v = vid(), a = snd();
+        if (!v || !a) return;
+        var usable = S.open && !S.rev && S.playUrl && AR.out && AR.ctx && AR.ctx.state === 'running';
+        if (!usable) {
+            avStop();
+            if (v.muted && (!S.open || S.rev || !AR.out)) v.muted = false;
+            return;
+        }
+        if (a.getAttribute('data-src') !== S.playUrl) {
+            a.setAttribute('data-src', S.playUrl);
+            a.src = S.playUrl;
+            try { a.load(); } catch (e) {}
+        }
+        if (a.error) { v.muted = false; return; } // звук отдельно не открылся — пусть играет само видео
+        if (!v.muted) v.muted = true;
+        var lat = avLatency();
+        AV.stats.lat = Math.round(lat * 1000);
+        var vplaying = !v.paused && !v.ended && v.readyState >= 3 && !v.seeking;
+        if (!vplaying) { avStop(); return; }
+        var target = v.currentTime + lat * (v.playbackRate || 1);
+        var now = performance.now();
+        if (a.paused || a.readyState < 2) {
+            if (now - AV.lastSeekTs > 400) { try { a.currentTime = target; } catch (e) {} AV.lastSeekTs = now; }
+            a.playbackRate = v.playbackRate || 1;
+            a.play().catch(function () {});
+            return;
+        }
+        var diff = a.currentTime - target; // >0 — звук впереди нужного
+        AV.stats.diff = Math.round(diff * 1000);
+        var base = v.playbackRate || 1;
+        if (Math.abs(diff) > 0.20) {
+            if (now - AV.lastSeekTs > 700) { try { a.currentTime = target + 0.03; } catch (e) {} AV.lastSeekTs = now; AV.stats.seeks++; }
+            a.playbackRate = base;
+        } else if (Math.abs(diff) > 0.015) {
+            var k = Math.max(-0.05, Math.min(0.05, diff * 0.6));
+            a.playbackRate = base * (1 - k);
+        } else {
+            a.playbackRate = base;
+        }
+    }
+    setInterval(avTick, 100);
+    // ================= END [FIX-VIDEO-NATIVE-AVSYNC-V1] =================
+
+    // ================= [FIX-FRAMEGEN-NATIVE-V1] 120 Гц (дорисовка кадров) в родном плеере =================
+    // 20.12.2026, пользователь: «перенеси, если он реально рисует». Движок из ui_framegen.js теперь берёт кадры у
+    // родного видео (там 3 места подменены на jnvFramegenVideoV1/jnvFramegenStageV1). Здесь — кнопка ⚡ 120 и
+    // ЧЕСТНЫЙ счётчик: считаем, что реально ушло на экран (не настройку), и пропуски экрана.
+    var FG_KEY = 'jnv120V1';
+    var FG = { want: false, stats: { screenHz: 0, real: 0, synth: 0, out: 0, miss: 0, ok: false } };
+    try { FG.want = localStorage.getItem(FG_KEY) === '1'; } catch (e) {}
+    window.jnv120StatsV1 = FG.stats;
+    window.jnvFramegenVideoV1 = function () { return (S.open && !S.rev && FG.want) ? vid() : null; };
+    window.jnvFramegenStageV1 = function () { return S.open ? document.getElementById('jnvStageV1') : null; };
+    function fgApply() {
+        var m = window._jv166Metrics;
+        var on = S.open && FG.want && !S.rev;
+        if (m) {
+            if (on && m.mode !== '120' && m.mode !== 'split') m.mode = '120';
+            if (on) window._jennyExp120HzEnabledV205 = true;
+        }
+        var cv = document.getElementById('jv166InterpCanvas');
+        if (cv && on && cv.parentElement && cv.parentElement.id === 'jnvStageV1') {
+            if (cv.style.getPropertyPriority('display') === 'important') cv.style.removeProperty('display');
+            cv.style.objectFit = (S.fit === 'cover') ? 'cover' : 'contain';
+        }
+        if (cv && !on && cv.parentElement && cv.parentElement.id === 'jnvStageV1') cv.style.display = 'none';
+        var b = document.getElementById('jnvFgBtnV1');
+        if (b) {
+            b.classList.toggle('on', FG.want);
+            var st = FG.stats;
+            b.textContent = FG.want ? ('⚡ ' + (st.out || 0) + ' к/с') : '⚡ 120';
+        }
+    }
+    window.jnvToggle120V1 = function () {
+        FG.want = !FG.want;
+        try { localStorage.setItem(FG_KEY, FG.want ? '1' : '0'); } catch (e) {}
+        if (!FG.want) {
+            var m = window._jv166Metrics;
+            if (m) m.mode = 'off';
+            window._jennyExp120HzEnabledV205 = false;
+        }
+        fgApply();
+        msg(FG.want ? '⚡ Дорисовка кадров включена — счётчик на кнопке показывает, сколько кадров реально на экране' : '🎞 Дорисовка выключена — родные кадры файла', false, 0);
+        setTimeout(function () { msg(''); }, 2200);
+    };
+    // честный счётчик: перехватываем рисование только для холста дорисовки
+    (function () {
+        var P = (typeof WebGL2RenderingContext !== 'undefined') ? WebGL2RenderingContext.prototype : null;
+        if (!P || P._jnvFgProbeV1) return;
+        P._jnvFgProbeV1 = true;
+        var c = { real: 0, synth: 0, out: 0, alpha: 1 };
+        var oBind = P.bindFramebuffer, oU1 = P.uniform1f, oDraw = P.drawArrays, oTex = P.texImage2D;
+        function mine(g) { return g && g.canvas && g.canvas.id === 'jv166InterpCanvas'; }
+        P.bindFramebuffer = function (t, fb) { if (mine(this)) this._jnvFb = fb; return oBind.apply(this, arguments); };
+        P.uniform1f = function (l, v) { if (l && l._uName === 'u_alpha' && mine(this)) c.alpha = v; return oU1.apply(this, arguments); };
+        P.texImage2D = function () {
+            var a = arguments[arguments.length - 1];
+            if (a && a.tagName === 'VIDEO' && mine(this) && a.id === 'jnvVidV1') c.realUp = (c.realUp || 0) + 1;
+            return oTex.apply(this, arguments);
+        };
+        P.drawArrays = function (mode, f, n) {
+            if (mine(this) && !this._jnvFb && n === 4) {
+                c.out++;
+                if (c.alpha < 0.999) c.synth++; else c.real++;
+            }
+            return oDraw.apply(this, arguments);
+        };
+        var ticks = 0, miss = 0, lastT = 0, t0 = performance.now();
+        function raf(t) {
+            ticks++;
+            if (lastT && FG.stats.screenHz > 30 && (t - lastT) > 1.6 * (1000 / FG.stats.screenHz)) miss++;
+            lastT = t;
+            if (t - t0 >= 1000) {
+                var sec = (t - t0) / 1000;
+                FG.stats.screenHz = Math.round(ticks / sec);
+                FG.stats.out = Math.round(c.out / sec);
+                FG.stats.synth = Math.round(c.synth / sec);
+                FG.stats.real = Math.round((c.realUp || 0) / sec); // настоящих кадров файла, взятых в дорисовку
+                FG.stats.miss = miss;
+                FG.stats.ok = c.out > 0;
+                c.out = 0; c.synth = 0; c.real = 0; c.realUp = 0; ticks = 0; miss = 0; t0 = t;
+                if (S.open) fgApply();
+            }
+            requestAnimationFrame(raf);
+        }
+        requestAnimationFrame(raf);
+    })();
+    setInterval(function () { if (S.open) fgApply(); }, 300);
+    // ================= END [FIX-FRAMEGEN-NATIVE-V1] =================
 })();

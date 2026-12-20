@@ -446,11 +446,17 @@ let vsyncTicks = 0;
     }
 
     function ensureLucasKanadeWebGL(vid) {
-        const stage = document.getElementById('jennyVideoStageV130');
+        // [FIX-FRAMEGEN-NATIVE-V1] при открытом родном плеере рисуем поверх его видео (ui_video_native_v1.js)
+        const stage = (window.jnvFramegenStageV1 && window.jnvFramegenStageV1()) || document.getElementById('jennyVideoStageV130');
+        if (glCanvas && stage && glCanvas.parentElement && glCanvas.parentElement !== stage) {
+            stage.insertBefore(glCanvas, vid.nextSibling);
+            if (splitLineEl) stage.insertBefore(splitLineEl, glCanvas.nextSibling);
+        }
         if (!stage || !vid) return false;
         const vw = vid.videoWidth || 0;
         const vh = vid.videoHeight || 0;
         if (vw < 32 || vh < 32) return false;
+        if (window._jfgFailTsV1 && performance.now() - window._jfgFailTsV1 < 5000) return false; // [FIX-FRAMEGEN-NATIVE-V1] пауза после отказа видеокарты
 
         const oldC = document.getElementById('jv166InterpCanvas');
         if (oldC && !oldC._isV203PyramidMV) {
@@ -550,6 +556,8 @@ let vsyncTicks = 0;
             fboMV       = createFBOForTex(texMV,       MV_GRID_W,   MV_GRID_H);
         }
 
+        // [FIX-FRAMEGEN-NATIVE-V1] если с первого раза видеокарта не дала контекст/шейдеры — не рисуем «в пустоту» (раньше падало на gl=null)
+        if (!gl || !progWarp) { try { glCanvas.remove(); } catch (e) {} glCanvas = null; gl = null; window._jfgFailTsV1 = performance.now(); window._jfgFailCntV1 = (window._jfgFailCntV1 || 0) + 1; return false; }
         const fit = vid.style.objectFit || 'contain';
         if (glCanvas.style.objectFit !== fit) glCanvas.style.objectFit = fit;
         if (vid.style.filter && glCanvas.style.filter !== vid.style.filter) glCanvas.style.filter = vid.style.filter;
@@ -787,7 +795,7 @@ let vsyncTicks = 0;
     };
 
     function render120HzFrame() {
-        const vid = document.getElementById('jennyVideoElV130');
+        const vid = (window.jnvFramegenVideoV1 && window.jnvFramegenVideoV1()) || document.getElementById('jennyVideoElV130'); // [FIX-FRAMEGEN-NATIVE-V1]
         if (!gl || !progWarp || !glCanvas || !hasValidFramePair) return;
 
         const tun = window._jennyTunerV190 || {};
@@ -871,8 +879,10 @@ let vsyncTicks = 0;
             return;
         }
         vsyncTicks++;
-        const st = window._vidStateV130;
-        const vid = document.getElementById('jennyVideoElV130');
+        // [FIX-FRAMEGEN-NATIVE-V1] родной плеер открыт → источник кадров его видео
+        const nVid = window.jnvFramegenVideoV1 && window.jnvFramegenVideoV1();
+        const st = nVid ? { active: true } : window._vidStateV130;
+        const vid = nVid || document.getElementById('jennyVideoElV130');
         const m = window._jv166Metrics;
 
         if (st && st.active && vid && !vid.paused && vid.readyState >= 2) {
