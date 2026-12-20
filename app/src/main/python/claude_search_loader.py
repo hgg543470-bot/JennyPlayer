@@ -17,6 +17,7 @@
 import importlib.util
 import json
 import os
+import re          # [FIX-EA-NEW-GOOGLE-KEY-V1]
 import shutil
 import sys
 import threading
@@ -674,8 +675,10 @@ def api_cs_easy_or_callback_v1():
 def api_cs_easy_gemini_v1():
     response.content_type = 'application/json; charset=utf-8'
     key = str((_json_body() or {}).get("key") or "").strip()
-    if not key.startswith("AIza") or len(key) < 30:
-        return json.dumps({"status": "error", "error": "Это не похоже на ключ Google (он начинается на AIza)."}, ensure_ascii=False)
+    # [FIX-EA-NEW-GOOGLE-KEY-V1] 20.12.2026: новый ключ AI Studio — 53 знака и не «AIza…»; он отбрасывался как «не тот».
+    # Проверяем только, что это похоже на ключ; подходит ли — скажет сам Google при проверке.
+    if key.startswith("sk-or-") or not re.fullmatch(r"[0-9A-Za-z_\-.]{30,120}", key):
+        return json.dumps({"status": "error", "error": "Это не похоже на ключ Google — скопируйте его кнопкой «Copy» ещё раз."}, ensure_ascii=False)
     with _EASY_LOCK:
         if _EASY["stage"] == "testing":
             return json.dumps({"status": "ok", "easy": dict((k, v) for k, v in _EASY.items() if k not in ("verifier", "state"))}, ensure_ascii=False)

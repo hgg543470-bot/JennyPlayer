@@ -2368,6 +2368,12 @@ public class MainActivity extends AppCompatActivity {
                         java.util.regex.Matcher m = java.util.regex.Pattern
                                 .compile("(AIza[0-9A-Za-z_\\-]{35}|sk-or-v1-[0-9a-fA-F]{40,80})").matcher(txt);
                         if (m.find()) out[0] = m.group(1);
+                        // [FIX-EA-NEW-GOOGLE-KEY-V1] 20.12.2026: новый ключ AI Studio — 53 знака и не «AIza…», плеер его не видел.
+                        // Теперь годится и любой один «токен» 30-120 знаков из букв, цифр и _-. ; подходит ли — проверит Google.
+                        else {
+                            String t = txt.trim();
+                            if (t.matches("[0-9A-Za-z_\\-.]{30,120}")) out[0] = t;
+                        }
                     }
                 } catch (Throwable ignored) {}
                 latch.countDown();

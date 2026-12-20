@@ -65,7 +65,7 @@
             [['openrouter', '🌐 OpenRouter — сотни моделей, есть бесплатные (:free)'], ['gemini', '✨ Google AI Studio (Gemini) — бесплатный ключ'], ['nano', '📱 Gemini Nano — в телефоне, без ключа (не на всех телефонах)']].map(function(o) {
                 return '<option value="' + o[0] + '"' + (prov === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
             }).join('') + '</select>';
-        var keyHint = prov === 'gemini' ? 'ключ Google AI Studio (AIza…) — бесплатно на aistudio.google.com' : 'ключ OpenRouter (sk-or-…) — на openrouter.ai';
+        var keyHint = prov === 'gemini' ? 'ключ Google AI Studio — бесплатно на aistudio.google.com' : 'ключ OpenRouter (sk-or-…) — на openrouter.ai';
         var L = S.loader || {};
         var isOverride = L.file && L.override_path && L.file === L.override_path;
         return '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +

@@ -101,7 +101,7 @@
                     smallBtn('google', '#8b949e', '↗ Открыть ещё раз') + smallBtn('back', '#8b949e', '← Назад') + '</div>' +
                 (lastErr ? '<div style="margin-top:8px;font-size:13px;color:#e3b341;">' + esc(lastErr) + '</div>' : '') +
                 '<details style="margin-top:10px;font-size:12.5px;color:#8b949e;"><summary>Вставить ключ вручную</summary>' +
-                    '<div style="display:flex;gap:6px;margin-top:6px;"><input id="jennyEaKeyV1" type="password" autocomplete="off" placeholder="AIza…" style="flex:1;min-width:0;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:8px;font-size:13px;">' +
+                    '<div style="display:flex;gap:6px;margin-top:6px;"><input id="jennyEaKeyV1" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ключ Google" style="flex:1;min-width:0;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:8px;font-size:13px;">' +
                     smallBtn('gmanual', '#58a6ff', 'OK') + '</div></details>';
         }
         if (view === 'testing') {
@@ -224,7 +224,9 @@
         if (!gWaiting || view !== 'google') return false;
         var key = '';
         try { var b = bridge(); if (b && b.readAiKeyFromClipboardV1) key = String(b.readAiKeyFromClipboardV1() || ''); } catch (e) {}
-        if (key && key.indexOf('AIza') === 0) { sendGeminiKey(key); return true; }
+        // [FIX-EA-NEW-GOOGLE-KEY-V1] новый ключ Google не начинается на AIza (53 знака) — берём любой похожий на ключ,
+        // кроме ключа OpenRouter; подходит ли он, проверит сам Google
+        if (key && key.indexOf('sk-or-') !== 0 && /^[0-9A-Za-z_\-.]{30,120}$/.test(key)) { sendGeminiKey(key); return true; }
         if (manual) { lastErr = 'В скопированном нет ключа Google. Нажмите «Copy» рядом с ключом на странице Google и вернитесь.'; paint(); }
         return false;
     }
