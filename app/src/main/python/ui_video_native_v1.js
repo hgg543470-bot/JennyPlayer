@@ -1026,8 +1026,8 @@
         var bad = (st.miss >= 3) || (FG.peakHz >= 50 && st.screenHz < FG.peakHz * 0.88);
         if (A.phase === 'test') {
             A.sec++; if (bad) A.bad++;
-            if (A.sec < 6) return;
-            if (A.bad >= 2) {
+            if (A.sec < 15) return; // 15 с ровной картинки на ступень; дальше — постоянный присмотр ниже (нагрев приходит через минуты)
+            if (A.bad >= 3) {
                 if (FG.level === '120') { A.sec = 0; A.bad = 0; fgSetLevel('x2'); msg('⚡ 120 телефон не тянет — пробую удвоение', false, 0); setTimeout(function () { msg(''); }, 2200); return; }
                 fgSetLevel('off'); A.phase = 'done';
                 try { localStorage.setItem(FG_AUTO_KEY + fgBucket(), 'off'); } catch (e) {}
@@ -1040,9 +1040,9 @@
             return;
         }
         // уже решено: вверх не лезем; если долго плохо (5 из 8 с) — на ступень ниже и запоминаем
-        A.recent.push(bad ? 1 : 0); if (A.recent.length > 8) A.recent.shift();
+        A.recent.push(bad ? 1 : 0); if (A.recent.length > 12) A.recent.shift();
         var sum = A.recent.reduce(function (x, y) { return x + y; }, 0);
-        if (A.recent.length >= 8 && sum >= 5) {
+        if (A.recent.length >= 12 && sum >= 7) {
             var nx = (FG.level === '120') ? 'x2' : 'off';
             A.recent = [];
             fgSetLevel(nx);
@@ -1154,4 +1154,65 @@
     setTimeout(fgWrapLab, 1500);
     setTimeout(fgWrapLab, 5000);
     // ================= END [FIX-FRAMEGEN-NATIVE-V1] =================
+
+    // ================= [FIX-VIDEO-NATIVE-DECKS-V1] Дека Б включается сама, Дека А прячется, если пустая =================
+    // 20.12.2026, пользователь: «прикрути деку Б к звуку, пусть сама включается, и если ничего не играет из аудио —
+    // прятать деку А; если хотя бы на паузе — не прятать. Звук и управление видео — только в деку Б; «напрямую»
+    // можно оставить, но управление связать с декой Б».
+    // Открыли видео → Дека Б включена (иначе её выход заглушён: masterAntiClickGain = 0). Дека А прячется, только
+    // если в ней ничего не загружено (нет файла, не играет студийный буфер). Закрыли видео → Дека А возвращается,
+    // если её прятали мы. В общее сохранённое состояние дек это не пишется.
+    var DK = { hidA: false, wasB: null, applied: false };
+    function deckAHasSomething() {
+        try {
+            if (typeof window.isDeckAActuallyPlayingV232 === 'function' && window.isDeckAActuallyPlayingV232()) return true;
+        } catch (e) {}
+        var a = document.getElementById('audioPlayer');
+        if (a && (a.currentSrc || a.getAttribute('src'))) return true; // играет или на паузе
+        if (window.studioBuffer || window.studioSourceNode || window.isStudioPlaying) return true;
+        return false;
+    }
+    function deckSync() {
+        try { if (typeof window.syncDualDeckVisibilityAndAudioV211 === 'function') window.syncDualDeckVisibilityAndAudioV211(); } catch (e) {}
+        try { if (typeof window.syncAllControlsToActiveDeckV131 === 'function') window.syncAllControlsToActiveDeckV131(); } catch (e) {}
+        try { if (typeof window.renderDeckSwitchBannersV131 === 'function') window.renderDeckSwitchBannersV131(); } catch (e) {}
+    }
+    function decksOnOpen() {
+        var d = window._jennyDualDeckV211;
+        if (!d) return;
+        if (!DK.applied) { DK.wasB = d.deckB; DK.hidA = false; DK.applied = true; }
+        var changed = false;
+        if (!d.deckB) { d.deckB = true; changed = true; }
+        if (d.deckA && !deckAHasSomething()) { d.deckA = false; DK.hidA = true; changed = true; }
+        d.uiFocus = 'video';
+        if (changed) deckSync();
+    }
+    function decksOnClose() {
+        var d = window._jennyDualDeckV211;
+        if (!d || !DK.applied) return;
+        if (DK.hidA) d.deckA = true;
+        if (DK.wasB === false && !(window._vidStateV130 && window._vidStateV130.active)) d.deckB = false;
+        d.uiFocus = d.deckA ? 'music' : 'video';
+        DK.applied = false; DK.hidA = false;
+        deckSync();
+    }
+    var dkWasOpen = false;
+    setInterval(function () {
+        if (S.open && !dkWasOpen) { dkWasOpen = true; decksOnOpen(); }
+        else if (!S.open && dkWasOpen) { dkWasOpen = false; decksOnClose(); }
+        if (!S.open) return;
+        var d = window._jennyDualDeckV211;
+        // пока видео открыто: Дека А пустая и спрятана — а если в неё что-то включили, сразу показываем
+        if (d && DK.hidA && !d.deckA && deckAHasSomething()) { d.deckA = true; DK.hidA = false; deckSync(); }
+        // если Деку Б выключили вручную — видео замолкает и встаёт на паузу (звук видео живёт только в Деке Б)
+        if (d && !d.deckB && isPlaying()) { try { togglePlay(); } catch (e) {} }
+        // «напрямую»: мимо обработки, но громкость — с Деки Б
+        var vd = window.videoDeckV131;
+        if (AR.out && vd && vd.gainNode) {
+            var g = (AR.via === 'direct') ? vd.gainNode.gain.value : 1.0;
+            if (d && !d.deckB) g = 0;
+            if (Math.abs(AR.out.gain.value - g) > 0.001) AR.out.gain.value = g;
+        }
+    }, 300);
+    // ================= END [FIX-VIDEO-NATIVE-DECKS-V1] =================
 })();
