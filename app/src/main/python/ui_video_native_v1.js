@@ -794,10 +794,19 @@
     var DBSEL = '#playPauseBtnDeckBV216, #btnPrevDeckBV216, #btnNextDeckBV216, #volIconTriggerDeckBV216, #btnEqDeckBV216';
     function dbHit(ev, sel) { return ev.target && ev.target.closest ? ev.target.closest(sel) : null; }
     function dbEat(ev) { ev.stopImmediatePropagation(); ev.stopPropagation(); if (ev.cancelable) ev.preventDefault(); }
-    function dbSeekFromEvent(zone, x) {
+    // [FIX-DECKB-LANDSCAPE-V1] в повёрнутом плеере полоса Деки Б лежит поперёк экрана: «вдоль полосы» — это вниз по экрану,
+    // а «вниз» для пользователя — влево по экрану. Пересчитываем касание в координаты самой полосы.
+    function dbInRot(el) { return !!(S.rot && el && el.closest && el.closest('#jnvRootV1')); }
+    function dbFrac(zone, ev) {
+        var rc = zone.getBoundingClientRect();
+        if (dbInRot(zone)) return (ev.clientY - rc.top) / Math.max(1, rc.height);
+        return (ev.clientX - rc.left) / Math.max(1, rc.width);
+    }
+    function dbSeekFromEvent(zone, x, ev) {
         var rc = zone.getBoundingClientRect(), d = duration();
-        if (rc.width < 10 || !(d > 0)) return;
-        seekTo(Math.max(0, Math.min(1, (x - rc.left) / rc.width)) * d);
+        if (Math.max(rc.width, rc.height) < 10 || !(d > 0)) return;
+        var f = ev ? dbFrac(zone, ev) : (x - rc.left) / rc.width;
+        seekTo(Math.max(0, Math.min(1, f)) * d);
         poke();
     }
     function scrubSpeed() {
@@ -844,9 +853,9 @@
             var btn = dbHit(ev, DBSEL);
             if (!z && !btn) return;
             if (tp === 'pointerdown' && z) {
-                var rc = z.getBoundingClientRect(), perc = (ev.clientX - rc.left) / Math.max(1, rc.width);
+                var perc = dbFrac(z, ev); // [FIX-DECKB-LANDSCAPE-V1]
                 var side = perc < 0.33 ? 'left' : (perc > 0.66 ? 'right' : 'center');
-                dbDown = { x: ev.clientX, y: ev.clientY, side: side, seek: true, pulled: false, timer: null };
+                dbDown = { x: ev.clientX, y: ev.clientY, side: side, seek: true, pulled: false, timer: null, rot: dbInRot(z) };
                 var D = dbDown;
                 D.timer = setTimeout(function () {
                     D.timer = null; D.seek = false;
@@ -863,9 +872,9 @@
             if (!S.open || !dbDown) return;
             dbEat(ev);
             if (tp !== 'pointermove') return;
-            var D = dbDown, dy = ev.clientY - D.y;
+            var D = dbDown, dy = D.rot ? (D.x - ev.clientX) : (ev.clientY - D.y); // [FIX-DECKB-LANDSCAPE-V1] «вниз» для пользователя
             if (D.side === 'center') { if (Math.abs(dy) > 15 && D.timer) { clearTimeout(D.timer); D.timer = null; D.seek = false; } return; }
-            if (Math.abs(dy) > window.innerHeight * 0.05) {
+            if (Math.abs(dy) > (D.rot ? window.innerWidth : window.innerHeight) * 0.05) {
                 if (D.timer) { clearTimeout(D.timer); D.timer = null; }
                 D.seek = false;
                 if (!S.scrub) scrubStart(D.side);
@@ -886,7 +895,7 @@
                 if (D.timer) { clearTimeout(D.timer); D.timer = null; }
                 if (D.seek) {
                     var zz = document.getElementById('seekZoneDeckB');
-                    if (zz) dbSeekFromEvent(zz, ev.clientX);
+                    if (zz) dbSeekFromEvent(zz, ev.clientX, ev);
                 } else if (S.scrub) {
                     if (D.pulled) { S.scrub.locked = true; lockLabel('🔒 ' + (S.scrub.side === 'left' ? '⏪' : '⏩') + ' x' + S.spd); }
                     else if (!S.scrub.locked) scrubStop();
@@ -2095,6 +2104,7 @@
         var r = root(); if (!r) return;
         var d = document.getElementById('bottomPlayerDock'), vis = false;
         if (d && S.open && !S.rot && !S.full && !S.mini) { var rc = d.getBoundingClientRect(); vis = getComputedStyle(d).display !== 'none' && rc.height > 10 && rc.top < innerHeight; }
+        if (window.jnvDeckInPlayerV1 && window.jnvDeckInPlayerV1()) vis = true; // [FIX-DECKB-LANDSCAPE-V1] Дека Б внутри плеера — своя шкала не нужна
         if (r.classList.contains('jnv-docked') !== vis) r.classList.toggle('jnv-docked', vis);
     }, 300);
     // ================= END [FIX-VIDEO-NATIVE-NOMID-V1] =================
@@ -2185,4 +2195,66 @@
         hook(); setInterval(hook, 2000);
     })();
     // ================= END [FIX-VIDEO-NATIVE-PLAYLIST-V1] =================
+    // ================= [FIX-DECKB-LANDSCAPE-V1] Дека Б в горизонтальном / полноэкранном режиме =================
+    // 20.12.2026, пользователь: «теперь добавь деку в горизонт режим». Во весь экран плеер закрывает панель дек,
+    // поэтому полоса и кнопки Деки Б (настоящие, не копии — со всеми их нажатиями) на это время переезжают внутрь
+    // плеера, вниз поверх видео: поворачиваются вместе с картинкой и прячутся вместе с остальными кнопками.
+    // Вышли из режима — возвращаются на своё место в панели.
+    var DH = { moved: false, home: [] };
+    var DH_IDS = ['deckBProgressRow', 'deckBControlsRowV216'];
+    function dhHost() {
+        var h = document.getElementById('jnvDeckHostV1');
+        if (h) return h;
+        var bot = document.querySelector('#jnvRootV1 .jnv-bot'); if (!bot) return null;
+        h = document.createElement('div'); h.id = 'jnvDeckHostV1';
+        bot.appendChild(h);
+        return h;
+    }
+    (function () {
+        // те же правила вида Деки Б, что в панели ([FIX-DECKB-SLIM-V1] / [FIX-DECKB-ICONS-V1]), — и для неё внутри плеера
+        var st = document.createElement('style');
+        var base = document.getElementById('jennyDeckBSlimV1');
+        st.textContent = '#jnvDeckHostV1{margin-top:8px}#jnvDeckHostV1>#deckBProgressRow{margin-bottom:5px}' +
+            // в панели кнопка «обновить список» спрятана — и здесь тоже
+            '#jnvDeckHostV1 #deckBControlsRowV216.jenny-deck-ctrl-row-v216>#btnRefreshDeckBV216.jenny-sq-btn-v216{display:none!important}' +
+            '#jnvRootV1 .jnv-bot{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 6px)}' +
+            (base ? base.textContent.split('#bottomPlayerDock').join('#jnvDeckHostV1') : '');
+        document.head.appendChild(st);
+    })();
+    function dhMoveIn() {
+        var h = dhHost(); if (!h) return;
+        DH_IDS.forEach(function (id) {
+            var e = document.getElementById(id); if (!e || e.parentNode === h) return;
+            if (!DH.moved || !DH.home.some(function (x) { return x.el === e; })) DH.home.push({ el: e, parent: e.parentNode, next: e.nextSibling });
+            h.appendChild(e);
+        });
+        DH.moved = true;
+    }
+    function dhMoveOut() {
+        // обратно в том же порядке, на прежние места
+        for (var i = DH.home.length - 1; i >= 0; i--) {
+            var x = DH.home[i];
+            try {
+                if (x.next && x.next.parentNode === x.parent) x.parent.insertBefore(x.el, x.next);
+                else if (x.parent) x.parent.appendChild(x.el);
+            } catch (e) {}
+        }
+        DH.home = []; DH.moved = false;
+    }
+    window.jnvDeckInPlayerV1 = function () { return DH.moved; };
+    setInterval(function () {
+        var want = !!(S.open && (S.rot || S.full) && !S.mini);
+        if (want) {
+            var h = document.getElementById('jnvDeckHostV1');
+            var off = DH_IDS.some(function (id) { var e = document.getElementById(id); return e && (!h || e.parentNode !== h); });
+            if (!DH.moved || off) dhMoveIn();
+        } else if (DH.moved) dhMoveOut();
+    }, 250);
+    // нажатия по Деке Б внутри плеера не дают кнопкам спрятаться посреди дела
+    ['pointerdown', 'pointermove'].forEach(function (tp) {
+        window.addEventListener(tp, function (ev) {
+            if (DH.moved && ev.target && ev.target.closest && ev.target.closest('#jnvDeckHostV1')) poke();
+        }, true);
+    });
+    // ================= END [FIX-DECKB-LANDSCAPE-V1] =================
 })();
