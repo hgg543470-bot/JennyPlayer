@@ -1739,7 +1739,9 @@
                 }
                 if (pick) setSub(pick);
                 var b = document.getElementById('jnvTrkBtnV1');
-                if (b) b.style.display = (subs.length || (j.audio || []).length > 1) ? '' : 'none';
+                // [FIX-VIDEO-NATIVE-SUBS-SHOW-V1] кнопку не прячем никогда: пользователь решил, что выбор «пропал», когда в видео
+                // была одна дорожка и не было субтитров; в списке тогда просто написано «в этом видео нет»
+                if (b) b.style.display = '';
                 trkRender();
             }).catch(function () {});
     }
@@ -1748,7 +1750,6 @@
         if (!S.open) { if (TRK.sess !== -1) { TRK.sess = -1; TRK.info = null; setSub(''); trkClose(); } return; }
         if (TRK.sess !== S.openSession) {
             TRK.sess = S.openSession; TRK.info = null; TRK.audDone = false; setSub(''); trkClose();
-            var b = document.getElementById('jnvTrkBtnV1'); if (b) b.style.display = 'none';
             trkFetch(S.openSession);
         }
         if (!TRK.audDone && S.probe && S.playUrl) {
