@@ -50,10 +50,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 12         # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 13         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 # 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
+# 13 — [FIX-CS-ONE-SEARCH-V1] описание в обычном поиске понимается так же, как «Помочь найти»; ответ без скобок,
+#      но со строками wiki: — это всё равно ответ для поиска (20.12.2026)
 # 12 — [FIX-CS-COST-V1] настоящая цена ответа ИИ по счёту OpenRouter (usage.cost), без оценок (20.12.2026)
 # 11 — [FIX-CS-JUNK-GUESS-V1] без мусорных догадок (транслит длинных фраз, случайные песни из каталогов) (20.12.2026)
 
@@ -1185,9 +1187,40 @@ def _fmt_cost(c):
     return ("%.8f" % c).rstrip("0").rstrip(".") if c else "0"
 
 
+_DESCR_WORDS = set("где когда который которая которое которые которой котором которую как про из сцена сцене серия серию "
+                   "серии эпизод эпизоде песня песню песни трек музыка музыку мелодия мелодию фильм фильме мультик "
+                   "мультфильм сериал сериале там тот та тип мужик парень девушка герой поёт поет играет звучит".split())
+
+
+def is_description(q):
+    """[FIX-CS-ONE-SEARCH-V1] запрос похож на описание своими словами («а серию где рик превратился в огурец?»),
+    а не на название — такой поиск понимаем так же, как кнопка «Помочь найти»."""
+    w = re.findall(r"[а-яёa-z0-9]+", str(q or "").lower())
+    return has_cyr(q) and len(w) >= 3 and any(x in _DESCR_WORDS for x in w)
+
+
 def llm_ask(q, log, model=None, timeout=20, total=None):
     if llm_provider() == "nano":
         return _nano_ask(q, log, timeout)
+    # [FIX-CS-ONE-SEARCH-V1] пользователь (20.12.2026): «надо объединять просто поиск с кнопкой помочь найти» — в журнале
+    # обычный поиск «а серию где рик превратился в огурец?» спросил модель по старой инструкции (несколько вариантов,
+    # без Википедии), а «Помочь найти» на тот же текст ответил точно. Описание теперь идёт тем же путём, что и кнопка;
+    # её ответ (что это и цена) уходит в окно, и кнопка сразу становится «Не то».
+    if model is None and total and is_description(q):
+        t0 = time.time()
+        try:
+            a = assist(q, [], log=log, budget=max(5.0, total), from_search=True)
+        except LookupError:
+            raise OSError("ИИ не подключён")
+        qs = [a["query"]] if a.get("query") else []
+        if log:
+            log("🤖 Модель %s за %d мс%s (как «Помочь найти»): %s → %s" % (
+                a.get("model"), int((time.time() - t0) * 1000),
+                (", цена $%s" % _fmt_cost(a["cost"])) if a.get("cost") is not None else "", a.get("what") or "", qs))
+        return {"kind": a.get("kind") or "", "queries": qs, "explain": a.get("what") or "", "model": a.get("model"),
+                "cost": a.get("cost"),
+                "assist": {"text": q, "query": a.get("query") or "", "what": a.get("what") or "", "cost": a.get("cost"),
+                           "model": a.get("model")}}
     t0 = time.time()
     cost_begin()                   # [FIX-CS-COST-V1]
     ctx = hist_context(6)          # [FIX-CS-HISTORY-V1]
@@ -1320,7 +1353,7 @@ def _free_models():
     return ids
 
 
-def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
+def _chat_with_fallback(messages, log=None, total_s=45, parse=None, strong_only=False):
     """Спросить выбранную модель; если она занята/ошиблась/молчит — сама пробует другие бесплатные
     и запоминает ту, что ответила (чтобы человеку не перебирать модели вручную)."""
     t_end = time.time() + total_s
@@ -1352,6 +1385,11 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
             errors.append("список моделей: %s" % str(e)[:80])
     elif llm_provider() == "gemini":
         cands += [m for m in ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest") if m != cur]
+    if strong_only:
+        # [FIX-CS-ONE-SEARCH-V1] понять описание слабые бесплатные (1.7b, nano…) не могут — 20.12.2026 liquid 1.7b
+        # вернула кусок памяти поиска вместо ответа, и он ушёл в поиск. Лучше без ответа, чем мусор.
+        # Модель, выбранную человеком, не выкидываем.
+        cands = [m for m in cands if m == cur or not any(w in m for w in _OR_FREE_LAST)]
     for mid in cands:
         left = t_end - time.time()
         if left < 4:
@@ -1373,7 +1411,8 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
             cur_free = (not cur) or cur.endswith(":free") or cur == "openrouter/free"
             # [FIX-ASSIST-FIND-V3] запоминаем замену, только если стояла бесплатная (её выбрал помощник); модель,
             # которую человек выбрал сам (платную), не трогаем — пользователь: «выбрал другую, а стоит прежняя»
-            if mid and mid != cur and llm_provider() != "nano" and cur_free:
+            # [FIX-CS-ONE-SEARCH-V1] слабую (1.7b, nano…) не запоминаем: иначе она встаёт первой у всех следующих поисков
+            if mid and mid != cur and llm_provider() != "nano" and cur_free and not any(w in mid for w in _OR_FREE_LAST):
                 update_settings({"llm_model": mid})
                 if log:
                     log("🤖 Ответила %s — запомнил её (была %s)" % (mid, cur or "не выбрана"))
@@ -1398,6 +1437,10 @@ def _good_query(q):
     """[FIX-CS-ASSIST-BRACKETS-V1] Строка для поиска годится, если в ней есть хотя бы 2 буквы/цифры
     (19.12.2026 слабая модель ответила «...», и ядро честно искало «...»)."""
     q = " ".join(str(q or "").replace('"', " ").split()).strip(" .,;:-—–«»")
+    # [FIX-CS-ONE-SEARCH-V1] 20.12.2026 слабая liquid 1.7b ответила «[search string]» — переписала заготовку из инструкции
+    if re.fullmatch(r"(?i)(search string|search query|query|title|название|запрос|строка для поиска|правильное название.*|"
+                    r"\.\.\.|…|answer|ответ)", q):
+        return ""
     return q if (len(re.findall(r"[^\W_]", q)) >= 2 and len(q) <= 120) else ""
 
 
@@ -1438,6 +1481,19 @@ def _assist_parse_v2(txt):
         return old
     if t.lstrip().startswith("{"):
         return None
+    # [FIX-CS-ONE-SEARCH-V1] журнал 20.12.2026: слабая бесплатная модель забыла скобки — «Rick and Morty S01 Серия, в
+    # которой Рик превращается в огурчик… wiki: … wiki2: …» — и это показалось разговором, поиск не пошёл. Строки
+    # wiki: модель пишет только в ответе для поиска, поэтому тогда первая строка (или её начало до русских слов) — запрос.
+    if re.search(r"(?im)^\s*wiki2?\s*[:：]", t):
+        lines = t.strip().splitlines()
+        first = lines[0].strip() if lines else ""
+        if first and not re.match(r"(?i)wiki", first):
+            # «Rick and Morty S01 Серия, в которой…» — запрос до первого русского слова; русская строка — целиком
+            m2 = None if has_cyr(first[:1]) else re.search(r"\s[«\"(]?[а-яё]", first, re.I)
+            head = (first[:m2.start()] if m2 else first).strip(" .,:;—-")
+            tail = first[m2.start():] if m2 else ""
+            if head and len(head.split()) <= 10 and _good_query(head):
+                return _assist_parse_v2("[%s]\n%s\n%s" % (head, tail, "\n".join(lines[1:])))
     return {"query": "", "what": " ".join(t.split())[:400], "kind": "chat"}
 
 
@@ -1453,7 +1509,9 @@ def _assist_parse(txt):
     return None
 
 
-def assist(text, rejected=None):
+def assist(text, rejected=None, log=None, budget=40, from_search=False):
+    """[FIX-CS-ONE-SEARCH-V1] from_search — вызов из обычного поиска: свой журнал и время поиска, ответ-разговор
+    не ошибка, память поиска пишет сам поиск."""
     text = " ".join(str(text or "").split())[:500]
     if not text:
         raise OSError("опишите, что ищете")
@@ -1468,25 +1526,28 @@ def assist(text, rejected=None):
     if rej:
         user += "\nОтклонено пользователем (это НЕ то):\n" + "\n".join(
             "%d) [%s] — %s" % (i + 1, r.get("query"), r.get("what") or "") for i, r in enumerate(rej))
-    log = Log(bool(_log_path()), _log_path())
+    own_log = log is None
+    if own_log:
+        log = Log(bool(_log_path()), _log_path())
     t0 = time.time()
     cost_begin()                               # [FIX-CS-COST-V1] обе просьбы к модели (ответ и сверка)
     log("🔎🤖 Помочь найти: «%s»%s — спрашиваю ИИ (память: %d запис.)…" % (
         text, (" [не то: %s]" % ", ".join(r.get("query") for r in rej)) if rej else "", ctx.count("\n") + 1 if ctx else 0))
     try:
         res, model = _chat_with_fallback([{"role": "system", "content": ASSIST_PROMPT}, {"role": "user", "content": user}],
-                                         log=log, total_s=40, parse=_assist_parse_v2)
+                                         log=log, total_s=budget, parse=_assist_parse_v2, strong_only=True)
     except Exception as e:
         cost_end()
         log("   ❌ Помочь найти: ИИ не ответил за %d с — %s" % (int(time.time() - t0), str(e)[:300]))
-        log.flush()
+        if own_log:
+            log.flush()
         raise
     res["model"] = model
     # [FIX-CS-ASSIST-WIKI-V1] 20.12.2026: Haiku плохо помнит, в какой серии что было («Homer's Odyssey» вместо
     # «Homer Defined»), а «подумай сначала» только сбивало. Английская Википедия по словам модели находит точно
     # («Simpsons episode Homer nuclear meltdown» → Homer Defined, «…space shuttle» → Deep Space Homer, 5 сезон 15 серия).
     # Поэтому: ищем по её словам, берём начало 4 статей и просим модель сверить и поправить ответ.
-    if res.get("query") and res.get("wiki") and time.time() - t0 < 25:
+    if res.get("query") and res.get("wiki") and time.time() - t0 < min(25, budget - 5):
         # два поиска сразу: дословный перевод слов пользователя (ловит неверную догадку) и слова под догадку модели
         wl = res["wiki"][:2]
         with ThreadPoolExecutor(max_workers=2) as ex:
@@ -1509,7 +1570,8 @@ def assist(text, rejected=None):
                       "серия/фильм/трек. Ответь в том же формате." % (
                           res["wiki"], "\n".join("- %s: %s" % h for h in hints))}]
             try:
-                res2, model2 = _chat_with_fallback(msgs2, log=None, total_s=max(5, 38 - (time.time() - t0)), parse=_assist_parse_v2)
+                res2, model2 = _chat_with_fallback(msgs2, log=None, total_s=max(3, min(38, budget - 2) - (time.time() - t0)), parse=_assist_parse_v2,
+                                              strong_only=True)
                 if res2 and res2.get("query"):
                     if res2["query"] != res["query"] or res2.get("what") != res.get("what"):
                         log("   📖 После сверки: [%s] → [%s]" % (res["query"], res2["query"]))
@@ -1521,6 +1583,10 @@ def assist(text, rejected=None):
     res["cost"] = cost_end()
     if res["cost"] is not None:
         log("   💲 Цена ответа ИИ (по счёту OpenRouter): $%s" % _fmt_cost(res["cost"]))
+    if from_search:
+        log("🔎🤖 Понял описание: «%s» → %s %s — %s, %d мс" % (text, ("[%s]" % res["query"]) if res.get("query") else "разговор:",
+            res.get("what") or "", res.get("model"), int((time.time() - t0) * 1000)))
+        return res
     if not res.get("query"):
         # ответ-разговор, без скобок: искать нечего — показываем текст (интерфейс выводит его вместо ошибки)
         log("🔎🤖 Помочь найти: «%s» → разговор: %s — %s, %d мс" % (text, res.get("what"), model, int((time.time() - t0) * 1000)))

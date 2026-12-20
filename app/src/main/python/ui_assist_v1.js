@@ -63,6 +63,7 @@
     function runSearch(q) {
         var inp = input();
         if (!inp) return;
+        A.ownQ = q;            // [FIX-CS-ONE-SEARCH-V1] этот поиск запустила сама кнопка — его ответ не перехватываем
         A.setting = true;
         inp.value = q;
         try { inp.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
@@ -131,6 +132,33 @@
         if (A.setting || !ev.target || ev.target.id !== 'torMagnetInpV91') return;
         if (A.last || A.err) { reset(); paint(); }
     }, true);
+
+    // [FIX-CS-ONE-SEARCH-V1] Пользователь (20.12.2026): «надо объединять просто поиск с кнопкой помочь найти».
+    // Обычный поиск по описанию ядро теперь понимает так же, как кнопка, и присылает её ответ (llm.assist).
+    // Показываем его здесь, как после «Помочь найти»: что это за серия/фильм, цена — и кнопка сразу «Не то».
+    function takeSearchAnswer(q, d) {
+        var a = d && d.llm && d.llm.assist;
+        if (!a || A.busy) return;
+        if (A.ownQ && q === A.ownQ) return;
+        A.ownQ = '';
+        A.orig = a.text || q; A.rejected = []; A.err = '';
+        if (a.query) { A.last = { query: a.query, what: a.what || '', cost: a.cost }; A.note = ''; }
+        else { A.last = null; A.note = a.what ? '💬 ' + a.what : ''; }
+        paint();
+    }
+    try {
+        var _fetch = window.fetch;
+        window.fetch = function(url, opt) {
+            var p = _fetch.apply(this, arguments);
+            try {
+                if (String(url).indexOf('/api/torrent/search') !== -1 && opt && opt.body) {
+                    var q = String((JSON.parse(opt.body) || {}).query || '').trim();
+                    p.then(function(r) { return r.clone().json(); }).then(function(d) { takeSearchAnswer(q, d); }).catch(function() {});
+                }
+            } catch (e) {}
+            return p;
+        };
+    } catch (e) {}
 
     setInterval(bar, 1200);
     setTimeout(bar, 800);
