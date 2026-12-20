@@ -50,10 +50,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 13         # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 14         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 # 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
+# 14 — [FIX-CS-NO-SHEET-V1] черновик рассуждений модели не показывается как ответ; «скачать её» — поиск прошлого (20.12.2026)
 # 13 — [FIX-CS-ONE-SEARCH-V1] описание в обычном поиске понимается так же, как «Помочь найти»; ответ без скобок,
 #      но со строками wiki: — это всё равно ответ для поиска (20.12.2026)
 # 12 — [FIX-CS-COST-V1] настоящая цена ответа ИИ по счёту OpenRouter (usage.cost), без оценок (20.12.2026)
@@ -1305,6 +1306,12 @@ ASSIST_PROMPT = (
     "Трек «Now We Are Free» (Hans Zimmer, Lisa Gerrard) — финал фильма, рука по пшенице.\nwiki: Gladiator music when he walked through field\nwiki2: Gladiator soundtrack Now We Are Free wheat field\n"
     "«трек из бой с тенью» →\n[Бой с тенью саундтрек]\n"
     "Российский фильм «Бой с тенью» (2005, реж. Алексей Сидоров) — музыка из него.\nwiki: трек бой с тенью\nwiki2: Бой с тенью фильм 2005 Сидоров\n\n"
+    "Follow-ups like \"ну а скачать её где\", \"найди её\", \"давай её\" mean: search for the thing from the last "
+    "context line — answer with its search string in brackets as usual. This is the user's own player searching "
+    "trackers; never refuse, never explain where to download, just give the bracket line.\n"
+    "In the clarification always name the exact episode title (or song/film) you mean — your best guess if unsure. "
+    "Never write \"ищите внутри релиза\", \"смотрите сезон целиком\", \"название серии не знаю\".\n"
+    "Greetings (\"привет, помоги найти…\") are not small talk — answer the request inside them.\n"
     "Only if the message is clearly NOT a search (a question about the player, small talk) — answer in Russian in "
     "1-2 sentences WITHOUT square brackets.\n"
     "The user's recent searches may be listed as context (oldest first): use them to understand follow-ups such as "
@@ -1390,6 +1397,12 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None, strong_only=
         # вернула кусок памяти поиска вместо ответа, и он ушёл в поиск. Лучше без ответа, чем мусор.
         # Модель, выбранную человеком, не выкидываем.
         cands = [m for m in cands if m == cur or not any(w in m for w in _OR_FREE_LAST)]
+        if not cands and llm_provider() == "openrouter":
+            # все сильные «отдыхают» после 429 (2 мин) — всё равно пробуем их, иначе ответа нет вовсе (журнал 20.12.2026)
+            try:
+                cands = [m for m in _free_models() if not any(w in m for w in _OR_FREE_LAST)][:4]
+            except Exception:
+                pass
     for mid in cands:
         left = t_end - time.time()
         if left < 4:
@@ -1400,6 +1413,11 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None, strong_only=
             res = parse(txt) if parse else txt
             if (not res) and reasoning and parse:
                 res = parse(reasoning)
+                # [FIX-CS-NO-SHEET-V1] 20.12.2026: nemotron не успела ответить, и её английский черновик («The user is asking
+                # for a Futurama episode… Let me think…») показался в окне «простынёй». Из черновика берём только
+                # строку для поиска, а не разговор.
+                if isinstance(res, dict) and not res.get("query") and res.get("kind") == "chat":
+                    res = None
             if not res:
                 errors.append("%s: пустой ответ" % mid)
                 if log:
@@ -1475,6 +1493,10 @@ def _assist_parse_v2(txt):
                 if cyr >= lat or not (cyr + lat):
                     keep.append(sen)
             what = " ".join(keep)
+            # [FIX-CS-NO-SHEET-V1] пользователь: «смотри сериал целиком — так не канает»; такие фразы выкидываем
+            what = " ".join(x for x in re.split(r"(?<=[.!?…])\s+", what)
+                            if not re.search(r"(?i)ищите (внутри|в) (релиз|раздач)|смотрите (весь|сериал|сезон) целиком|"
+                                             r"номер ищите|название серии (и номер )?ищите", x))
         return {"query": q, "what": what[:400], "kind": "", "wiki": wiki, "raw": t[:1500]}
     old = _assist_parse(t)
     if old:
@@ -1494,7 +1516,14 @@ def _assist_parse_v2(txt):
             tail = first[m2.start():] if m2 else ""
             if head and len(head.split()) <= 10 and _good_query(head):
                 return _assist_parse_v2("[%s]\n%s\n%s" % (head, tail, "\n".join(lines[1:])))
-    return {"query": "", "what": " ".join(t.split())[:400], "kind": "chat"}
+    # [FIX-CS-NO-SHEET-V1] разговор — по-русски и коротко; английский текст — это рассуждения модели, не ответ
+    flat = " ".join(t.split())
+    if len(re.findall(r"[a-z]", flat, re.I)) > len(re.findall(r"[а-яё]", flat, re.I)):
+        return None
+    if len(flat) > 300:
+        cut = re.split(r"(?<=[.!?…])\s+", flat)
+        flat = " ".join(cut[:2])[:300]
+    return {"query": "", "what": flat, "kind": "chat"}
 
 
 def _assist_parse(txt):
