@@ -22252,3 +22252,162 @@ def _stop_and_clean_stream_data_v143(h: str, file_idx=None) -> dict:
         pass
     return {"status": "ok", "cleaned_mb": freed_mb, "dropped_torrent": False, "kept_completed": True}
 # ================= END [FIX-TOR-KEEP-DONE-V1] =================
+
+
+# ================= [FIX-VIDEO-NATIVE-SUBS-V1] Дорожки и субтитры родного видеоплеера =================
+# 20.12.2026, пользователь: «добавь субтитры и выбор дорожки над видео».
+# /api/video/native_tracks_v1?src=…  — звуковые дорожки (язык + название) и субтитры: встроенные в файл
+#   (текстовые: srt/ass/mov_text/webvtt; картинками — pgs/dvd — телефон не нарисует, помечаем ok=false)
+#   и отдельные файлы рядом с видео: «имя_видео*.srt/.ass/.ssa/.vtt».
+# /api/video/native_sub_v1?src=…&id=e0|x:<файл> — субтитры в WebVTT (их понимает <track> телефона).
+#   Старые русские .srt часто в кодировке Windows-1251 — распознаём и перекодируем.
+_JNV_TEXT_SUBS_V1 = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
+
+
+def _jnv_tracks_parse_v1(text):
+    audio, subs = [], []
+    a_idx = s_idx = 0
+    cur = None
+    for line in text.splitlines():
+        ms = re.search(r"Stream #\d+:\d+(?:\[[^\]]*\])?(?:\(([a-zA-Z]+)\))?: (Video|Audio|Subtitle): ([a-zA-Z0-9_]+)", line)
+        if ms:
+            lang, kind, codec = (ms.group(1) or ""), ms.group(2), ms.group(3).lower()
+            cur = None
+            if kind == "Audio":
+                ch = ""
+                mc = re.search(r"(\d+(?:\.\d+)?) channels|, (mono|stereo|5\.1|7\.1)", line)
+                if mc:
+                    ch = mc.group(1) or mc.group(2) or ""
+                cur = {"idx": a_idx, "codec": codec, "lang": lang, "title": "", "ch": ch,
+                       "default": "(default)" in line, "ok": codec in _JNV_ACODECS_OK_V1}
+                audio.append(cur)
+                a_idx += 1
+            elif kind == "Subtitle":
+                cur = {"id": "e%d" % s_idx, "kind": "emb", "idx": s_idx, "codec": codec, "lang": lang, "title": "",
+                       "default": "(default)" in line, "forced": "(forced)" in line, "ok": codec in _JNV_TEXT_SUBS_V1}
+                subs.append(cur)
+                s_idx += 1
+            continue
+        mt = re.match(r"\s+title\s*:\s*(.+)$", line)
+        if mt and cur is not None and not cur.get("title"):
+            cur["title"] = mt.group(1).strip()[:60]
+    return audio, subs
+
+
+def _jnv_ext_subs_v1(path):
+    out = []
+    try:
+        d, base = os.path.split(path)
+        stem = os.path.splitext(base)[0].lower()
+        for fn in sorted(os.listdir(d)):
+            low = fn.lower()
+            if not low.endswith((".srt", ".ass", ".ssa", ".vtt")):
+                continue
+            if not low.startswith(stem):
+                continue
+            mid = os.path.splitext(fn)[0][len(stem):].strip(" ._-")
+            out.append({"id": "x:" + fn, "kind": "ext", "name": fn, "lang": mid[:12], "title": mid or "файл", "ok": True})
+    except Exception:
+        pass
+    return out
+
+
+def api_video_native_tracks_v1():
+    response.content_type = 'application/json; charset=utf-8'
+    src = (request.query.get('src') or '').strip()
+    path = _resolve_rev_src_input_v223(src, 0.0) if src else ""
+    if not path:
+        return json.dumps({"status": "error", "error": "файл не найден"}, ensure_ascii=False)
+    try:
+        pr = subprocess.run([find_ffmpeg_binary(), "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        audio, subs = _jnv_tracks_parse_v1(pr.stderr.decode("utf-8", errors="replace"))
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+    if os.path.isfile(path):
+        subs += _jnv_ext_subs_v1(path)
+    return json.dumps({"status": "ok", "audio": audio, "subs": subs}, ensure_ascii=False)
+
+
+def _jnv_decode_text_v1(raw):
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    for enc in ("utf-8", "cp1251", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _jnv_srt_to_vtt_v1(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"(\d{2}:\d{2}:\d{2}),(\d{3})", r"\1.\2", text)
+    text = re.sub(r"(?m)^(\d{1,2}:\d{2}),(\d{3})", r"\1.\2", text)
+    return "WEBVTT\n\n" + text.strip() + "\n"
+
+
+def api_video_native_sub_v1():
+    src = (request.query.get('src') or '').strip()
+    sid = (request.query.get('id') or '').strip()
+    path = _resolve_rev_src_input_v223(src, 0.0) if src else ""
+    response.set_header('Access-Control-Allow-Origin', '*')
+    if not path or not sid:
+        response.status = 404
+        return "нет файла"
+    key = hashlib.sha1((path + "|" + sid + "|sub1").encode("utf-8")).hexdigest()[:16]
+    cache = os.path.join(_jnv_cache_dir_v1(), key + ".vtt")
+    response.content_type = 'text/vtt; charset=utf-8'
+    try:
+        if os.path.isfile(cache) and os.path.getmtime(cache) >= os.path.getmtime(path):
+            with open(cache, "r", encoding="utf-8") as f:
+                return f.read()
+    except Exception:
+        pass
+    ff = find_ffmpeg_binary()
+    vtt = ""
+    try:
+        if sid.startswith("x:"):
+            fn = os.path.basename(sid[2:])
+            sp = os.path.join(os.path.dirname(path), fn)
+            if not os.path.isfile(sp):
+                response.status = 404
+                return "нет файла субтитров"
+            with open(sp, "rb") as f:
+                txt = _jnv_decode_text_v1(f.read())
+            low = fn.lower()
+            if low.endswith(".vtt"):
+                vtt = txt if txt.lstrip().startswith("WEBVTT") else "WEBVTT\n\n" + txt
+            elif low.endswith(".srt"):
+                vtt = _jnv_srt_to_vtt_v1(txt)
+            else:
+                tmp_in = os.path.join(_jnv_cache_dir_v1(), key + os.path.splitext(low)[1])
+                with open(tmp_in, "w", encoding="utf-8") as f:
+                    f.write(txt)
+                pr = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-i", tmp_in, "-f", "webvtt", "-"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                vtt = pr.stdout.decode("utf-8", errors="replace")
+                try:
+                    os.remove(tmp_in)
+                except Exception:
+                    pass
+        elif re.fullmatch(r"e\d{1,3}", sid):
+            pr = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-i", path, "-map", "0:s:" + sid[1:], "-f", "webvtt", "-"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+            vtt = pr.stdout.decode("utf-8", errors="replace")
+    except Exception as e:
+        response.status = 500
+        return "ошибка: " + str(e)
+    if not vtt.strip().startswith("WEBVTT"):
+        response.status = 415
+        return "эти субтитры не текстовые"
+    try:
+        with open(cache, "w", encoding="utf-8") as f:
+            f.write(vtt)
+    except Exception:
+        pass
+    return vtt
+
+
+_override_bottle_route_v212('/api/video/native_tracks_v1', 'GET', api_video_native_tracks_v1)
+_override_bottle_route_v212('/api/video/native_sub_v1', 'GET', api_video_native_sub_v1)
+# ================= END [FIX-VIDEO-NATIVE-SUBS-V1] =================

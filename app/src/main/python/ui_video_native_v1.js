@@ -125,6 +125,7 @@
             '<option value="off">⚡ Дорисовка: выкл</option><option value="auto">⚡ Авто</option>' +
             '<option value="120">⚡ 120 всегда</option><option value="x2">⚡ Удвоение</option></select>' +
             '      <button class="jnv-b" data-a="mixvol">🔊</button><button class="jnv-b" data-a="mixeq">🎚</button>' + // [FIX-VIDEO-NATIVE-MIX-V1]
+            '      <button class="jnv-b" data-a="trk" id="jnvTrkBtnV1">💬</button>' + // [FIX-VIDEO-NATIVE-SUBS-V1] дорожки и субтитры
             '      <button class="jnv-b" data-a="speed" id="jnvSpdV1">1×</button>' +
             '      <button class="jnv-b" data-a="rev" id="jnvRevBtnV1">⏪ REV</button>' +
             '    </div>' +
@@ -310,6 +311,7 @@
         if (a === 'fg120') { if (window.jnvToggle120V1) window.jnvToggle120V1(); return; }
         if (a === 'audroute') { if (window.jnvToggleAudioRouteV1) window.jnvToggleAudioRouteV1(); document.getElementById('jnvPopV1').classList.remove('on'); return toggleMenu(); }
         if (a.indexOf('aud:') === 0) return pickAudio(parseInt(a.slice(4), 10) || 0);
+        if (a === 'trk') { if (window.jnvTrkToggleV1) window.jnvTrkToggleV1(); return; } // [FIX-VIDEO-NATIVE-SUBS-V1]
     }
 
     function toggleMenu() {
@@ -1439,7 +1441,8 @@
         var r = root(); if (!r) return null;
         m = document.createElement('div'); m.id = 'jnvMixV1';
         m.innerHTML = '<div class="row"></div>';
-        r.appendChild(m);
+        // [FIX-VIDEO-NATIVE-SUBS-V1] кладём в отдельный слой поверх кнопок, который поворачивается вместе с картинкой
+        (window.jnvOverlayLayerV1 ? window.jnvOverlayLayerV1() : r).appendChild(m);
         m.addEventListener('pointerdown', function (ev) { if (ev.target === m || ev.target.classList.contains('row')) { ev.stopPropagation(); mixClose(); } });
         m.addEventListener('pointerup', function (ev) { ev.stopPropagation(); });
         m.addEventListener('click', function (ev) { ev.stopPropagation(); });
@@ -1455,6 +1458,8 @@
         var el = document.createElement('div'); el.className = 'sl';
         el.innerHTML = '<div class="vl"></div><div class="tr"></div>' + (o.center ? '<div class="mid"></div>' : '') + '<div class="fi"></div><div class="kn"></div><div class="lb">' + o.label + '</div>';
         function geom() { var r = el.getBoundingClientRect(); return { top: r.top + 22, h: Math.max(10, r.height - 44) }; }
+        // [FIX-VIDEO-NATIVE-SUBS-V1] в повёрнутом виде «вверх» у ползунка — это вправо на экране
+        function geomRot() { var r = el.getBoundingClientRect(); return { left: r.left + 22, w: Math.max(10, r.width - 44) }; }
         function paint(v) {
             var g = geom(), r = el.getBoundingClientRect(), f = (v - o.min) / (o.max - o.min);
             var y = 22 + (1 - f) * g.h;
@@ -1465,14 +1470,16 @@
             if (o.center) el.querySelector('.mid').style.top = (base - 1) + 'px';
             el.querySelector('.vl').textContent = o.fmt(v);
         }
-        function fromY(cy) {
-            var g = geom(), f = 1 - (cy - g.top) / g.h; f = Math.max(0, Math.min(1, f));
+        function fromY(cy, cx) {
+            var g = geom(), f = 1 - (cy - g.top) / g.h;
+            if (S.rot) { var gr = geomRot(); f = (cx - gr.left) / gr.w; }
+            f = Math.max(0, Math.min(1, f));
             var v = o.min + f * (o.max - o.min);
             return Math.round(v / (o.step || 1)) * (o.step || 1);
         }
         var cur = o.val, drag = false;
-        el.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); drag = true; try { el.setPointerCapture(ev.pointerId); } catch (e) {} cur = fromY(ev.clientY); o.onSet(cur); paint(cur); mixArm(); });
-        el.addEventListener('pointermove', function (ev) { if (!drag) return; ev.stopPropagation(); var v = fromY(ev.clientY); if (v !== cur) { cur = v; o.onSet(cur); paint(cur); } mixArm(); });
+        el.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); drag = true; try { el.setPointerCapture(ev.pointerId); } catch (e) {} cur = fromY(ev.clientY, ev.clientX); o.onSet(cur); paint(cur); mixArm(); });
+        el.addEventListener('pointermove', function (ev) { if (!drag) return; ev.stopPropagation(); var v = fromY(ev.clientY, ev.clientX); if (v !== cur) { cur = v; o.onSet(cur); paint(cur); } mixArm(); });
         el.addEventListener('pointerup', function (ev) { ev.stopPropagation(); drag = false; });
         el.addEventListener('pointercancel', function () { drag = false; });
         el._paint = function () { paint(cur); };
@@ -1511,4 +1518,243 @@
     };
     setInterval(function () { if (!S.open && MIX.mode) mixClose(); }, 500);
     // ================= END [FIX-VIDEO-NATIVE-MIX-V1] =================
+    // ================= [FIX-VIDEO-NATIVE-SUBS-V1] Субтитры и выбор звуковой дорожки поверх видео =================
+    // 20.12.2026, пользователь: «ещё добавь субтитры и выбор дорожки над видео».
+    // Список дорожек берём у сервера (/api/video/native_tracks_v1): звук с языком и названием, субтитры встроенные
+    // и файлы рядом с видео (.srt/.ass/.vtt). Выбранные субтитры сервер отдаёт как WEBVTT, а рисуем их сами
+    // по текущему времени — так текст виден и поверх дорисовки кадров (холст закрывает <video>), и при реверсе.
+    // Выбор запоминается для каждого файла; язык субтитров — ещё и для следующих файлов.
+    (function () {
+        var st = document.createElement('style');
+        st.textContent = [
+            '#jnvOvV1{position:absolute;inset:0;z-index:5;pointer-events:none}',
+            '#jnvRootV1.rot #jnvOvV1{inset:auto;width:100vh;height:100vw;top:50%;left:50%;transform:translate(-50%,-50%) rotate(90deg)}',
+            '#jnvOvV1>#jnvTrkV1,#jnvOvV1>#jnvMixV1{pointer-events:auto}',
+            '#jnvTrkV1{position:absolute;inset:0;display:none;z-index:6}',
+            '#jnvTrkV1.on{display:flex;justify-content:center;align-items:center;gap:6vw}',
+            '#jnvRootV1.trkon .jnv-mid{opacity:0;pointer-events:none}',
+            '#jnvTrkV1 .col{max-height:70%;overflow:auto;display:flex;flex-direction:column;gap:2px;min-width:120px;max-width:44%}',
+            '#jnvTrkV1 .hd{font-size:11px;font-weight:800;color:#aaa;text-shadow:0 0 3px #000,0 0 6px #000;padding:0 10px 4px;letter-spacing:.5px}',
+            '#jnvTrkV1 .it{font-size:14px;font-weight:700;color:#fff;text-shadow:0 0 3px #000,0 0 6px #000,0 0 10px #000;padding:9px 10px;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '#jnvTrkV1 .it.on{color:#58a6ff}',
+            '#jnvTrkV1 .it.on::before{content:"● "}',
+            '#jnvTrkV1 .it.dim{opacity:.55}',
+            '#jnvTrkV1 .it:active{background:rgba(255,255,255,.12)}',
+            '#jnvSubV1{position:absolute;left:4%;right:4%;bottom:12%;z-index:4;text-align:center;pointer-events:none;transition:bottom .2s}',
+            '#jnvSubV1 span{display:inline;font-size:clamp(15px,4.2vmin,30px);font-weight:700;line-height:1.35;color:#fff;-webkit-box-decoration-break:clone;box-decoration-break:clone;' +
+                'background:rgba(0,0,0,.35);padding:1px 8px;border-radius:5px;text-shadow:0 0 2px #000,0 0 4px #000,1px 1px 2px #000;white-space:pre-line}',
+            '#jnvTrkBtnV1.on{color:#58a6ff}'
+        ].join('');
+        document.head.appendChild(st);
+    })();
+    // слой для субтитров и прозрачных панелей: над кнопками, не гаснет вместе с ними, поворачивается как они
+    function ovLayer() {
+        var o = document.getElementById('jnvOvV1');
+        if (o) return o;
+        var r = root();
+        o = document.createElement('div'); o.id = 'jnvOvV1';
+        r.appendChild(o);
+        return o;
+    }
+    window.jnvOverlayLayerV1 = ovLayer;
+    var TRK = { sess: -1, info: null, sub: '', cues: [], loading: '', lastText: null };
+    var SUBSEL_KEY = 'jnvSubSelV1:', AUDSEL_KEY = 'jnvAudSelV1:', SUBLANG_KEY = 'jnvSubLangV1';
+    function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+    function escH(t) { return String(t || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+    var LANGS = { rus: 'Русский', ru: 'Русский', eng: 'English', en: 'English', ukr: 'Українська', uk: 'Українська', jpn: '日本語', ja: '日本語',
+        ger: 'Deutsch', deu: 'Deutsch', de: 'Deutsch', fre: 'Français', fra: 'Français', fr: 'Français', spa: 'Español', es: 'Español',
+        ita: 'Italiano', it: 'Italiano', chi: '中文', zho: '中文', kor: '한국어', und: '' };
+    function langName(l) { l = String(l || '').toLowerCase(); return (l in LANGS) ? LANGS[l] : l; }
+    function trkLabel(t, n) {
+        var parts = [];
+        var ln = langName(t.lang);
+        if (t.title && t.title !== t.lang) parts.push(t.title);
+        if (ln && (!t.title || t.title.toLowerCase().indexOf(ln.toLowerCase()) < 0)) parts.push(ln);
+        if (!parts.length) parts.push(t.name || ('Дорожка ' + n));
+        return parts.join(' · ');
+    }
+    function subEl() {
+        var e = document.getElementById('jnvSubV1');
+        if (e) return e;
+        var r = root(); if (!r) return null;
+        e = document.createElement('div'); e.id = 'jnvSubV1'; ovLayer().appendChild(e);
+        return e;
+    }
+    function trkEl() {
+        var m = document.getElementById('jnvTrkV1');
+        if (m) return m;
+        var r = root(); if (!r) return null;
+        m = document.createElement('div'); m.id = 'jnvTrkV1';
+        ovLayer().appendChild(m);
+        m.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); });
+        m.addEventListener('pointerup', function (ev) { ev.stopPropagation(); });
+        m.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            var it = ev.target.closest ? ev.target.closest('.it') : null;
+            if (!it) { trkClose(); return; }
+            var k = it.getAttribute('data-k'), v = it.getAttribute('data-v');
+            if (k === 'a') {
+                var i = parseInt(v, 10) || 0;
+                lsSet(AUDSEL_KEY + S.src, String(i));
+                pickAudio(i);
+            } else {
+                lsSet(SUBSEL_KEY + S.src, v || '-');
+                var t = null; ((TRK.info && TRK.info.subs) || []).forEach(function (x) { if (x.id === v) t = x; });
+                lsSet(SUBLANG_KEY, v ? ((t && t.lang) || null) : '-');
+                setSub(v);
+            }
+            trkRender();
+            setTimeout(trkClose, 350);
+        });
+        return m;
+    }
+    function trkClose() { var m = document.getElementById('jnvTrkV1'); if (m) m.classList.remove('on'); var r = root(); if (r) r.classList.remove('trkon'); }
+    function trkRender() {
+        var m = trkEl(); if (!m) return;
+        var inf = TRK.info || {};
+        var au = inf.audio || ((S.probe && S.probe.audio) || []);
+        var su = inf.subs || [];
+        var h = '';
+        if (au.length) {
+            h += '<div class="col"><div class="hd">🔊 ЗВУК</div>';
+            au.forEach(function (t, i) {
+                h += '<div class="it' + (i === S.aidx ? ' on' : '') + '" data-k="a" data-v="' + i + '">' + escH(trkLabel(t, i + 1)) + '</div>';
+            });
+            h += '</div>';
+        }
+        h += '<div class="col"><div class="hd">💬 СУБТИТРЫ</div>';
+        h += '<div class="it' + (!TRK.sub ? ' on' : '') + '" data-k="s" data-v="">Выкл</div>';
+        su.forEach(function (t, i) {
+            h += '<div class="it' + (TRK.sub === t.id ? ' on' : '') + (t.ok === false ? ' dim' : '') + '" data-k="s" data-v="' + escH(t.id) + '">' +
+                escH(trkLabel(t, i + 1)) + (t.kind === 'ext' ? ' <small style="opacity:.6">файл</small>' : '') +
+                (TRK.loading === t.id ? ' ⏳' : '') + '</div>';
+        });
+        if (!su.length) h += '<div class="it dim" style="font-size:12px">' + (TRK.info ? 'в этом видео нет' : 'ищу…') + '</div>';
+        h += '</div>';
+        m.innerHTML = h;
+    }
+    window.jnvTrkToggleV1 = function () {
+        if (!S.open) return;
+        var m = trkEl(); if (!m) return;
+        if (m.classList.contains('on')) { trkClose(); return; }
+        try { if (MIX.mode) mixClose(); } catch (e) {}
+        trkRender();
+        m.classList.add('on'); root().classList.add('trkon');
+        poke();
+        if (!TRK.info) trkFetch(S.openSession);
+    };
+    // --- разбор WEBVTT
+    function vttTime(s) {
+        var p = s.trim().split(':'), sec = 0;
+        for (var i = 0; i < p.length; i++) sec = sec * 60 + parseFloat(p[i].replace(',', '.'));
+        return sec;
+    }
+    function parseVtt(text) {
+        var out = [];
+        var blocks = String(text || '').replace(/\r/g, '').split(/\n\s*\n/);
+        blocks.forEach(function (b) {
+            var lines = b.split('\n');
+            for (var i = 0; i < lines.length; i++) {
+                var mm = lines[i].match(/^\s*([\d:.,]+)\s*-->\s*([\d:.,]+)/);
+                if (!mm) continue;
+                var txt = lines.slice(i + 1).join('\n')
+                    .replace(/\{\\[^}]*\}/g, '').replace(/\\N/gi, '\n')
+                    .replace(/<\/?(i|b|u|c|v|ruby|rt|lang|font)[^>]*>/gi, '').replace(/<\d+:[\d:.]+>/g, '')
+                    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').trim();
+                if (txt) out.push({ a: vttTime(mm[1]), b: vttTime(mm[2]), t: txt });
+                break;
+            }
+        });
+        out.sort(function (x, y) { return x.a - y.a; });
+        return out;
+    }
+    function setSub(id) {
+        TRK.sub = id || ''; TRK.cues = []; TRK.lastText = null;
+        var e = subEl(); if (e) e.innerHTML = '';
+        var b = document.getElementById('jnvTrkBtnV1'); if (b) b.classList.toggle('on', !!TRK.sub);
+        if (!TRK.sub) return;
+        var sess = S.openSession, want = TRK.sub;
+        TRK.loading = want;
+        fetch('/api/video/native_sub_v1?src=' + encodeURIComponent(S.src) + '&id=' + encodeURIComponent(want))
+            .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+            .then(function (txt) {
+                if (sess !== S.openSession || TRK.sub !== want) return;
+                TRK.loading = ''; TRK.cues = parseVtt(txt);
+                if (!TRK.cues.length) msg('💬 В этих субтитрах нет текста (возможно, они картинками — такие пока не показываю).', false), setTimeout(function () { msg(''); }, 3500);
+                trkRender();
+            })
+            .catch(function (code) {
+                if (sess !== S.openSession || TRK.sub !== want) return;
+                TRK.loading = '';
+                msg(code === 415 ? '💬 Эти субтитры картинками — такие пока не показываю.' : '💬 Не получилось загрузить субтитры.');
+                setTimeout(function () { msg(''); }, 3500);
+                trkRender();
+            });
+    }
+    function subTick() {
+        var e = document.getElementById('jnvSubV1');
+        if (!S.open || !TRK.sub || !TRK.cues.length) { if (e && TRK.lastText) { e.innerHTML = ''; TRK.lastText = null; } return; }
+        var t = curTime(), txt = [];
+        for (var i = 0; i < TRK.cues.length; i++) { var c = TRK.cues[i]; if (c.a > t) break; if (t < c.b) txt.push(c.t); }
+        var s = txt.join('\n');
+        if (s === TRK.lastText) return;
+        TRK.lastText = s;
+        e = subEl(); if (!e) return;
+        e.innerHTML = s ? '<span>' + escH(s) + '</span>' : '';
+    }
+    // текст держим у нижнего края самой картинки (а не экрана) и поднимаем, когда видны кнопки
+    function subPlace() {
+        var e = document.getElementById('jnvSubV1'), r = root(), v = vid(), sg = document.getElementById('jnvOvV1');
+        if (!e || !r || !sg || !S.open) return;
+        var W0 = sg.offsetWidth, H0 = sg.offsetHeight; // размеры картинки до поворота — в них и считаем
+        var vw = v.videoWidth || 16, vh = v.videoHeight || 9, ph = H0;
+        if (S.fit === 'contain') ph = Math.min(H0, W0 * vh / vw);
+        var band = (H0 - ph) / 2;
+        var idle = r.classList.contains('idle');
+        var b = Math.max(band + ph * 0.05, H0 * (idle ? 0.05 : 0.2));
+        b = Math.min(b, H0 * 0.7);
+        var want = Math.round(b) + 'px';
+        if (e.style.bottom !== want) e.style.bottom = want;
+    }
+    setInterval(subPlace, 300);
+    setInterval(subTick, 100);
+    function trkFetch(sess) {
+        fetch('/api/video/native_tracks_v1?src=' + encodeURIComponent(S.src) + '&t=' + Date.now())
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (sess !== S.openSession || !j || j.status !== 'ok') return;
+                TRK.info = j;
+                // выбор субтитров: сохранённый для файла → тот же язык, что выбирали раньше → выкл
+                var saved = lsGet(SUBSEL_KEY + S.src), pick = '';
+                var subs = j.subs || [];
+                if (saved && saved !== '-') { subs.forEach(function (x) { if (x.id === saved) pick = x.id; }); }
+                else if (!saved) {
+                    var lang = lsGet(SUBLANG_KEY);
+                    if (lang && lang !== '-') subs.forEach(function (x) { if (!pick && x.ok && x.lang === lang) pick = x.id; });
+                    if (!pick && lang !== '-') subs.forEach(function (x) { if (!pick && x.ok && x.forced) pick = x.id; });
+                }
+                if (pick) setSub(pick);
+                var b = document.getElementById('jnvTrkBtnV1');
+                if (b) b.style.display = (subs.length || (j.audio || []).length > 1) ? '' : 'none';
+                trkRender();
+            }).catch(function () {});
+    }
+    // при каждом открытии видео: сбросить, подтянуть дорожки, вернуть выбранный звук, когда пришёл probe
+    setInterval(function () {
+        if (!S.open) { if (TRK.sess !== -1) { TRK.sess = -1; TRK.info = null; setSub(''); trkClose(); } return; }
+        if (TRK.sess !== S.openSession) {
+            TRK.sess = S.openSession; TRK.info = null; TRK.audDone = false; setSub(''); trkClose();
+            var b = document.getElementById('jnvTrkBtnV1'); if (b) b.style.display = 'none';
+            trkFetch(S.openSession);
+        }
+        if (!TRK.audDone && S.probe && S.playUrl) {
+            TRK.audDone = true;
+            var ai = parseInt(lsGet(AUDSEL_KEY + S.src) || '0', 10) || 0;
+            if (ai > 0 && S.probe.audio && S.probe.audio[ai]) pickAudio(ai);
+        }
+    }, 250);
+    // старая кнопка «🔊 1» в нижнем ряду теперь тоже открывает этот список
+    nextAudio = function () { window.jnvTrkToggleV1(); };
+    // ================= END [FIX-VIDEO-NATIVE-SUBS-V1] =================
 })();
