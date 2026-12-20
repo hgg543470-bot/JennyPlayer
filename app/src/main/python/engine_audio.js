@@ -843,10 +843,13 @@ window.jennySoftApplyAutoGainV437 = function(buf, rampSec) {
  *      цепь пересобиралась заново;
  *   2) сам регулятор громкости ставился на новое значение мгновенно — у волны получалась «ступенька».
  * Теперь регулятор доводится до нового значения плавно (по умолчанию за 40 мс), цепь не трогается. */
-window.jennyRampGainV441 = function(param, target, sec) {
+window.jennyRampGainV441 = function(param, target, sec, ownCtx) {
     try {
         if (!param) return false;
-        var ctx = window.audioCtx;
+        // [FIX-DECKB-VOL-CLOCK-V1] 20.12.2026, пользователь: «громкость реагирует очень странно — меняется не сразу,
+        // секунд через 20». У Деки Б свой звуковой движок (videoDeckV131.ctx) со своими часами, а наплыв ставился по
+        // часам Деки А (window.audioCtx) — то есть на «через разницу часов» в будущем Деки Б. Теперь — часы владельца.
+        var ctx = ownCtx || window.audioCtx;
         target = Number(target);
         if (!isFinite(target)) return false;
         if (!ctx || ctx.state !== 'running' || typeof param.linearRampToValueAtTime !== 'function') { param.value = target; return true; }

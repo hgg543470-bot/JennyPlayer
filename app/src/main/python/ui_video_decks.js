@@ -3929,11 +3929,11 @@
             // [FIX-VOLUME-NO-CLICK-V441] громкость видео-деки тоже меняется плавно (было: .gain.value = …)
             var rampV441 = window.jennyRampGainV441;
             if (vd.gainNode && vd.gainNode.gain) {
-                if (typeof rampV441 === 'function') rampV441(vd.gainNode.gain, gainVal, 0.04);
+                if (typeof rampV441 === 'function') rampV441(vd.gainNode.gain, gainVal, 0.04, vd.ctx); // [FIX-DECKB-VOL-CLOCK-V1] часы Деки Б
                 else vd.gainNode.gain.value = gainVal;
             }
             if (vd.directBypassGain && vd.directBypassGain.gain) {
-                if (typeof rampV441 === 'function') rampV441(vd.directBypassGain.gain, st.dspBypass ? gainVal : 0.0, 0.04);
+                if (typeof rampV441 === 'function') rampV441(vd.directBypassGain.gain, st.dspBypass ? gainVal : 0.0, 0.04, vd.ctx); // [FIX-DECKB-VOL-CLOCK-V1]
                 else vd.directBypassGain.gain.value = st.dspBypass ? gainVal : 0.0;
             }
             if (vd.htmlGain && vd.htmlGain.gain && st.videoStreamModeV217 !== 'v_only') {
@@ -8445,3 +8445,23 @@
 })();
 /* ================= END [FIX-YOUTUBE-COMPLETE-V252] ================= */
 
+
+// ================= [FIX-DECKB-SLIM-V1] Дека Б потоньше =================
+// 20.12.2026, пользователь: «поправь визуал Деки Б: уменьши полоску вдвое по высоте, удали средний таймер визуально,
+// но вообще в коде пусть будет; боковые островки так же вдвое уменьши». Было 48 px, стало 24 px.
+// Средний таймер (#durationTimeDeckB — длина видео) только спрятан: код его по-прежнему обновляет.
+// Название и значок замка 🔒 скорости встают в одну строку, чтобы поместиться в тонкую полосу.
+(function () {
+    var st = document.createElement('style');
+    st.id = 'jennyDeckBSlimV1';
+    st.textContent = [
+        '#bottomPlayerDock #deckBProgressRow{height:24px!important;min-height:0!important}',
+        '#bottomPlayerDock #leftTimeBlockDeckB,#bottomPlayerDock #rightTimeBlockDeckB,#bottomPlayerDock #seekZoneDeckB{height:24px!important;min-height:0!important;box-sizing:border-box!important}',
+        '#bottomPlayerDock #durationTimeDeckB{display:none!important}',
+        '#bottomPlayerDock #seekZoneDeckB>div:not(#progressFillDeckB){flex-direction:row!important;gap:8px!important;height:100%!important}',
+        '#bottomPlayerDock #nowPlayingDeckB{width:auto!important;min-width:0!important;flex:0 1 auto!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;line-height:22px!important}',
+        '#bottomPlayerDock #speedLockIndicatorDeckB{margin-top:0!important;flex:0 0 auto!important;white-space:nowrap!important}'
+    ].join('');
+    document.head.appendChild(st);
+})();
+// ================= END [FIX-DECKB-SLIM-V1] =================

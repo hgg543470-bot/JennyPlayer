@@ -924,12 +924,15 @@
             T.iv = setInterval(function () {
                 var now = performance.now(), held = (now - T.t0) / 1000, dt = (now - T.last) / 1000; T.last = now;
                 var d = duration() || 0;
-                var spd = Math.min(10 + 10 * held * held, Math.max(60, d / 3));
+                // [FIX-DECKB-HOLDSEEK-V2] 20.12.2026, пользователь: «боковые таймеры — перемотка 20 с за секунду, с шагом
+                // 0,1; через 5 с должно мотаться по t удержания²; при удержании от 180 мс». Было 10+10·t², потолок d/3.
+                var spd = held < 5 ? 20 : held * held;
                 T.pos = Math.max(0, Math.min(d > 0 ? d - 0.3 : T.pos, T.pos + T.dir * spd * dt));
-                if (now - T.lastSeek > 120) { T.lastSeek = now; try { vid().currentTime = T.pos; } catch (e) {} }
+                T.lastSeek = now; try { vid().currentTime = T.pos; } catch (e) {}
                 var a = document.getElementById('currentTimeDeckB'); if (a) a.textContent = fmt(T.pos);
-            }, 40);
-        }, 200);
+                var rr = document.getElementById('remainingTimeDeckB'); if (rr && d > 0) rr.textContent = '-' + fmt(Math.max(0, d - T.pos));
+            }, 100);
+        }, 180);
     }, true);
     window.addEventListener('pointermove', function (ev) {
         if (!TB || TB.held || !TB.timer) return;
@@ -2028,7 +2031,9 @@
     (function () {
         var st = document.createElement('style');
         st.textContent = '#jnvRootV1 [data-a="mixvol"],#jnvRootV1 [data-a="mixeq"],#jnvRootV1 [data-a="trk"],#jnvAudV1{display:none!important}' +
-            '#btnExportDeckBV216{display:none!important}';
+            // общее правило style.css (#deckBControlsRowV216… > .jenny-sq-btn-v216 {display:inline-flex!important}) сильнее
+            // простого #id — поэтому селектор точнее (пользователь увидел кнопку экспорта на месте)
+            '#btnExportDeckBV216,#deckBControlsRowV216.jenny-deck-ctrl-row-v216>#btnExportDeckBV216.jenny-sq-btn-v216{display:none!important}';
         document.head.appendChild(st);
     })();
     var TRK_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">' +
