@@ -8460,7 +8460,16 @@
         '#bottomPlayerDock #durationTimeDeckB{display:none!important}',
         '#bottomPlayerDock #seekZoneDeckB>div:not(#progressFillDeckB){flex-direction:row!important;gap:8px!important;height:100%!important}',
         '#bottomPlayerDock #nowPlayingDeckB{width:auto!important;min-width:0!important;flex:0 1 auto!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;line-height:22px!important}',
-        '#bottomPlayerDock #speedLockIndicatorDeckB{margin-top:0!important;flex:0 0 auto!important;white-space:nowrap!important}'
+        '#bottomPlayerDock #speedLockIndicatorDeckB{margin-top:0!important;flex:0 0 auto!important;white-space:nowrap!important}',
+        // [FIX-DECKB-ICONS-V1] 20.12.2026, пользователь: «значки из рамок увеличь до 85% от рамок, затем убери рамки и заливки,
+        // оставь только получившиеся кнопки; полосу сделай попрозрачнее». Кнопка 34 px → значок 29 px; место нажатия прежнее.
+        '#bottomPlayerDock #deckBControlsRowV216.jenny-deck-ctrl-row-v216>.jenny-sq-btn-v216,#bottomPlayerDock #volUIWrapperDeckBV216>#volIconTriggerDeckBV216.jenny-sq-btn-v216' +
+            '{background:transparent!important;border-color:transparent!important;box-shadow:none!important;outline:none!important}',
+        '#bottomPlayerDock #deckBControlsRowV216 .jenny-sq-btn-v216 svg{width:29px!important;height:29px!important;flex:0 0 auto!important;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}',
+        '#bottomPlayerDock #deckBControlsRowV216 .jenny-sq-btn-v216:active svg{transform:scale(.9)}',
+        // полоса: фон и рамки едва заметны, заливка прогресса бледнее; текст остаётся чётким
+        '#bottomPlayerDock #leftTimeBlockDeckB,#bottomPlayerDock #rightTimeBlockDeckB,#bottomPlayerDock #seekZoneDeckB{background:rgba(255,255,255,.035)!important;border-color:rgba(255,255,255,.10)!important}',
+        '#bottomPlayerDock #progressFillDeckB{background:rgba(115,65,190,.28)!important}'
     ].join('');
     document.head.appendChild(st);
 })();
