@@ -50,10 +50,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 16         # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 17         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 # 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
+# 17 — [FIX-CS-KEY-KEEP-V1] копия ключей ИИ в папке JENNY — переживает переустановку (20.12.2026)
 # 16 — [FIX-CS-AI-TITLE-V1] поиск по названию, которое только что дал ИИ, — без второй модели и каталогов (20.12.2026)
 # 15 — [FIX-CS-GEMINI-GOOGLE-V1] Gemini всегда ищет в Google перед ответом (20.12.2026)
 # 14 — [FIX-CS-NO-SHEET-V1] черновик рассуждений модели не показывается как ответ; «скачать её» — поиск прошлого (20.12.2026)
@@ -167,10 +168,34 @@ def sources():
         return _STATE["sources"]
 
 
+# [FIX-CS-KEY-KEEP-V1] 20.12.2026: у каждой сборки своя подпись, поэтому установка = удаление старой, и закрытая
+# папка приложения (там лежал ключ) стирается — ключ Google приходилось вводить заново после каждой сборки.
+# Пользователь: «ключ вшей в локальные настройки, пофиг». Теперь копия лежит рядом с settings.json в папке JENNY
+# (её читают и другие приложения с доступом ко всем файлам — пользователь согласен); закрытая — как и раньше.
+SECRET_KEEP_NAME = "claude_search_secret.json"
+
+
+def _save_secret(sec):
+    _write_json(_p(SECRET_KEEP_NAME, private=True), sec)
+    if _p(SECRET_KEEP_NAME):
+        _write_json(_p(SECRET_KEEP_NAME), sec)
+
+
 def secret():
     with _LOCK:
         if _STATE["secret"] is None:
-            _STATE["secret"] = _read_json(_p("claude_search_secret.json", private=True), {}) or {}
+            sec = _read_json(_p(SECRET_KEEP_NAME, private=True), {}) or {}
+            kept = (_read_json(_p(SECRET_KEEP_NAME), {}) or {}) if _p(SECRET_KEEP_NAME) else {}
+            if isinstance(kept, dict) and kept:
+                for k, v in kept.items():
+                    if v and not sec.get(k):
+                        sec[k] = v          # после переустановки закрытая папка пуста — берём из копии
+            _STATE["secret"] = sec
+            if sec and sec != kept:
+                try:
+                    _save_secret(sec)
+                except Exception:
+                    pass
         return _STATE["secret"]
 
 
@@ -207,7 +232,7 @@ def update_settings(patch):
                     sec[field] = k
                 else:
                     sec.pop(field, None)
-                _write_json(_p("claude_search_secret.json", private=True), sec)
+                _save_secret(sec)       # [FIX-CS-KEY-KEEP-V1]
         src_patch = patch.pop("sources", None)
         for k, v in patch.items():
             if k in DEFAULT_SETTINGS:

@@ -6302,7 +6302,17 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
     if (window._torHubPollV1) return;
     window._torHubPollV1 = true;
     setInterval(function() {
-        if (!document.getElementById('jennyTorInspectorModalV128')) return;
+        // пользователь: «можно же сразу, как торрент-модуль активирую» — то же, пока открыта Торрент-студия и список
+        // раздач ещё пуст (движок поднимает их после перезапуска), чтобы «📊 Раздач: N» и инспектор были готовы сразу
+        var insp = document.getElementById('jennyTorInspectorModalV128');
+        var studio = document.getElementById('jennyTorrentModalV91');
+        var studioOpen = studio && studio.style.display !== 'none' && getComputedStyle(studio).display !== 'none';
+        var empty = !(window._torLiveDaemonSnapV128 || []).length;
+        if (!insp && !(studioOpen && (empty || Date.now() - (window._torHubPollOpenTsV1 || 0) < 30000))) {
+            if (!studioOpen) window._torHubPollOpenTsV1 = 0;
+            return;
+        }
+        if (studioOpen && !window._torHubPollOpenTsV1) window._torHubPollOpenTsV1 = Date.now();
         if (document.visibilityState === 'hidden') return;
         if (Date.now() - (window._lastTorStatusFetchTsV212 || 0) < 2300) return;
         if (window._torHubPollBusyV1) return;
@@ -6311,7 +6321,7 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         Promise.resolve(window.refreshTorrentDaemonSnapV128()).catch(function() {}).then(function() {
             window._torHubPollBusyV1 = false;
             window._lastTorStatusFetchTsV212 = Math.max(window._lastTorStatusFetchTsV212 || 0, Date.now());
-            try { window.renderTorrentInspectorHubV128(); } catch (e) {}
+            try { if (document.getElementById('jennyTorInspectorModalV128')) window.renderTorrentInspectorHubV128(); } catch (e) {}
         });
     }, 2500);
 })();
