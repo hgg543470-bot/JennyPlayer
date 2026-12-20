@@ -52,13 +52,13 @@
             '#jnvRootV1{position:fixed;inset:0;z-index:2147483000;background:#000;display:none;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;font-family:system-ui,sans-serif;color:#fff}',
             '#jnvRootV1.on{display:block}',
             '#jnvStageV1{position:absolute;inset:0}',
-            '#jnvRootV1.rot #jnvStageV1{width:100vh;height:100vw;top:50%;left:50%;inset:auto;transform:translate(-50%,-50%) rotate(90deg)}',
+            /* [FIX-VIDEO-NATIVE-ROT-V1] inset:auto стоял после top/left и обнулял их — картинка уезжала в угол («четверть экрана») */ '#jnvRootV1.rot #jnvStageV1{inset:auto;width:100vh;height:100vw;top:50%;left:50%;transform:translate(-50%,-50%) rotate(90deg)}',
             '#jnvStageV1 video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}',
             '#jnvRootV1.cover #jnvStageV1 video{object-fit:cover}',
             '#jnvStageV1 video.hid{visibility:hidden}',
             '#jnvUiV1{position:absolute;inset:0;transition:opacity .25s}',
             '#jnvRootV1.idle #jnvUiV1{opacity:0;pointer-events:none}',
-            '#jnvRootV1.rot #jnvUiV1{width:100vh;height:100vw;top:50%;left:50%;inset:auto;transform:translate(-50%,-50%) rotate(90deg)}',
+            '#jnvRootV1.rot #jnvUiV1{inset:auto;width:100vh;height:100vw;top:50%;left:50%;transform:translate(-50%,-50%) rotate(90deg)}',
             '.jnv-top{position:absolute;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 10px) 10px 26px;background:linear-gradient(#000c,#0000)}',
             '.jnv-title{flex:1;min-width:0;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.jnv-b{background:rgba(22,27,34,.82);border:1px solid rgba(255,255,255,.22);color:#fff;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;flex-shrink:0}',
@@ -256,6 +256,8 @@
         if (sb) sb.textContent = S.spd + '×';
         var fb = document.getElementById('jnvFitV1');
         if (fb) fb.classList.toggle('on', S.fit === 'cover');
+        // [FIX-VIDEO-NATIVE-FIT-LABEL-V1] «⛶» путали с «во весь экран», а это обрезка краёв — подписываем словами
+        if (fb) fb.textContent = (S.fit === 'cover') ? '✂ Обрезка' : '▭ Целиком';
         var ab = document.getElementById('jnvAudV1');
         var tracks = (S.probe && S.probe.audio) || [];
         if (ab) {
@@ -703,4 +705,93 @@
     installBack();
     setTimeout(installBack, 1500);
     setTimeout(installBack, 5000);
+
+
+    // ================= [FIX-VIDEO-NATIVE-DECKB-V1] Дека Б управляет родным плеером =================
+    // 20.12.2026, пользователь: «видео открывается но управлять я им не могу, оно не управляется декой б».
+    // Нижняя панель (#bottomPlayerDock, слой 2147483050) лежит ПОВЕРХ родного плеера (2147483000), а её кнопки
+    // привязаны к старому видео (#jennyVideoElV130). Пока родной плеер открыт:
+    //  - сам плеер сжимается до верхнего края панели, чтобы панель не закрывала картинку (при повороте ⟳ —
+    //    наоборот, плеер ложится поверх панели на весь экран);
+    //  - тап по полосе Деки Б = перемотка, ▶/⏸ Деки Б = пауза, ⏮/⏭ = −10/+10 с;
+    //  - время и заливка полосы Деки Б показывают родное видео.
+    // Остальные кнопки (громкость, эквалайзер, спектр) пока работают как раньше — звук родного плеера идёт мимо
+    // них (это отдельная большая работа).
+    function dbDock() { return document.getElementById('bottomPlayerDock'); }
+    function dbLayout() {
+        var r = root();
+        if (!r) return;
+        if (!S.open) { r.style.bottom = ''; r.style.zIndex = ''; return; }
+        if (S.rot) { r.style.bottom = '0px'; r.style.zIndex = '2147483100'; return; }
+        r.style.zIndex = '';
+        var d = dbDock(), cut = 0;
+        if (d) {
+            var cs = getComputedStyle(d), rc = d.getBoundingClientRect();
+            if (cs.display !== 'none' && cs.visibility !== 'hidden' && rc.height > 10 && rc.top < innerHeight) cut = Math.max(0, innerHeight - rc.top);
+        }
+        r.style.bottom = Math.round(cut) + 'px';
+    }
+    function dbPaint() {
+        if (!S.open) return;
+        var d = duration(), t = curTime();
+        var f = document.getElementById('progressFillDeckB');
+        if (f && d > 0) f.style.width = Math.max(0, Math.min(100, t / d * 100)).toFixed(2) + '%';
+        var a = document.getElementById('currentTimeDeckB'); if (a) a.textContent = fmt(t);
+        var b = document.getElementById('durationTimeDeckB'); if (b && d > 0) b.textContent = fmt(d);
+        var c = document.getElementById('remainingTimeDeckB'); if (c && d > 0) c.textContent = '-' + fmt(Math.max(0, d - t));
+        var n = document.getElementById('nowPlayingDeckB'); if (n && S.title && n.textContent !== S.title) n.textContent = S.title;
+        var pb = document.getElementById('playPauseBtnDeckBV216');
+        if (pb) pb.classList.toggle('jnv-db-playing', isPlaying());
+    }
+    setInterval(function () { if (S.open) { dbLayout(); dbPaint(); } else { var r = root(); if (r && r.style.bottom) dbLayout(); } }, 250);
+    window.addEventListener('resize', dbLayout);
+
+    var dbDown = null;
+    function dbHit(ev, sel) { return ev.target && ev.target.closest ? ev.target.closest(sel) : null; }
+    function dbEat(ev) { ev.stopImmediatePropagation(); ev.stopPropagation(); if (ev.cancelable) ev.preventDefault(); }
+    function dbSeekFromEvent(zone, x) {
+        var rc = zone.getBoundingClientRect(), d = duration();
+        if (rc.width < 10 || !(d > 0)) return;
+        seekTo(Math.max(0, Math.min(1, (x - rc.left) / rc.width)) * d);
+        poke();
+    }
+    ['pointerdown', 'touchstart', 'mousedown'].forEach(function (tp) {
+        window.addEventListener(tp, function (ev) {
+            if (!S.open) return;
+            var z = dbHit(ev, '#seekZoneDeckB');
+            var btn = dbHit(ev, '#playPauseBtnDeckBV216, #btnPrevDeckBV216, #btnNextDeckBV216');
+            if (!z && !btn) return;
+            if (tp === 'pointerdown' && z) {
+                dbDown = { x: ev.clientX, y: ev.clientY, ts: performance.now() };
+            }
+            dbEat(ev);
+        }, true);
+    });
+    ['pointermove', 'touchmove', 'mousemove'].forEach(function (tp) {
+        window.addEventListener(tp, function (ev) {
+            if (!S.open || !dbDown) return;
+            dbEat(ev);
+        }, true);
+    });
+    ['pointerup', 'touchend', 'mouseup', 'click'].forEach(function (tp) {
+        window.addEventListener(tp, function (ev) {
+            if (!S.open) return;
+            var z = dbHit(ev, '#seekZoneDeckB');
+            var btn = dbHit(ev, '#playPauseBtnDeckBV216, #btnPrevDeckBV216, #btnNextDeckBV216');
+            if (!z && !btn && !dbDown) return;
+            dbEat(ev);
+            if (tp === 'pointerup' && dbDown) {
+                var zz = document.getElementById('seekZoneDeckB');
+                if (zz) dbSeekFromEvent(zz, ev.clientX);
+                dbDown = null;
+                return;
+            }
+            if (tp !== 'click' || !btn) return;
+            if (btn.id === 'playPauseBtnDeckBV216') { togglePlay(); poke(); }
+            else if (btn.id === 'btnPrevDeckBV216') { skip(-10); poke(); }
+            else if (btn.id === 'btnNextDeckBV216') { skip(10); poke(); }
+        }, true);
+    });
+    window.addEventListener('pointercancel', function () { dbDown = null; }, true);
+    // ================= END [FIX-VIDEO-NATIVE-DECKB-V1] =================
 })();
