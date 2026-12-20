@@ -848,7 +848,17 @@ let vsyncTicks = 0;
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, texMV);
 
-        gl.uniform1f(uAlphaLoc, alpha);
+        // [FIX-FRAMEGEN-DOUBLE-V1] режим «удвоение»: из шагов 120 Гц оставляем только середину и настоящий кадр
+        // (ceil к 1/2: 0.2,0.4 → 0.5; 0.6…1.0 → 1.0) — 2 такта промежуточный, 3 такта настоящий; повтор не перерисовываем.
+        const quant = window._jfgQuantV1 || 0;
+        let drawAlpha = alpha;
+        if (quant > 0) {
+            drawAlpha = Math.min(1.0, Math.ceil(alpha * quant - 1e-6) / quant);
+            if (drawAlpha === window._jfgLastDrawAlphaV1 && tNew === window._jfgLastDrawTexV1) return;
+            window._jfgLastDrawAlphaV1 = drawAlpha;
+            window._jfgLastDrawTexV1 = tNew;
+        }
+        gl.uniform1f(uAlphaLoc, drawAlpha);
         gl.uniform2f(uTexelLoc, 1.0 / Math.max(1, glCanvas.width), 1.0 / Math.max(1, glCanvas.height));
         gl.uniform1f(uFlowScaleLoc, flowScale);
         gl.uniform1f(uGhostGateLoc, ghostGate);

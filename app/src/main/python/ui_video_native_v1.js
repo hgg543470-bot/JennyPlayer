@@ -66,6 +66,7 @@
             '.jnv-title{flex:1;min-width:0;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '.jnv-b{background:rgba(22,27,34,.82);border:1px solid rgba(255,255,255,.22);color:#fff;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;flex-shrink:0}',
             '.jnv-b.on{border-color:#e3b341;color:#e3b341;background:rgba(227,179,65,.18)}',
+            '.jnv-sel{max-width:46vw;font-family:inherit}', // [FIX-FRAMEGEN-MODES-V1]
             '.jnv-mid{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);display:flex;justify-content:center;gap:34px;align-items:center;pointer-events:none}',
             '.jnv-mid .jnv-b{pointer-events:auto;border-radius:50%;width:56px;height:56px;padding:0;font-size:18px}',
             '.jnv-mid .jnv-play{width:74px;height:74px;font-size:28px}',
@@ -116,7 +117,10 @@
             '      <input type="range" id="jnvSeekV1" min="0" max="1000" step="1" value="0"></div>' +
             '    <div class="jnv-row" style="margin-top:6px;justify-content:flex-end">' +
             '      <button class="jnv-b" data-a="audio" id="jnvAudV1" style="display:none">🔊 1</button>' +
-            '      <button class="jnv-b" data-a="fg120" id="jnvFgBtnV1">⚡ 120</button>' + // [FIX-FRAMEGEN-NATIVE-V1]
+            // [FIX-FRAMEGEN-MODES-V1] режимы дорисовки — обычный список плеера (его открывает ui_selectstyle_v1.js)
+            '      <select class="jnv-b jnv-sel" id="jnvFgSelV1" title="⚡ Дорисовка кадров">' +
+            '<option value="off">⚡ Дорисовка: выкл</option><option value="auto">⚡ Авто</option>' +
+            '<option value="120">⚡ 120 всегда</option><option value="x2">⚡ Удвоение</option></select>' +
             '      <button class="jnv-b" data-a="speed" id="jnvSpdV1">1×</button>' +
             '      <button class="jnv-b" data-a="rev" id="jnvRevBtnV1">⏪ REV</button>' +
             '    </div>' +
@@ -135,7 +139,7 @@
         // тап по картинке — показать/спрятать кнопки; двойной тап слева/справа — ±10 с
         var lastTap = 0, lastX = 0;
         root.addEventListener('pointerup', function (ev) {
-            if (ev.target.closest('[data-a],#jnvSeekV1,.jnv-pop,#jnvMsgV1')) return;
+            if (ev.target.closest('[data-a],#jnvSeekV1,.jnv-pop,#jnvMsgV1,select')) return;
             var now = Date.now(), x = ev.clientX, w = window.innerWidth;
             if (now - lastTap < 300 && Math.abs(x - lastX) < 60) {
                 lastTap = 0;
@@ -957,15 +961,98 @@
     // 20.12.2026, пользователь: «перенеси, если он реально рисует». Движок из ui_framegen.js теперь берёт кадры у
     // родного видео (там 3 места подменены на jnvFramegenVideoV1/jnvFramegenStageV1). Здесь — кнопка ⚡ 120 и
     // ЧЕСТНЫЙ счётчик: считаем, что реально ушло на экран (не настройку), и пропуски экрана.
-    var FG_KEY = 'jnv120V1';
-    var FG = { want: false, stats: { screenHz: 0, real: 0, synth: 0, out: 0, miss: 0, ok: false } };
-    try { FG.want = localStorage.getItem(FG_KEY) === '1'; } catch (e) {}
+    // [FIX-FRAMEGEN-MODES-V1] 20.12.2026, пользователь: «120 всегда, удвоение, либо автоопределение: движок пробует
+    // гнать 120, видит плохо — пробует удвоение, видит норм — оставляет, видит плохо — пишет «похоже ваш телефон
+    // слабоват, лучше не включать». Остыл — назад вверх НЕ лезть: лучше всегда одинаково».
+    // Решение авто запоминается для разрешения видео (sd/720/1080) — в следующий раз без проверки.
+    var FG_MODE_KEY = 'jnvFgModeV1', FG_AUTO_KEY = 'jnvFgAutoV1:';
+    var FG = { mode: 'off', level: 'off', auto: null, peakHz: 0, quietUntil: 0,
+               stats: { screenHz: 0, real: 0, synth: 0, out: 0, miss: 0, ok: false } };
+    try {
+        FG.mode = localStorage.getItem(FG_MODE_KEY) || (localStorage.getItem('jnv120V1') === '1' ? '120' : 'off');
+        if (['off', 'auto', '120', 'x2'].indexOf(FG.mode) < 0) FG.mode = 'off';
+    } catch (e) {}
     window.jnv120StatsV1 = FG.stats;
-    window.jnvFramegenVideoV1 = function () { return (S.open && !S.rev && FG.want) ? vid() : null; };
+    window.jnvFgStateV1 = FG;
+    function fgOn() { return S.open && !S.rev && FG.level !== 'off'; }
+    window.jnvFramegenVideoV1 = function () { return fgOn() ? vid() : null; };
     window.jnvFramegenStageV1 = function () { return S.open ? document.getElementById('jnvStageV1') : null; };
+    function fgBucket() { var h = vid() ? vid().videoHeight : 0; return h >= 1000 ? '1080' : (h >= 700 ? '720' : 'sd'); }
+    function fgQuiet(ms) { FG.quietUntil = Math.max(FG.quietUntil, performance.now() + (ms || 3000)); }
+    function fgSetLevel(lv) {
+        FG.level = lv;
+        window._jfgQuantV1 = (lv === 'x2') ? 2 : 0;
+        window._jfgLastDrawAlphaV1 = -1;
+        if (lv === 'off') {
+            var m = window._jv166Metrics;
+            if (m) m.mode = 'off';
+            window._jennyExp120HzEnabledV205 = false;
+        }
+        fgQuiet(3000);
+    }
+    function fgStartMode() {
+        if (FG.mode !== 'auto') { FG.auto = null; fgSetLevel(FG.mode); return; }
+        var saved = null;
+        try { saved = localStorage.getItem(FG_AUTO_KEY + fgBucket()); } catch (e) {}
+        if (saved === '120' || saved === 'x2' || saved === 'off') {
+            FG.auto = { phase: 'done', sec: 0, bad: 0, recent: [] };
+            fgSetLevel(saved);
+        } else {
+            FG.auto = { phase: 'test', sec: 0, bad: 0, recent: [] };
+            fgSetLevel('120');
+        }
+    }
+    window.jnvSetFgModeV1 = function (mode) {
+        FG.mode = mode;
+        try { localStorage.setItem(FG_MODE_KEY, mode); } catch (e) {}
+        if (mode === 'auto') { try { localStorage.removeItem(FG_AUTO_KEY + fgBucket()); } catch (e) {} } // выбрал «Авто» заново — проверяем заново
+        fgStartMode();
+        fgApply();
+        var t = { off: '🎞 Дорисовка выключена — родные кадры файла', auto: '⚡ Авто: пробую 120, если телефон не тянет — удвоение',
+                  '120': '⚡ 120 всегда', x2: '⚡ Удвоение кадров' }[mode];
+        msg(t, false, 0);
+        setTimeout(function () { msg(''); }, 2200);
+    };
+    window.jnvToggle120V1 = function () { window.jnvSetFgModeV1(FG.mode === 'off' ? 'auto' : 'off'); }; // старое имя
+    // раз в секунду: решение авто по честному счётчику
+    function fgAuto() {
+        var st = FG.stats, v = vid();
+        if (st.screenHz > FG.peakHz) FG.peakHz = st.screenHz;
+        var A = FG.auto;
+        if (FG.mode !== 'auto' || !A || FG.level === 'off') return;
+        var usable = S.open && !S.rev && v && !v.paused && !v.seeking && v.readyState >= 3 &&
+                     document.visibilityState === 'visible' && performance.now() > FG.quietUntil && st.out > 0;
+        if (!usable) return;
+        var bad = (st.miss >= 3) || (FG.peakHz >= 50 && st.screenHz < FG.peakHz * 0.88);
+        if (A.phase === 'test') {
+            A.sec++; if (bad) A.bad++;
+            if (A.sec < 6) return;
+            if (A.bad >= 2) {
+                if (FG.level === '120') { A.sec = 0; A.bad = 0; fgSetLevel('x2'); msg('⚡ 120 телефон не тянет — пробую удвоение', false, 0); setTimeout(function () { msg(''); }, 2200); return; }
+                fgSetLevel('off'); A.phase = 'done';
+                try { localStorage.setItem(FG_AUTO_KEY + fgBucket(), 'off'); } catch (e) {}
+                msg('📱 Похоже, телефон слабоват для дорисовки на таком видео — лучше не включать. Дорисовка выключена.', false, 0);
+                setTimeout(function () { msg(''); }, 5000);
+                return;
+            }
+            A.phase = 'done';
+            try { localStorage.setItem(FG_AUTO_KEY + fgBucket(), FG.level); } catch (e) {}
+            return;
+        }
+        // уже решено: вверх не лезем; если долго плохо (5 из 8 с) — на ступень ниже и запоминаем
+        A.recent.push(bad ? 1 : 0); if (A.recent.length > 8) A.recent.shift();
+        var sum = A.recent.reduce(function (x, y) { return x + y; }, 0);
+        if (A.recent.length >= 8 && sum >= 5) {
+            var nx = (FG.level === '120') ? 'x2' : 'off';
+            A.recent = [];
+            fgSetLevel(nx);
+            try { localStorage.setItem(FG_AUTO_KEY + fgBucket(), nx); } catch (e) {}
+            if (nx === 'off') { msg('📱 Похоже, телефон слабоват для дорисовки — лучше не включать. Дорисовка выключена.', false, 0); setTimeout(function () { msg(''); }, 5000); }
+        }
+    }
     function fgApply() {
         var m = window._jv166Metrics;
-        var on = S.open && FG.want && !S.rev;
+        var on = fgOn();
         if (m) {
             if (on && m.mode !== '120' && m.mode !== 'split') m.mode = '120';
             if (on) window._jennyExp120HzEnabledV205 = true;
@@ -976,25 +1063,32 @@
             cv.style.objectFit = (S.fit === 'cover') ? 'cover' : 'contain';
         }
         if (cv && !on && cv.parentElement && cv.parentElement.id === 'jnvStageV1') cv.style.display = 'none';
-        var b = document.getElementById('jnvFgBtnV1');
-        if (b) {
-            b.classList.toggle('on', FG.want);
-            var st = FG.stats;
-            b.textContent = FG.want ? ('⚡ ' + (st.out || 0) + ' к/с') : '⚡ 120';
+        var sel = document.getElementById('jnvFgSelV1');
+        if (sel) {
+            if (sel.value !== FG.mode) sel.value = FG.mode;
+            sel.classList.toggle('on', FG.mode !== 'off');
+            var st = FG.stats, A = FG.auto;
+            var fps = (on && st.out) ? (' · ' + st.out + ' к/с') : '';
+            var lvName = { '120': '120', x2: 'удвоение', off: 'выкл' }[FG.level];
+            var autoTxt = '⚡ Авто';
+            if (FG.mode === 'auto' && A) {
+                if (A.phase === 'test') autoTxt = '⚡ Авто · проверяю ' + lvName + '…';
+                else if (FG.level === 'off') autoTxt = '⚡ Авто · телефон слабоват';
+                else autoTxt = '⚡ Авто · ' + lvName + fps;
+            } else autoTxt = '⚡ Авто';
+            var txt = { off: '⚡ Дорисовка: выкл', auto: autoTxt, '120': '⚡ 120 всегда' + (FG.mode === '120' ? fps : ''), x2: '⚡ Удвоение' + (FG.mode === 'x2' ? fps : '') };
+            for (var i = 0; i < sel.options.length; i++) {
+                var o = sel.options[i], t2 = txt[o.value];
+                if (t2 && o.textContent !== t2) o.textContent = t2;
+            }
         }
     }
-    window.jnvToggle120V1 = function () {
-        FG.want = !FG.want;
-        try { localStorage.setItem(FG_KEY, FG.want ? '1' : '0'); } catch (e) {}
-        if (!FG.want) {
-            var m = window._jv166Metrics;
-            if (m) m.mode = 'off';
-            window._jennyExp120HzEnabledV205 = false;
-        }
-        fgApply();
-        msg(FG.want ? '⚡ Дорисовка кадров включена — счётчик на кнопке показывает, сколько кадров реально на экране' : '🎞 Дорисовка выключена — родные кадры файла', false, 0);
-        setTimeout(function () { msg(''); }, 2200);
-    };
+    document.addEventListener('change', function (ev) {
+        if (ev.target && ev.target.id === 'jnvFgSelV1') window.jnvSetFgModeV1(ev.target.value);
+    }, true);
+    document.addEventListener('seeking', function (ev) { if (ev.target && ev.target.id === 'jnvVidV1') fgQuiet(3000); }, true);
+    document.addEventListener('playing', function (ev) { if (ev.target && ev.target.id === 'jnvVidV1') fgQuiet(2500); }, true);
+    document.addEventListener('loadedmetadata', function (ev) { if (ev.target && ev.target.id === 'jnvVidV1') { fgStartMode(); fgApply(); } }, true);
     // честный счётчик: перехватываем рисование только для холста дорисовки
     (function () {
         var P = (typeof WebGL2RenderingContext !== 'undefined') ? WebGL2RenderingContext.prototype : null;
@@ -1031,7 +1125,7 @@
                 FG.stats.miss = miss;
                 FG.stats.ok = c.out > 0;
                 c.out = 0; c.synth = 0; c.real = 0; c.realUp = 0; ticks = 0; miss = 0; t0 = t;
-                if (S.open) fgApply();
+                if (S.open) { fgAuto(); fgApply(); }
             }
             requestAnimationFrame(raf);
         }
@@ -1045,7 +1139,7 @@
         if (typeof f !== 'function' || f._jnvFgV1) return;
         var w = function () {
             var r = f.apply(this, arguments);
-            if (S.open && FG.want && !S.rev) {
+            if (fgOn()) {
                 if (window._jv166Metrics && window._jv166Metrics.mode === 'off') window._jv166Metrics.mode = '120';
                 window._jennyExp120HzEnabledV205 = true;
                 var cv = document.getElementById('jv166InterpCanvas');
