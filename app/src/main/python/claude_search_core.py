@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 17         # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 18         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 # 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
@@ -101,6 +101,7 @@ DEFAULT_SETTINGS = {
     "llm_model": "",
     "source_timeout_s": 7,
     "canary_minutes": 15,
+    "ru_first": True,               # [FIX-CS-RU-DUB-V1] раздачи с русской озвучкой — наверх
 }
 
 DEFAULT_SOURCES = [
@@ -469,6 +470,20 @@ _JUNK_RE = re.compile(r"(?i)(\bfitgirl\b|\bхатаб\b|\bxatab\b|\bмехани
 
 def has_cyr(s):
     return bool(re.search(r"[а-яё]", s or "", re.I))
+
+
+# [FIX-CS-RU-DUB-V1] 20.12.2026, пользователь: «что бы я ни качал — ничего не могу найти с русской озвучкой».
+# Проверка на телефоне: все скачанные файлы (YIFY, YTS, RCVR, CtrlHD, NIT158) — только с английским звуком,
+# а Rutor находил русские раздачи («Пятница / Friday (1995) BDRip», «Торчки / How High … D, P», «Южный парк
+# (перевод MTV) [S13]»), но у них 0–4 сида против сотен у английских — сортировка по сидам топила их в конец,
+# а с 0 сидов их и вовсе прятала. Русскую раздачу узнаём по кириллице в названии (так подписывают русские
+# трекеры) или по пометкам озвучки в латинице.
+_RU_DUB = re.compile(r"(?i)(?:\b(?:rus|russian|dub|mvo|dvo|avo)\b)")
+
+
+def is_ru_release(title):
+    t = title or ""
+    return has_cyr(t) or bool(_RU_DUB.search(t))
 
 
 def norm(s):
@@ -2010,6 +2025,16 @@ def search(q, req_cfg=None):
 
     active = [x for x in sources() if x.get("on", True) and x.get("kind") in INDEXERS]
     variants = build_variants(q, s, log)
+    # [FIX-CS-RU-DUB-V1] «Южный Парк 13 сезон» на Rutor давал 0: там пишут «[S13]». Добавляем запись «… S13».
+    m_season = re.match(r"(?i)^(.+?)\s+(?:(\d{1,2})\s*-?\s*(?:й\s*)?сезон\w*|сезон\w*\s*(\d{1,2}))$", q)
+    if m_season:
+        sn = int(m_season.group(2) or m_season.group(3))
+        _add_variant(variants, "%s S%02d" % (m_season.group(1), sn), 0.97, "то же, запись S%02d" % sn, "layout")
+        log("📺 «%s» — ищу и как «%s S%02d» (так подписывают сезоны на трекерах)" % (q, m_season.group(1), sn))
+    # [FIX-CS-RU-DUB-V1] одна серия («South Park S13E07»): русские трекеры выкладывают сезоны целиком — ищем и сезон
+    m_ep = re.match(r"(?i)^(.+?)\s+s(\d{1,2})\s*e\d{1,3}\b.*$", q)
+    if m_ep and s.get("ru_first", True):
+        _add_variant(variants, "%s S%02d" % (m_ep.group(1), int(m_ep.group(2))), 0.9, "весь сезон — в нём эта серия", "layout")
     # [FIX-CS-AI-TITLE-V1] журнал 20.12.2026: ИИ (с поиском Google) уже назвал точно — «Iron Man 2008», «Seven 1995»,
     # а поиск по этому названию снова спрашивал модель (лишние 2-9 с, раз завис) и брал мусор из каталогов
     # («Lost Boy Scout», «Boy Band 2026» из MusicBrainz). Теперь — только само название и пара его обычных форм.
@@ -2206,18 +2231,27 @@ def search(q, req_cfg=None):
                     cur["_best"] = best
     hidden = 0
     final = []
+    ru_first = bool(s.get("ru_first", True))
     for h, it in merged.items():
-        if (min_two and it["seeders"] < 2) or (hide_zero and it["seeders"] < 1):
+        ru = ru_first and is_ru_release(it["title"])
+        # [FIX-CS-RU-DUB-V1] русскую раздачу с 0 сидов не прячем (на Rutor счётчик часто врёт) — она идёт после тех, где сиды есть
+        if (min_two and it["seeders"] < 2 and not ru) or (hide_zero and it["seeders"] < 1 and not ru):
             hidden += 1
             continue
         score, v, cov, hits = it["_best"]
         rank = score + 0.12 * math.log10(1 + it["seeders"]) + 0.03 * (len(it["sources"]) - 1)
+        if ru:
+            # [FIX-CS-RU-DUB-V1] русская озвучка — наверх, но только если совпали все слова запроса
+            # (иначе наверх лез русский репак игры «Friday the 13th» на запрос «Friday 1995»)
+            full = cov >= 0.99
+            rank += (1.0 if it["seeders"] >= 1 else 0.6) if full else 0.1
         title = it["title"]
         out = {"title": _esc(title), "magnet": "magnet:?xt=urn:btih:%s&dn=%s" % (h, urllib.parse.quote_plus(title[:180])),
                "info_hash": h, "size_bytes": it["size_bytes"], "size_mb": round(it["size_bytes"] / 1048576.0, 1),
                "size_human": _human(it["size_bytes"]), "seeders": it["seeders"], "peers": it["peers"],
                "source": " + ".join(it["sources"]), "category": it.get("category", ""),
-               "matched_via": v["text"], "match_score": round(cov, 2), "final_rank": round(rank, 3)}
+               "matched_via": v["text"], "match_score": round(cov, 2), "final_rank": round(rank, 3),
+               "ru": bool(ru)}
         final.append((rank, out, v))
         _STATE["explain"][h] = {"query": q, "variant": v["text"], "reason": v["reason"], "conf": v["conf"],
                                 "coverage": round(cov, 2), "hits": hits, "sources": list(it["sources"]),
