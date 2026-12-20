@@ -50,10 +50,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 15         # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 16         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 # 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
+# 16 — [FIX-CS-AI-TITLE-V1] поиск по названию, которое только что дал ИИ, — без второй модели и каталогов (20.12.2026)
 # 15 — [FIX-CS-GEMINI-GOOGLE-V1] Gemini всегда ищет в Google перед ответом (20.12.2026)
 # 14 — [FIX-CS-NO-SHEET-V1] черновик рассуждений модели не показывается как ответ; «скачать её» — поиск прошлого (20.12.2026)
 # 13 — [FIX-CS-ONE-SEARCH-V1] описание в обычном поиске понимается так же, как «Помочь найти»; ответ без скобок,
@@ -1611,7 +1612,7 @@ def assist(text, rejected=None, log=None, budget=40, from_search=False):
         log = Log(bool(_log_path()), _log_path())
     t0 = time.time()
     cost_begin()                               # [FIX-CS-COST-V1] обе просьбы к модели (ответ и сверка)
-    log("🔎🤖 Помочь найти: «%s»%s — спрашиваю ИИ (память: %d запис.)…" % (
+    log("🔎🤖 ИИ в поиске: «%s»%s — спрашиваю ИИ (память: %d запис.)…" % (
         text, (" [не то: %s]" % ", ".join(r.get("query") for r in rej)) if rej else "", ctx.count("\n") + 1 if ctx else 0))
     try:
         res, model = _chat_with_fallback([{"role": "system", "content": ASSIST_PROMPT}, {"role": "user", "content": user}],
@@ -1688,6 +1689,7 @@ def assist(text, rejected=None, log=None, budget=40, from_search=False):
         model, int((time.time() - t0) * 1000)))
     hist_add({"type": "assist", "text": text, "query": res["query"], "what": res.get("what") or "",
               "rejected": [r.get("query") for r in rej]})
+    _STATE["assist_q"] = {"q": " ".join(res["query"].split()).lower(), "t": time.time()}   # [FIX-CS-AI-TITLE-V1]
     log.flush()
     return res
 
@@ -1983,6 +1985,20 @@ def search(q, req_cfg=None):
 
     active = [x for x in sources() if x.get("on", True) and x.get("kind") in INDEXERS]
     variants = build_variants(q, s, log)
+    # [FIX-CS-AI-TITLE-V1] журнал 20.12.2026: ИИ (с поиском Google) уже назвал точно — «Iron Man 2008», «Seven 1995»,
+    # а поиск по этому названию снова спрашивал модель (лишние 2-9 с, раз завис) и брал мусор из каталогов
+    # («Lost Boy Scout», «Boy Band 2026» из MusicBrainz). Теперь — только само название и пара его обычных форм.
+    aq = _STATE.get("assist_q") or {}
+    from_ai = bool(aq) and aq.get("q") == q.lower() and time.time() - aq.get("t", 0) < 180
+    if from_ai:
+        log("🤖✅ Это название дал ИИ — ищу его как есть, без второй модели и каталогов")
+        variants[:] = [v for v in variants if v["kind"] not in ("translit", "typo")]
+        m_s = re.match(r"(?i)^(.+?)\s+s(\d{1,2})$", q)
+        m_y = re.match(r"^(.+?)\s+((?:19|20)\d\d)$", q)
+        if m_s:
+            _add_variant(variants, "%s Season %d" % (m_s.group(1), int(m_s.group(2))), 0.9, "то же, другой записью", "llm")
+        elif m_y:
+            _add_variant(variants, m_y.group(1), 0.85, "без года", "llm")
     llm_info = None
     pool = ThreadPoolExecutor(max_workers=40)
     raw = {}            # (sid, variant_key) -> [items]
@@ -1996,9 +2012,9 @@ def search(q, req_cfg=None):
             for src in active:
                 ix_f[pool.submit(run_indexer, src, v["text"], log, src_timeout)] = (src["id"], v["key"])
         core_q, kind = strip_kind(q)
-        cat_f = pool.submit(catalog_variants, core_q or q, s, log, pool, min(deadline - 2, time.time() + 6), kind) if not exact else None
+        cat_f = pool.submit(catalog_variants, core_q or q, s, log, pool, min(deadline - 2, time.time() + 6), kind) if not (exact or from_ai) else None
         mode = s.get("llm_mode", "auto")
-        want_llm_now = (not exact) and llm_ready() and (
+        want_llm_now = (not exact) and (not from_ai) and llm_ready() and (
             mode == "always" or (mode == "auto" and looks_like_description(q)))
         llm_f = pool.submit(llm_ask, q, log, None, 15, max(4.0, deadline - time.time() - 3)) if want_llm_now else None
 
@@ -2035,7 +2051,7 @@ def search(q, req_cfg=None):
                 if sid not in broken:
                     n += len(items)
             return n
-        if (llm_f is None and not exact and llm_ready()
+        if (llm_f is None and not exact and not from_ai and llm_ready()
                 and mode in ("fallback", "auto") and _count_ok() < 3 and deadline - time.time() > 4):
             llm_f = pool.submit(llm_ask, q, log, None, 15, max(4.0, deadline - time.time() - 3))
         # [FIX-LLM-NOT-BLOCKING-V1] Раньше поиск ждал модель (бесплатные думают до 15 с) и только потом шёл по
