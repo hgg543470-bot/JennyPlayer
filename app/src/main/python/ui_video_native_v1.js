@@ -1027,5 +1027,26 @@
         requestAnimationFrame(raf);
     })();
     setInterval(function () { if (S.open) fgApply(); }, 300);
+    // [FIX-FRAMEGEN-NATIVE-V1] старая «лаборатория» регулярно пересчитывает режим по своим флажкам и ставит 'off' —
+    // пока родной плеер открыт и ⚡ 120 включена, её решение поправляем сразу после неё (иначе режим мигал вкл/выкл).
+    function fgWrapLab() {
+        var f = window.updateActiveEngineModeV209;
+        if (typeof f !== 'function' || f._jnvFgV1) return;
+        var w = function () {
+            var r = f.apply(this, arguments);
+            if (S.open && FG.want && !S.rev) {
+                if (window._jv166Metrics && window._jv166Metrics.mode === 'off') window._jv166Metrics.mode = '120';
+                window._jennyExp120HzEnabledV205 = true;
+                var cv = document.getElementById('jv166InterpCanvas');
+                if (cv && cv.style.getPropertyPriority('display') === 'important') cv.style.removeProperty('display');
+            }
+            return r;
+        };
+        w._jnvFgV1 = true;
+        window.updateActiveEngineModeV209 = w;
+    }
+    fgWrapLab();
+    setTimeout(fgWrapLab, 1500);
+    setTimeout(fgWrapLab, 5000);
     // ================= END [FIX-FRAMEGEN-NATIVE-V1] =================
 })();
