@@ -6293,3 +6293,25 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         return prev.apply(this, arguments);
     };
 })();
+
+/* [FIX-TOR-HUB-POLL-V1] 20.12.2026, пользователь: «переустановил прогу и сразу зашёл в инспектор — пусто… тапнул на
+ * раздачи — подтянулось». После перезапуска движок возвращает раздачи через несколько секунд, а инспектор брал список
+ * один раз при открытии; дальше он обновлялся только пока что-то качается. Теперь, пока инспектор открыт, список
+ * сам обновляется каждые 2,5 с (если обновление уже не идёт через закачку). */
+;(function() {
+    if (window._torHubPollV1) return;
+    window._torHubPollV1 = true;
+    setInterval(function() {
+        if (!document.getElementById('jennyTorInspectorModalV128')) return;
+        if (document.visibilityState === 'hidden') return;
+        if (Date.now() - (window._lastTorStatusFetchTsV212 || 0) < 2300) return;
+        if (window._torHubPollBusyV1) return;
+        if (typeof window.refreshTorrentDaemonSnapV128 !== 'function') return;
+        window._torHubPollBusyV1 = true;
+        Promise.resolve(window.refreshTorrentDaemonSnapV128()).catch(function() {}).then(function() {
+            window._torHubPollBusyV1 = false;
+            window._lastTorStatusFetchTsV212 = Math.max(window._lastTorStatusFetchTsV212 || 0, Date.now());
+            try { window.renderTorrentInspectorHubV128(); } catch (e) {}
+        });
+    }, 2500);
+})();
