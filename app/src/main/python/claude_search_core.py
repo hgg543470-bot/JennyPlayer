@@ -50,9 +50,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 9          # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 10         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
+# 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -1175,15 +1176,21 @@ ASSIST_PROMPT = (
     "alternatives.\n\n"
     "ANSWER FORMAT — exactly this, nothing else:\n"
     "[search string]\n"
-    "уточнение\n\n"
+    "уточнение\n"
+    "wiki: the user's own words translated LITERALLY into English keywords (3-7 words, add nothing of your own, no "
+    "guessed title), e.g. «серия симпсонов где гомер сломал реактор» → \"Simpsons episode Homer breaks nuclear reactor\"\n"
+    "wiki2: 3-6 English keywords describing YOUR answer (title, plot), e.g. \"Simpsons episode Homer space shuttle NASA\"\n"
+    "For a Russian work write both lines in Russian.\n"
+    "The player looks these keywords up on Wikipedia and may show you what it found: then check your answer against "
+    "the articles and correct it (exact title, the right season and episode number from the article).\n\n"
     "EXAMPLES:\n"
-    "«фильм где парень трахнул пирог» →\n[American Pie 1999]\n«Американский пирог» (1999): Джим и яблочный пирог на кухне.\n"
+    "«фильм где парень трахнул пирог» →\n[American Pie 1999]\n«Американский пирог» (1999): Джим и яблочный пирог на кухне.\nwiki: film guy covered penis with pie\nwiki2: American Pie 1999 Jim apple pie scene\n"
     "«серия симпсонов где гомер чуть не взорвал атомную станцию считалкой» →\n[The Simpsons S03]\n"
-    "Серия «Homer Defined» (3 сезон, 5 серия): Гомер считалкой выбирает кнопку и спасает станцию от расплавления.\n"
+    "Серия «Homer Defined» (3 сезон, 5 серия): Гомер считалкой выбирает кнопку и спасает станцию от расплавления.\nwiki: Simpsons episode Homer nearly blew up nuclear plant counting rhyme\nwiki2: Simpsons Homer Defined nuclear meltdown\n"
     "«музыка из гладиатора когда он идёт рукой по полю» →\n[Gladiator soundtrack]\n"
-    "Трек «Now We Are Free» (Hans Zimmer, Lisa Gerrard) — финал фильма, рука по пшенице.\n"
+    "Трек «Now We Are Free» (Hans Zimmer, Lisa Gerrard) — финал фильма, рука по пшенице.\nwiki: Gladiator music when he walked through field\nwiki2: Gladiator soundtrack Now We Are Free wheat field\n"
     "«трек из бой с тенью» →\n[Бой с тенью саундтрек]\n"
-    "Российский фильм «Бой с тенью» (2005, реж. Алексей Сидоров) — музыка из него.\n\n"
+    "Российский фильм «Бой с тенью» (2005, реж. Алексей Сидоров) — музыка из него.\nwiki: трек бой с тенью\nwiki2: Бой с тенью фильм 2005 Сидоров\n\n"
     "Only if the message is clearly NOT a search (a question about the player, small talk) — answer in Russian in "
     "1-2 sentences WITHOUT square brackets.\n"
     "The user's recent searches may be listed as context (oldest first): use them to understand follow-ups such as "
@@ -1325,9 +1332,26 @@ def _assist_parse_v2(txt):
         if not q:
             return None
         what = (t[:m.start()] + " " + t[m.end():])
+        # [FIX-CS-ASSIST-WIKI-V1] строка «wiki: …» — слова для сверки с Википедией, пользователю не показываем
+        wiki = []
+        for wk in list(re.finditer(r"(?im)^\s*wiki2?\s*[:：]\s*(.+?)\s*$", what))[::-1]:
+            w = " ".join(wk.group(1).strip(' "«»').split())[:100]
+            if w and w not in wiki:
+                wiki.insert(0, w)
+            what = what[:wk.start()] + what[wk.end():]
+        what = re.sub(r"<[^>]+>", " ", what)
         what = re.sub(r"(?im)^\s*(уточнение|пояснение|clarification|note)\s*[:：-]\s*", "", what)
-        what = " ".join(what.replace("*", " ").split())[:400]
-        return {"query": q, "what": what, "kind": ""}
+        what = " ".join(what.replace("*", " ").split())
+        # [FIX-CS-ASSIST-WIKI-V1] модель иногда допечатывает свои рассуждения по-английски («Hold on: …») —
+        # в уточнении оставляем только русские предложения (названия латиницей внутри них не мешают)
+        if has_cyr(what):
+            keep = []
+            for sen in re.split(r"(?<=[.!?…])\s+", what):
+                cyr = len(re.findall(r"[а-яё]", sen, re.I)); lat = len(re.findall(r"[a-z]", sen, re.I))
+                if cyr >= lat or not (cyr + lat):
+                    keep.append(sen)
+            what = " ".join(keep)
+        return {"query": q, "what": what[:400], "kind": "", "wiki": wiki, "raw": t[:1500]}
     old = _assist_parse(t)
     if old:
         return old
@@ -1375,6 +1399,42 @@ def assist(text, rejected=None):
         log.flush()
         raise
     res["model"] = model
+    # [FIX-CS-ASSIST-WIKI-V1] 20.12.2026: Haiku плохо помнит, в какой серии что было («Homer's Odyssey» вместо
+    # «Homer Defined»), а «подумай сначала» только сбивало. Английская Википедия по словам модели находит точно
+    # («Simpsons episode Homer nuclear meltdown» → Homer Defined, «…space shuttle» → Deep Space Homer, 5 сезон 15 серия).
+    # Поэтому: ищем по её словам, берём начало 4 статей и просим модель сверить и поправить ответ.
+    if res.get("query") and res.get("wiki") and time.time() - t0 < 25:
+        # два поиска сразу: дословный перевод слов пользователя (ловит неверную догадку) и слова под догадку модели
+        wl = res["wiki"][:2]
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            got = list(ex.map(lambda w: wiki_hints(w, log, n=3), wl))
+        hints, seen_t = [], set()
+        for col in zip(*[g + [None] * (3 - len(g)) for g in got]):
+            for h in col:
+                if h and h[0] not in seen_t:
+                    seen_t.add(h[0]); hints.append(h)
+        hints = hints[:5]
+        res["wiki"] = " | ".join(wl)
+        if hints:
+            log("   📖 Сверка с Википедией по «%s»: %s" % (res["wiki"], "; ".join(h[0] for h in hints)))
+            msgs2 = [{"role": "system", "content": ASSIST_PROMPT}, {"role": "user", "content": user},
+                     {"role": "assistant", "content": res.get("raw") or ("[%s]\n%s" % (res["query"], res.get("what") or ""))},
+                     {"role": "user", "content": "Википедия по «%s» нашла:\n%s\n\nСверь свой ответ с этими статьями и с описанием "
+                      "пользователя. Если одна из статей точно подходит — ответь по ней (точное название, сезон и номер серии "
+                      "из статьи). Если статьи не про то — оставь свой ответ без изменений, ничего из них не бери. "
+                      "В уточнении НЕ упоминай Википедию, статьи, сверку и прошлый ответ — пиши только, что это за "
+                      "серия/фильм/трек. Ответь в том же формате." % (
+                          res["wiki"], "\n".join("- %s: %s" % h for h in hints))}]
+            try:
+                res2, model2 = _chat_with_fallback(msgs2, log=None, total_s=max(5, 38 - (time.time() - t0)), parse=_assist_parse_v2)
+                if res2 and res2.get("query"):
+                    if res2["query"] != res["query"] or res2.get("what") != res.get("what"):
+                        log("   📖 После сверки: [%s] → [%s]" % (res["query"], res2["query"]))
+                    res2["model"] = model2
+                    res = res2
+            except Exception as e:
+                log("   📖 Сверка не удалась: %s" % str(e)[:120])
+    res.pop("raw", None)
     if not res.get("query"):
         # ответ-разговор, без скобок: искать нечего — показываем текст (интерфейс выводит его вместо ошибки)
         log("🔎🤖 Помочь найти: «%s» → разговор: %s — %s, %d мс" % (text, res.get("what"), model, int((time.time() - t0) * 1000)))
@@ -1391,6 +1451,32 @@ def assist(text, rejected=None):
               "rejected": [r.get("query") for r in rej]})
     log.flush()
     return res
+
+
+def wiki_hints(kw, log=None, n=4):
+    """[FIX-CS-ASSIST-WIKI-V1] Поиск в Википедии (ru для кириллицы, иначе en) и первые 2 предложения найденных статей."""
+    lang = "ru" if has_cyr(kw) else "en"
+    hdr = {"User-Agent": "JennySearch/5.2"}
+    try:
+        d = _json_get("https://%s.wikipedia.org/w/api.php?action=query&format=json&list=search&srprop=snippet&srlimit=%d&srsearch=%s"
+                      % (lang, n, urllib.parse.quote_plus(kw)), log, timeout=5, headers=hdr)
+        found = [x for x in ((d.get("query") or {}).get("search") or []) if x.get("title")][:n]
+        titles = [x["title"] for x in found]
+        snip = dict((x["title"], _html.unescape(re.sub(r"<[^>]+>", "", str(x.get("snippet") or "")))) for x in found)
+        if not titles:
+            return []
+        d2 = _json_get("https://%s.wikipedia.org/w/api.php?action=query&format=json&prop=extracts&exintro=1&explaintext=1"
+                       "&exsentences=2&exlimit=%d&redirects=1&titles=%s" % (lang, n, urllib.parse.quote("|".join(titles))),
+                       log, timeout=5, headers=hdr)
+        ext = {}
+        for pg in ((d2.get("query") or {}).get("pages") or {}).values():
+            ext[pg.get("title")] = " ".join(str(pg.get("extract") or "").split())[:300]
+        return [(t, (ext.get(t, "") + (" … " + " ".join(snip.get(t, "").split()) if snip.get(t) else ""))[:420])
+                for t in titles if ext.get(t) or snip.get(t)]
+    except Exception as e:
+        if log:
+            log("   📖 Википедия для сверки не ответила: %s" % str(e)[:100])
+        return []
 
 
 # ------------------------------------------------------------------------------------------------
