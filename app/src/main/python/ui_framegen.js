@@ -558,7 +558,7 @@ let vsyncTicks = 0;
 
         // [FIX-FRAMEGEN-NATIVE-V1] если с первого раза видеокарта не дала контекст/шейдеры — не рисуем «в пустоту» (раньше падало на gl=null)
         if (!gl || !progWarp) { try { glCanvas.remove(); } catch (e) {} glCanvas = null; gl = null; window._jfgFailTsV1 = performance.now(); window._jfgFailCntV1 = (window._jfgFailCntV1 || 0) + 1; return false; }
-        const fit = vid.style.objectFit || 'contain';
+        const fit = (vid.id === 'jnvVidV1' && window.jnvFitCssV1 && window.jnvFitCssV1()) || vid.style.objectFit || 'contain'; // [FIX-FRAMEGEN-FIT-V1]
         if (glCanvas.style.objectFit !== fit) glCanvas.style.objectFit = fit;
         if (vid.style.filter && glCanvas.style.filter !== vid.style.filter) glCanvas.style.filter = vid.style.filter;
 
@@ -762,7 +762,7 @@ let vsyncTicks = 0;
         const vh = vid.videoHeight || glCanvas.height || 1;
         if (stageW < 16 || stageH < 16 || vw < 16 || vh < 16) return r;
 
-        const fit = (vid.style && vid.style.objectFit) || (window._vidStateV130 && window._vidStateV130.fitMode) || 'contain';
+        const fit = (vid.id === 'jnvVidV1' && window.jnvFitCssV1 && window.jnvFitCssV1()) || (vid.style && vid.style.objectFit) || (window._vidStateV130 && window._vidStateV130.fitMode) || 'contain'; // [FIX-FRAMEGEN-FIT-V1]
         if (fit === 'fill') return r;
 
         const stageAspect = stageW / stageH;

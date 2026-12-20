@@ -58,6 +58,8 @@
             /* [FIX-VIDEO-NATIVE-ROT-V1] inset:auto стоял после top/left и обнулял их — картинка уезжала в угол («четверть экрана») */ '#jnvRootV1.rot #jnvStageV1{inset:auto;width:100vh;height:100vw;top:50%;left:50%;transform:translate(-50%,-50%) rotate(90deg)}',
             '#jnvStageV1 video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}',
             '#jnvRootV1.cover #jnvStageV1 video{object-fit:cover}',
+            '#jnvRootV1.fill #jnvStageV1 video{object-fit:fill}', // [FIX-VIDEO-NATIVE-FILL-V1]
+            '#jnvRevBtnV1{display:none!important}', // [FIX-VIDEO-NATIVE-DECKB-GESTURE-V1] реверс — жестом на полосе Деки Б
             '#jnvStageV1 video.hid{visibility:hidden}',
             '#jnvUiV1{position:absolute;inset:0;transition:opacity .25s}',
             '#jnvRootV1.idle #jnvUiV1{opacity:0;pointer-events:none}',
@@ -122,6 +124,7 @@
             '      <select class="jnv-b jnv-sel" id="jnvFgSelV1" title="⚡ Дорисовка кадров">' +
             '<option value="off">⚡ Дорисовка: выкл</option><option value="auto">⚡ Авто</option>' +
             '<option value="120">⚡ 120 всегда</option><option value="x2">⚡ Удвоение</option></select>' +
+            '      <button class="jnv-b" data-a="mixvol">🔊</button><button class="jnv-b" data-a="mixeq">🎚</button>' + // [FIX-VIDEO-NATIVE-MIX-V1]
             '      <button class="jnv-b" data-a="speed" id="jnvSpdV1">1×</button>' +
             '      <button class="jnv-b" data-a="rev" id="jnvRevBtnV1">⏪ REV</button>' +
             '    </div>' +
@@ -267,7 +270,7 @@
         var fb = document.getElementById('jnvFitV1');
         if (fb) fb.classList.toggle('on', S.fit === 'cover');
         // [FIX-VIDEO-NATIVE-FIT-LABEL-V1] «⛶» путали с «во весь экран», а это обрезка краёв — подписываем словами
-        if (fb) fb.textContent = (S.fit === 'cover') ? '✂ Обрезка' : '▭ Целиком';
+        if (fb) fb.textContent = (S.fit === 'cover') ? '✂ Обрезка' : (S.fit === 'fill' ? '↔ Растянуть' : '▭ Целиком');
         var ab = document.getElementById('jnvAudV1');
         var tracks = (S.probe && S.probe.audio) || [];
         if (ab) {
@@ -291,8 +294,10 @@
             return syncBtns();
         }
         if (a === 'fit') {
-            S.fit = (S.fit === 'contain') ? 'cover' : 'contain';
+            // [FIX-VIDEO-NATIVE-FILL-V1] три режима: целиком → обрезка → растянуть
+            S.fit = (S.fit === 'contain') ? 'cover' : (S.fit === 'cover' ? 'fill' : 'contain');
             root().classList.toggle('cover', S.fit === 'cover');
+            root().classList.toggle('fill', S.fit === 'fill');
             return syncBtns();
         }
         if (a === 'rot') { S.rot = !S.rot; root().classList.toggle('rot', S.rot); return; }
@@ -301,6 +306,7 @@
         if (a === 'old') return openInOld(false);
         if (a === 'oldAlways') return openInOld(true);
         if (a === 'audio') return nextAudio();
+        if (a === 'mixvol' || a === 'mixeq') { if (window.jnvMixToggleV1) window.jnvMixToggleV1(a === 'mixvol' ? 'vol' : 'eq'); return; }
         if (a === 'fg120') { if (window.jnvToggle120V1) window.jnvToggle120V1(); return; }
         if (a === 'audroute') { if (window.jnvToggleAudioRouteV1) window.jnvToggleAudioRouteV1(); document.getElementById('jnvPopV1').classList.remove('on'); return toggleMenu(); }
         if (a.indexOf('aud:') === 0) return pickAudio(parseInt(a.slice(4), 10) || 0);
@@ -582,6 +588,7 @@
         r.classList.add('on');
         r.classList.toggle('rot', S.rot);
         r.classList.toggle('cover', S.fit === 'cover');
+        r.classList.toggle('fill', S.fit === 'fill');
         document.getElementById('jnvTitleV1').textContent = S.title;
         document.getElementById('jnvPopV1').classList.remove('on');
         msg('⏳ Открываю…', false, 400);
@@ -772,7 +779,13 @@
     setInterval(function () { if (S.open) { dbLayout(); dbPaint(); } else { var r = root(); if (r && r.style.bottom) dbLayout(); } }, 250);
     window.addEventListener('resize', dbLayout);
 
+    // [FIX-VIDEO-NATIVE-DECKB-GESTURE-V1] 20.12.2026, пользователь: «реверс пусть включается так же, как в деке А, и
+    // выключается так же; кнопку REV убери». Жесты на полосе Деки Б — как на полосе Деки А (ui_transport.js setupSeekZone):
+    //  тап — перемотка в точку; держать левую треть (0,25 с) — реверс, пока держишь; держать правую — ускорение;
+    //  держишь и тянешь вниз — режим фиксируется (🔒) и остаётся после отпускания; держать середину (0,16 с) —
+    //  обратно в обычный ход. ⏮/⏭ — предыдущее/следующее видео из текущего списка; 🔊 и 🎚 — прозрачные ползунки.
     var dbDown = null;
+    var DBSEL = '#playPauseBtnDeckBV216, #btnPrevDeckBV216, #btnNextDeckBV216, #volIconTriggerDeckBV216, #btnEqDeckBV216';
     function dbHit(ev, sel) { return ev.target && ev.target.closest ? ev.target.closest(sel) : null; }
     function dbEat(ev) { ev.stopImmediatePropagation(); ev.stopPropagation(); if (ev.cancelable) ev.preventDefault(); }
     function dbSeekFromEvent(zone, x) {
@@ -781,14 +794,58 @@
         seekTo(Math.max(0, Math.min(1, (x - rc.left) / rc.width)) * d);
         poke();
     }
+    function scrubSpeed() {
+        var vd = window.videoDeckV131, c = (vd && vd.config) || {}, a = window.appConfig || {};
+        var v = parseFloat(c.defaultScrubSpeed) || parseFloat(a.defaultScrubSpeed) || 2.0;
+        return Math.max(1.25, Math.min(4, v));
+    }
+    function lockLabel(t) {
+        var el = document.getElementById('speedLockIndicatorDeckB');
+        if (!el) return;
+        if (!t) { el.style.display = 'none'; return; }
+        el.style.display = 'block'; el.textContent = t;
+    }
+    S.scrub = null; // { side, locked, prevSpd }
+    function scrubStart(side) {
+        if (S.scrub) return;
+        S.scrub = { side: side, locked: false, prevSpd: S.spd };
+        try { navigator.vibrate(30); } catch (e) {}
+        if (side === 'left') { if (!S.rev) startRev(curTime()); lockLabel('⏪ x' + S.spd); }
+        else { S.spd = scrubSpeed(); applySpeed(); syncBtns(); lockLabel('⏩ x' + S.spd); }
+    }
+    function scrubStop() {
+        var sc = S.scrub;
+        if (!sc) return;
+        S.scrub = null;
+        if (sc.side === 'left') { if (S.rev) stopRev(true); }
+        else { S.spd = sc.prevSpd || 1; applySpeed(); syncBtns(); }
+        lockLabel('');
+    }
+    function scrubNormal() {
+        try { navigator.vibrate(50); } catch (e) {}
+        if (S.rev) stopRev(true);
+        if (S.scrub && S.scrub.side === 'right') { S.spd = S.scrub.prevSpd || 1; }
+        S.scrub = null;
+        if (S.spd !== 1) { S.spd = 1; }
+        applySpeed(); syncBtns();
+        lockLabel('✅ Норм: x1');
+        setTimeout(function () { if (!S.scrub) lockLabel(''); }, 1000);
+    }
     ['pointerdown', 'touchstart', 'mousedown'].forEach(function (tp) {
         window.addEventListener(tp, function (ev) {
             if (!S.open) return;
             var z = dbHit(ev, '#seekZoneDeckB');
-            var btn = dbHit(ev, '#playPauseBtnDeckBV216, #btnPrevDeckBV216, #btnNextDeckBV216');
+            var btn = dbHit(ev, DBSEL);
             if (!z && !btn) return;
             if (tp === 'pointerdown' && z) {
-                dbDown = { x: ev.clientX, y: ev.clientY, ts: performance.now() };
+                var rc = z.getBoundingClientRect(), perc = (ev.clientX - rc.left) / Math.max(1, rc.width);
+                var side = perc < 0.33 ? 'left' : (perc > 0.66 ? 'right' : 'center');
+                dbDown = { x: ev.clientX, y: ev.clientY, side: side, seek: true, pulled: false, timer: null };
+                var D = dbDown;
+                D.timer = setTimeout(function () {
+                    D.timer = null; D.seek = false;
+                    if (side === 'center') scrubNormal(); else scrubStart(side);
+                }, side === 'center' ? 160 : 250);
             }
             dbEat(ev);
         }, true);
@@ -797,28 +854,116 @@
         window.addEventListener(tp, function (ev) {
             if (!S.open || !dbDown) return;
             dbEat(ev);
+            if (tp !== 'pointermove') return;
+            var D = dbDown, dy = ev.clientY - D.y;
+            if (D.side === 'center') { if (Math.abs(dy) > 15 && D.timer) { clearTimeout(D.timer); D.timer = null; D.seek = false; } return; }
+            if (Math.abs(dy) > window.innerHeight * 0.05) {
+                if (D.timer) { clearTimeout(D.timer); D.timer = null; }
+                D.seek = false;
+                if (!S.scrub) scrubStart(D.side);
+                if (!D.pulled) { D.pulled = true; try { navigator.vibrate(15); } catch (e) {} }
+            }
         }, true);
     });
     ['pointerup', 'touchend', 'mouseup', 'click'].forEach(function (tp) {
         window.addEventListener(tp, function (ev) {
             if (!S.open) return;
             var z = dbHit(ev, '#seekZoneDeckB');
-            var btn = dbHit(ev, '#playPauseBtnDeckBV216, #btnPrevDeckBV216, #btnNextDeckBV216');
+            var btn = dbHit(ev, DBSEL);
             if (!z && !btn && !dbDown) return;
             dbEat(ev);
             if (tp === 'pointerup' && dbDown) {
-                var zz = document.getElementById('seekZoneDeckB');
-                if (zz) dbSeekFromEvent(zz, ev.clientX);
-                dbDown = null;
+                var D = dbDown; dbDown = null;
+                if (D.timer) { clearTimeout(D.timer); D.timer = null; }
+                if (D.seek) {
+                    var zz = document.getElementById('seekZoneDeckB');
+                    if (zz) dbSeekFromEvent(zz, ev.clientX);
+                } else if (S.scrub) {
+                    if (D.pulled) { S.scrub.locked = true; lockLabel('🔒 ' + (S.scrub.side === 'left' ? '⏪' : '⏩') + ' x' + S.spd); }
+                    else if (!S.scrub.locked) scrubStop();
+                }
                 return;
             }
             if (tp !== 'click' || !btn) return;
             if (btn.id === 'playPauseBtnDeckBV216') { togglePlay(); poke(); }
-            else if (btn.id === 'btnPrevDeckBV216') { skip(-10); poke(); }
-            else if (btn.id === 'btnNextDeckBV216') { skip(10); poke(); }
+            else if (btn.id === 'btnPrevDeckBV216') playAdjacent(-1, false);
+            else if (btn.id === 'btnNextDeckBV216') playAdjacent(1, false);
+            else if (btn.id === 'volIconTriggerDeckBV216') { if (window.jnvMixToggleV1) window.jnvMixToggleV1('vol'); }
+            else if (btn.id === 'btnEqDeckBV216') { if (window.jnvMixToggleV1) window.jnvMixToggleV1('eq'); }
         }, true);
     });
-    window.addEventListener('pointercancel', function () { dbDown = null; }, true);
+    window.addEventListener('pointercancel', function () { if (dbDown && dbDown.timer) clearTimeout(dbDown.timer); dbDown = null; if (S.scrub && !S.scrub.locked) scrubStop(); }, true);
+    // [FIX-VIDEO-NATIVE-TIMERS-V1] пользователь: «реверс не жестом — тапами по таймерам меняется направление».
+    // Как в Деке Б: тап по левому таймеру — реверс (x1), тап по правому — прямой ход (x1); удержание таймера —
+    // быстрая перемотка в ту сторону, скорость растёт по параболе (как ui_holdseek_v426.js), отпустил — играет дальше.
+    var TB = null;
+    function tbFind(ev) { return dbHit(ev, '#leftTimeBlockDeckB, #rightTimeBlockDeckB'); }
+    window.addEventListener('pointerdown', function (ev) {
+        if (!S.open) return;
+        var el = tbFind(ev); if (!el) return;
+        dbEat(ev);
+        var dir = el.id === 'leftTimeBlockDeckB' ? -1 : 1;
+        TB = { dir: dir, x: ev.clientX, y: ev.clientY, held: false, t0: 0, pos: 0, wasPlaying: false, iv: null };
+        var T = TB;
+        T.timer = setTimeout(function () {
+            T.timer = null; T.held = true;
+            try { navigator.vibrate(25); } catch (e) {}
+            T.wasPlaying = isPlaying(); T.wasRev = S.rev;
+            if (S.rev) stopRev(false); // перемотка идёт по обычному видео
+            try { vid().pause(); } catch (e) {}
+            T.pos = curTime(); T.t0 = performance.now(); T.last = T.t0; T.lastSeek = 0;
+            T.iv = setInterval(function () {
+                var now = performance.now(), held = (now - T.t0) / 1000, dt = (now - T.last) / 1000; T.last = now;
+                var d = duration() || 0;
+                var spd = Math.min(10 + 10 * held * held, Math.max(60, d / 3));
+                T.pos = Math.max(0, Math.min(d > 0 ? d - 0.3 : T.pos, T.pos + T.dir * spd * dt));
+                if (now - T.lastSeek > 120) { T.lastSeek = now; try { vid().currentTime = T.pos; } catch (e) {} }
+                var a = document.getElementById('currentTimeDeckB'); if (a) a.textContent = fmt(T.pos);
+            }, 40);
+        }, 200);
+    }, true);
+    window.addEventListener('pointermove', function (ev) {
+        if (!TB || TB.held || !TB.timer) return;
+        if (Math.abs(ev.clientX - TB.x) > 14 || Math.abs(ev.clientY - TB.y) > 14) { clearTimeout(TB.timer); TB.timer = null; TB.cancel = true; }
+    }, true);
+    function tbEnd(ev, cancelled) {
+        if (!TB) return;
+        var T = TB; TB = null;
+        if (ev) dbEat(ev);
+        if (T.timer) { clearTimeout(T.timer); T.timer = null; }
+        if (T.held) {
+            clearInterval(T.iv);
+            try { vid().currentTime = T.pos; } catch (e) {}
+            if (T.wasRev) startRev(T.pos, !T.wasPlaying);
+            else if (T.wasPlaying) vid().play().catch(function () {});
+            poke();
+            return;
+        }
+        if (cancelled || T.cancel) return;
+        if (T.dir < 0) { if (!S.rev) startRev(curTime()); }
+        else { if (S.rev) stopRev(true); else if (!isPlaying()) togglePlay(); }
+        poke();
+    }
+    window.addEventListener('pointerup', function (ev) { if (TB) tbEnd(ev, false); }, true);
+    window.addEventListener('pointercancel', function () { if (TB) tbEnd(null, true); }, true);
+    ['click', 'touchstart', 'touchend', 'mousedown', 'mouseup'].forEach(function (tp) {
+        window.addEventListener(tp, function (ev) { if (S.open && tbFind(ev)) dbEat(ev); }, true);
+    });
+    // ⏮/⏭: соседнее видео из текущего списка Деки Б (та же очередь, что у старого плеера)
+    function playAdjacent(dir, auto) {
+        if (typeof window.playAdjacentVideoDeckBV216 !== 'function') { skip(dir * 10); return; }
+        var st = window._vidStateV130 = window._vidStateV130 || {};
+        var keep = { t: st.currentTitle, a: st.active, p: st.pipMode };
+        st.currentTitle = S.title; st.active = true; st.pipMode = false;
+        try { window.playAdjacentVideoDeckBV216(dir, null, auto); }
+        finally { st.currentTitle = keep.t; st.active = keep.a; st.pipMode = keep.p; }
+    }
+    window.jnvPlayAdjacentV1 = playAdjacent;
+    // конец видео в прямом ходе — следующая серия, как в старом плеере
+    document.addEventListener('ended', function (ev) {
+        if (!ev.target || ev.target.id !== 'jnvVidV1' || !S.open || S.rev) return;
+        setTimeout(function () { if (S.open && !S.rev && vid().ended) playAdjacent(1, true); }, 600);
+    }, true);
     // ================= END [FIX-VIDEO-NATIVE-DECKB-V1] =================
 
     // ================= [FIX-VIDEO-NATIVE-DECKB-AUDIO-V1] Звук родного плеера через Деку Б =================
@@ -992,6 +1137,8 @@
     function fgOn() { return S.open && !S.rev && FG.level !== 'off'; }
     window.jnvFramegenVideoV1 = function () { return fgOn() ? vid() : null; };
     window.jnvFramegenStageV1 = function () { return S.open ? document.getElementById('jnvStageV1') : null; };
+    // [FIX-FRAMEGEN-FIT-V1] движок спрашивает у родного плеера режим (раньше брал у видео пустое → «целиком» и спорил с обрезкой)
+    window.jnvFitCssV1 = function () { return S.open ? (S.fit === 'cover' ? 'cover' : (S.fit === 'fill' ? 'fill' : 'contain')) : null; };
     function fgBucket() { var h = vid() ? vid().videoHeight : 0; return h >= 1000 ? '1080' : (h >= 700 ? '720' : 'sd'); }
     function fgQuiet(ms) { FG.quietUntil = Math.max(FG.quietUntil, performance.now() + (ms || 3000)); }
     function fgSetLevel(lv) {
@@ -1075,7 +1222,7 @@
         var cv = document.getElementById('jv166InterpCanvas');
         if (cv && on && cv.parentElement && cv.parentElement.id === 'jnvStageV1') {
             if (cv.style.getPropertyPriority('display') === 'important') cv.style.removeProperty('display');
-            cv.style.objectFit = (S.fit === 'cover') ? 'cover' : 'contain';
+            cv.style.objectFit = S.fit === 'cover' ? 'cover' : (S.fit === 'fill' ? 'fill' : 'contain');
         }
         if (cv && !on && cv.parentElement && cv.parentElement.id === 'jnvStageV1') cv.style.display = 'none';
         var sel = document.getElementById('jnvFgSelV1');
@@ -1260,4 +1407,108 @@
         if (!S.open && S.full) { S.full = false; S.rot = false; var r = root(); if (r) r.classList.remove('rot'); var b = document.getElementById('jnvFullBtnV1'); if (b) { b.classList.remove('on'); b.textContent = '⛶'; } }
     }, 500);
     // ================= END [FIX-VIDEO-NATIVE-FULL-V1] =================
+
+    // ================= [FIX-VIDEO-NATIVE-MIX-V1] Громкость и эквалайзер Деки Б прямо поверх видео =================
+    // 20.12.2026, пользователь: «эквалайзер — только тонкие, но заметные ползунки с зоной касания, чтобы не целиться
+    // в 1 пиксель, но прозрачной, за которой играет видео; такая же схема для громкости; убрать окно и плашки».
+    // Открывается кнопками 🔊/🎚 Деки Б (или такими же в плеере), закрывается тапом мимо ползунков или через 6 с.
+    // Значения те же, что в окне Деки Б: эквалайзер — onDeckBEqSliderInputV359, громкость — applyDeckBVolumeV216.
+    (function () {
+        var st = document.createElement('style');
+        st.textContent = [
+            '#jnvMixV1{position:absolute;inset:0;display:none;z-index:6;touch-action:none}',
+            '#jnvMixV1.on{display:block}',
+            '#jnvRootV1.mixon .jnv-mid{opacity:0;pointer-events:none}',
+            '#jnvMixV1 .row{position:absolute;left:0;right:0;top:20%;bottom:22%;display:flex;justify-content:center;align-items:stretch;gap:2vw}',
+            '#jnvMixV1 .sl{position:relative;width:52px;touch-action:none}',
+            '#jnvMixV1 .tr{position:absolute;left:50%;top:22px;bottom:22px;width:3px;margin-left:-1.5px;border-radius:3px;background:rgba(255,255,255,.45);box-shadow:0 0 3px rgba(0,0,0,.9)}',
+            '#jnvMixV1 .mid{position:absolute;left:50%;width:14px;margin-left:-7px;height:2px;background:rgba(255,255,255,.6);box-shadow:0 0 3px #000}',
+            '#jnvMixV1 .fi{position:absolute;left:50%;width:3px;margin-left:-1.5px;border-radius:3px;background:#58a6ff;box-shadow:0 0 4px rgba(88,166,255,.9)}',
+            '#jnvMixV1 .kn{position:absolute;left:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px #58a6ff,0 1px 6px rgba(0,0,0,.8)}',
+            '#jnvMixV1 .lb,#jnvMixV1 .vl{position:absolute;left:-10px;right:-10px;text-align:center;font-size:11px;font-weight:800;color:#fff;text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:none;white-space:nowrap}',
+            '#jnvMixV1 .lb{bottom:0}',
+            '#jnvMixV1 .vl{top:0}'
+        ].join('');
+        document.head.appendChild(st);
+    })();
+    var MIX = { mode: null, timer: null };
+    var BANDS = [60, 230, 910, 3600, 14000];
+    function mixEl() {
+        var m = document.getElementById('jnvMixV1');
+        if (m) return m;
+        var r = root(); if (!r) return null;
+        m = document.createElement('div'); m.id = 'jnvMixV1';
+        m.innerHTML = '<div class="row"></div>';
+        r.appendChild(m);
+        m.addEventListener('pointerdown', function (ev) { if (ev.target === m || ev.target.classList.contains('row')) { ev.stopPropagation(); mixClose(); } });
+        m.addEventListener('pointerup', function (ev) { ev.stopPropagation(); });
+        m.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        return m;
+    }
+    function vdCfg() { var vd = window.videoDeckV131; return (vd && vd.config) || {}; }
+    function volMax() { var c = vdCfg(); var be = c.boosterEnabled === undefined ? true : c.boosterEnabled; return (be ? (10 + (parseInt(c.boosterPower, 10) || 5)) : 10) * 10; }
+    function volNow() { var p = Number(window._deckBVolumePercentV216); if (isFinite(p) && p >= 0) return p; var c = vdCfg(); return Math.round((parseFloat(c.defaultVolume) || 10) * 10); }
+    function mixArm() { clearTimeout(MIX.timer); MIX.timer = setTimeout(mixClose, 6000); }
+    function mixClose() { var m = document.getElementById('jnvMixV1'); if (m) m.classList.remove('on'); var r0 = root(); if (r0) r0.classList.remove('mixon'); MIX.mode = null; clearTimeout(MIX.timer); }
+    function makeSlider(o) {
+        // o: {min,max,val,label,fmt,center,onSet}
+        var el = document.createElement('div'); el.className = 'sl';
+        el.innerHTML = '<div class="vl"></div><div class="tr"></div>' + (o.center ? '<div class="mid"></div>' : '') + '<div class="fi"></div><div class="kn"></div><div class="lb">' + o.label + '</div>';
+        function geom() { var r = el.getBoundingClientRect(); return { top: r.top + 22, h: Math.max(10, r.height - 44) }; }
+        function paint(v) {
+            var g = geom(), r = el.getBoundingClientRect(), f = (v - o.min) / (o.max - o.min);
+            var y = 22 + (1 - f) * g.h;
+            el.querySelector('.kn').style.top = y + 'px';
+            var base = o.center ? 22 + (1 - (0 - o.min) / (o.max - o.min)) * g.h : 22 + g.h;
+            var fi = el.querySelector('.fi');
+            fi.style.top = Math.min(y, base) + 'px'; fi.style.height = Math.abs(base - y) + 'px';
+            if (o.center) el.querySelector('.mid').style.top = (base - 1) + 'px';
+            el.querySelector('.vl').textContent = o.fmt(v);
+        }
+        function fromY(cy) {
+            var g = geom(), f = 1 - (cy - g.top) / g.h; f = Math.max(0, Math.min(1, f));
+            var v = o.min + f * (o.max - o.min);
+            return Math.round(v / (o.step || 1)) * (o.step || 1);
+        }
+        var cur = o.val, drag = false;
+        el.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); drag = true; try { el.setPointerCapture(ev.pointerId); } catch (e) {} cur = fromY(ev.clientY); o.onSet(cur); paint(cur); mixArm(); });
+        el.addEventListener('pointermove', function (ev) { if (!drag) return; ev.stopPropagation(); var v = fromY(ev.clientY); if (v !== cur) { cur = v; o.onSet(cur); paint(cur); } mixArm(); });
+        el.addEventListener('pointerup', function (ev) { ev.stopPropagation(); drag = false; });
+        el.addEventListener('pointercancel', function () { drag = false; });
+        el._paint = function () { paint(cur); };
+        return el;
+    }
+    function ensureEqOn() {
+        var c = vdCfg();
+        if (c.eqEnabled) return;
+        c.eqEnabled = true;
+        try { if (typeof window.saveVideoConfigV131 === 'function') window.saveVideoConfigV131(); } catch (e) {}
+        try { if (typeof window.buildVideoAudioGraphV131 === 'function') window.buildVideoAudioGraphV131(); } catch (e) {}
+    }
+    window.jnvMixToggleV1 = function (mode) {
+        if (!S.open) return;
+        var m = mixEl(); if (!m) return;
+        if (MIX.mode === mode) { mixClose(); return; }
+        MIX.mode = mode;
+        var row = m.querySelector('.row'); row.innerHTML = '';
+        if (mode === 'eq') {
+            var eq = vdCfg().eq || {};
+            BANDS.forEach(function (f) {
+                row.appendChild(makeSlider({ min: -12, max: 12, step: 1, center: true, val: parseInt(eq['b' + f], 10) || 0,
+                    label: f >= 1000 ? (f / 1000) + 'k' : String(f),
+                    fmt: function (v) { return (v > 0 ? '+' : '') + v; },
+                    onSet: function (v) { ensureEqOn(); try { window.onDeckBEqSliderInputV359(f, v); } catch (e) {} } }));
+            });
+        } else {
+            row.appendChild(makeSlider({ min: 0, max: volMax(), step: 1, val: volNow(), label: '🔊',
+                fmt: function (v) { return v + '%'; },
+                onSet: function (v) { try { window.applyDeckBVolumeV216(v); } catch (e) {} } }));
+        }
+        m.classList.add('on'); root().classList.add('mixon');
+        requestAnimationFrame(function () { Array.prototype.forEach.call(row.children, function (c) { c._paint(); }); });
+        mixArm();
+        poke();
+    };
+    setInterval(function () { if (!S.open && MIX.mode) mixClose(); }, 500);
+    // ================= END [FIX-VIDEO-NATIVE-MIX-V1] =================
 })();
