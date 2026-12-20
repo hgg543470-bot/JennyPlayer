@@ -5039,6 +5039,9 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         });
         var sumDoneMb = (sumDoneBytes / (1024 * 1024)).toFixed(1);
         var sumTotMb = (sumTotBytes / (1024 * 1024)).toFixed(1);
+        // [FIX-TOR-PCT-V1] 20.12.2026, пользователь: «нажал на 3 серии, везде по 0, но пишет 99% с ходу… чтоб не было
+        // 16 из 105 — 99%». job.netPct от движка считает не выбранные файлы. Процент — из тех же байт, что в скобках.
+        if (sumTotBytes > 0) totalPct = Math.max(0, Math.min(100, Math.floor(sumDoneBytes * 100 / sumTotBytes)));
 
         var totWrap = document.getElementById('torTotalProgWrapV97');
         var totFill = document.getElementById('torTotalProgFillV97');
@@ -6266,5 +6269,27 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         var inp = document.getElementById('torMagnetInpV91');
         if (inp) inp.value = mag;
         return window.openMagnetInGoEngineV96(mag);
+    };
+})();
+
+
+/* [FIX-TOR-HUB-START-EMPTY-V1] 20.12.2026, пользователь: «до этого в инспекторе торрента жал старт — ничего не происходило».
+ * У раздачи не было выбранных файлов (серии запускались только на просмотр ▶), и «▶» в инспекторе снимал паузу с пустого
+ * списка. Теперь в этом случае — подсказка и сразу экран файлов, чтобы выбрать серии ⬇️. */
+;(function() {
+    if (window._torHubStartEmptyV1) return;
+    window._torHubStartEmptyV1 = true;
+    var prev = window.controlTorrentJobV128;
+    if (typeof prev !== 'function') return;
+    window.controlTorrentJobV128 = async function(hash, action) {
+        if (action === 'resume') {
+            var h = String(hash || '').toLowerCase();
+            var d = (window._torLiveDaemonSnapV128 || []).find(function(t) { return String(t.hash || '').toLowerCase() === h; });
+            if (d && !(d.files || []).length) {
+                try { window.showJennyHintV422 ? window.showJennyHintV422('⬇️ В этой раздаче ещё не выбрано ни одного файла — открываю список, нажмите ⬇️ у нужных.') : window.showToast('Выберите файлы ⬇️'); } catch (e) {}
+                if (typeof window.jumpToTorrentFilesFromHubV128 === 'function') return window.jumpToTorrentFilesFromHubV128(hash);
+            }
+        }
+        return prev.apply(this, arguments);
     };
 })();
