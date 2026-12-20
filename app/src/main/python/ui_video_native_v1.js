@@ -147,7 +147,7 @@
         root.addEventListener('pointerup', function (ev) {
             if (ev.target.closest('[data-a],#jnvSeekV1,.jnv-pop,#jnvMsgV1,select')) return;
             var now = Date.now(), x = ev.clientX, w = window.innerWidth;
-            if (now - lastTap < 300 && Math.abs(x - lastX) < 60) {
+            if (!window.JNV_NO_MID_V1 && now - lastTap < 300 && Math.abs(x - lastX) < 60) { // [FIX-VIDEO-NATIVE-NOMID-V1] двойной тап (±10 с / пауза) перекрыт
                 lastTap = 0;
                 if (x < w * 0.4) skip(-10); else if (x > w * 0.6) skip(10); else togglePlay();
                 poke();
@@ -286,6 +286,7 @@
     function act(a, btn) {
         if (a === 'close') return close();
         if (a === 'play') return togglePlay();
+        if ((a === 'back10' || a === 'fwd10') && window.JNV_NO_MID_V1) return; // [FIX-VIDEO-NATIVE-NOMID-V1] кнопки ±10 с убраны, вызов перекрыт
         if (a === 'back10') return skip(-10);
         if (a === 'fwd10') return skip(10);
         if (a === 'rev') return S.rev ? stopRev(true) : startRev(curTime());
@@ -956,7 +957,8 @@
     });
     // ⏮/⏭: соседнее видео из текущего списка Деки Б (та же очередь, что у старого плеера)
     function playAdjacent(dir, auto) {
-        if (typeof window.playAdjacentVideoDeckBV216 !== 'function') { skip(dir * 10); return; }
+        if (window.jnvCtxAdjacentV1 && window.jnvCtxAdjacentV1(dir, auto)) return; // [FIX-VIDEO-NATIVE-PLAYLIST-V1] сначала — список, откуда открыто видео
+        if (typeof window.playAdjacentVideoDeckBV216 !== 'function') { if (!window.JNV_NO_MID_V1) skip(dir * 10); return; }
         var st = window._vidStateV130 = window._vidStateV130 || {};
         var keep = { t: st.currentTitle, a: st.active, p: st.pipMode };
         st.currentTitle = S.title; st.active = true; st.pipMode = false;
@@ -2067,4 +2069,112 @@
     specBtnRestyle(); noSpecDeckB();
     setInterval(function () { specBtnRestyle(); noSpecDeckB(); }, 1000);
     // ================= END [FIX-DECKB-BUTTONS-V2] =================
+    // ================= [FIX-VIDEO-NATIVE-NOMID-V1] Без кнопок посередине экрана =================
+    // 20.12.2026, пользователь: «убери кнопки плюс-минус 10 с и перекрой их вызовы временно, и плей-паузу с середины
+    // экрана убери, функционал — на обычную плей-паузу внизу» (▶ Деки Б, она уже управляет видео).
+    // Кнопки только спрятаны, вызовы перекрыты флажком JNV_NO_MID_V1 (= false вернёт всё как было).
+    window.JNV_NO_MID_V1 = true;
+    (function () {
+        var st = document.createElement('style');
+        st.textContent = 'html:not(.jnv-mid-back) #jnvRootV1 .jnv-mid{display:none!important}' +
+            // пользователь: «и шкалу тоже убери вверху, нижняя работает». Прячем свою шкалу, пока видна панель Деки Б;
+            // во весь экран (плеер закрывает панель) своя шкала остаётся — иначе перематывать нечем
+            '#jnvRootV1.jnv-docked .jnv-bot>.jnv-row:first-child{display:none!important}' +
+            '#jnvRootV1.jnv-docked .jnv-bot>.jnv-row+.jnv-row{margin-top:0!important}';
+        document.head.appendChild(st);
+    })();
+    setInterval(function () {
+        var r = root(); if (!r) return;
+        var d = document.getElementById('bottomPlayerDock'), vis = false;
+        if (d && S.open && !S.rot && !S.full && !S.mini) { var rc = d.getBoundingClientRect(); vis = getComputedStyle(d).display !== 'none' && rc.height > 10 && rc.top < innerHeight; }
+        if (r.classList.contains('jnv-docked') !== vis) r.classList.toggle('jnv-docked', vis);
+    }, 300);
+    // ================= END [FIX-VIDEO-NATIVE-NOMID-V1] =================
+
+    // ================= [FIX-VIDEO-NATIVE-PLAYLIST-V1] ⏮/⏭ — по списку, откуда открыто видео =================
+    // 20.12.2026, пользователь: «сделай, чтобы некст/прев переключали видео в текущем плейлисте». На телефоне:
+    // серия «Rick.and.Morty.S09E10» открыта из окна торрента (91 файл), а ⏮/⏭ искали её в списке видеопапки
+    // (40 тестовых роликов) — не находили и прыгали на первый ролик. Теперь при открытии запоминаем список:
+    //  1) торрент, из которого открыли (opts.torHash), или торрент, где есть файл с таким именем;
+    //  2) иначе — общий список видео (если видео в нём есть).
+    // Файлы торрента идут по порядку пути (сезоны и серии подряд). Скачанный файл открывается с диска,
+    // недокачанный — потоком из торрента.
+    var CTX = { sess: -1, list: null, kind: '' };
+    function natKey(sx) { return String(sx || '').toLowerCase().replace(/\d+/g, function (n) { return ('0000000000' + n).slice(-10); }); }
+    function baseName(p) { p = String(p || ''); return p.split('/').pop(); }
+    function torLists() {
+        var out = [];
+        var map = window._torMapV112 || {};
+        Object.keys(map).forEach(function (h) { var j = map[h]; if (j && j.files && j.files.length) out.push({ hash: h, files: j.files }); });
+        var ts = window._torStateV96;
+        if (ts && ts.currentHash && ts.files && ts.files.length && !map[ts.currentHash]) out.push({ hash: ts.currentHash, files: ts.files });
+        return out;
+    }
+    function torVideoList(t) {
+        var isV = window.isVideoFileNameV130 || function (n) { return /\.(mkv|mp4|avi|mov|webm|m4v|ts|wmv|flv)$/i.test(n); };
+        return t.files.filter(function (f) { return isV(String(f.path || '')) && !/(^|[\/\s._-])sample([\s._-]|$)/i.test(String(f.path || '')); })
+            .map(function (f) { return { name: baseName(f.path), idx: Number(f.index), hash: t.hash, done: !!f.done || Number(f.percent) >= 100, key: natKey(f.full_path || f.path) }; })
+            .sort(function (a, b) { return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0); });
+    }
+    function buildCtx() {
+        var o = S.opts || {}, title = S.title;
+        var tl = torLists();
+        if (o.torHash) {
+            for (var i = 0; i < tl.length; i++) if (tl[i].hash === o.torHash) return { kind: 'tor', list: torVideoList(tl[i]) };
+        }
+        // старый список ещё подходит (листаем внутри него) — держимся за него
+        if (CTX.list && CTX.list.some(function (x) { return x.name === title; })) return { kind: CTX.kind, list: CTX.list };
+        var ts = window._torStateV96, order = tl.slice().sort(function (a, b) { return (b.hash === (ts && ts.currentHash)) - (a.hash === (ts && ts.currentHash)); });
+        for (var k = 0; k < order.length; k++) {
+            var L = torVideoList(order[k]);
+            if (L.some(function (x) { return x.name === title; })) return { kind: 'tor', list: L };
+        }
+        try {
+            var items = window.resolveActiveVideoQueueItemsV229 ? window.resolveActiveVideoQueueItemsV229() : [];
+            if (items && items.some(function (x) { return x && x.name === title; })) {
+                return { kind: 'queue', list: items.map(function (x) { return { name: x.name, url: x.stream_url || ('/api/media/' + encodeURIComponent(x.name)), hash: x.tor_hash || '', idx: x.tor_file_idx !== undefined ? Number(x.tor_file_idx) : -1, done: true }; }) };
+            }
+        } catch (e) {}
+        return { kind: '', list: null };
+    }
+    window.jnvCtxAdjacentV1 = function (dir, auto) {
+        if (!S.open) return false;
+        if (CTX.sess !== S.openSession || !CTX.list) { var c = buildCtx(); CTX.list = c.list; CTX.kind = c.kind; CTX.sess = S.openSession; }
+        var L = CTX.list;
+        if (!L || !L.length) return false;
+        var i = -1;
+        for (var k = 0; k < L.length; k++) if (L[k].name === S.title) { i = k; break; }
+        if (i < 0) return false;
+        var j = i + dir;
+        if (j < 0 || j >= L.length) {
+            // конец списка: автопереход молча останавливается, кнопка — подсказывает
+            if (!auto && typeof window.showToast === 'function') window.showToast(dir > 0 ? '⏭ Это последнее видео в списке' : '⏮ Это первое видео в списке');
+            return true;
+        }
+        var t = L[j], url, opts = {};
+        if (t.url) url = t.url;
+        else if (t.done || !t.hash) url = '/api/media/' + encodeURIComponent(t.name);
+        else { url = '/api/torrent/stream/' + t.hash + '/' + t.idx; opts = { torHash: t.hash, torFileIdx: t.idx }; }
+        if (t.hash && t.idx >= 0 && !opts.torHash) opts = { torHash: t.hash, torFileIdx: t.idx };
+        if (auto) opts.autoNextV229 = true;
+        var keep = { list: CTX.list, kind: CTX.kind };
+        try { window.openJennyVideoPlayerV130(url, t.name, opts); } catch (e) { return false; }
+        CTX.list = keep.list; CTX.kind = keep.kind; CTX.sess = S.openSession; // тот же список для следующего нажатия
+        return true;
+    };
+    // кнопки ⏮/⏭ островка и других мест зовут старую функцию — пока открыт родной плеер, ведём их сюда же
+    (function () {
+        function hook() {
+            var f = window.playAdjacentVideoDeckBV216;
+            if (typeof f !== 'function' || f._jnvCtxV1) return;
+            var w = function (dir, ev, auto) {
+                if (S.open && window.jnvCtxAdjacentV1(dir, auto)) { if (ev && ev.stopPropagation) ev.stopPropagation(); return; }
+                return f.apply(this, arguments);
+            };
+            w._jnvCtxV1 = true;
+            window.playAdjacentVideoDeckBV216 = w;
+        }
+        hook(); setInterval(hook, 2000);
+    })();
+    // ================= END [FIX-VIDEO-NATIVE-PLAYLIST-V1] =================
 })();
