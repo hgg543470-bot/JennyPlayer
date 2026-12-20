@@ -1,0 +1,706 @@
+/* ============================================================================
+ * ui_video_native_v1.js — [FIX-VIDEO-NATIVE-V1] Родной видеоплеер
+ *
+ * Склейка:  /bundle_2_player.js, последний модуль списка JENNY_BUNDLE_PLAYER (player.py).
+ * Зачем:    старый видеоплеер (ui_video*.js, videoDeckV131) почти всегда гонит файл через перепаковщик
+ *           live_remux и отдельный звук в RAM: неверная длительность, перемотка «умирает».
+ *           Здесь файл играет НАПРЯМУЮ обычным <video> телефона (аппаратная расшифровка, точная перемотка,
+ *           звук внутри видео). Сервер нужен только для пробы формата (/api/video/native_probe_v1) и для
+ *           файлов, которые телефон сам не играет (звук AC3/DTS, avi/ts): одна копия .mp4 (/api/video/native_prep_v1).
+ *           Реверс — развёрнутые сервером кусочки СО ЗВУКОМ внутри (/api/video/reverse_precache_blob, уже был).
+ * Режимы:   localStorage jennyVideoModeV1 = 'native' (по умолчанию) | 'old'. В «Родном» старый плеер не
+ *           открывается вовсе (его таймеры/буферы спят); в «Старом» всё как было. Старый код не тронут.
+ * YouTube:  пока открывается в старом плеере (там своя сборка потока).
+ * ============================================================================ */
+;(function () {
+    if (window._jnvInstalledV1) return;
+    window._jnvInstalledV1 = true;
+
+    var MODE_KEY = 'jennyVideoModeV1';
+    var POS_KEY = 'jnvPosV1:';
+    var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+    function getMode() { try { return localStorage.getItem(MODE_KEY) || 'native'; } catch (e) { return 'native'; } }
+    function setMode(m) { try { localStorage.setItem(MODE_KEY, m); } catch (e) {} }
+    window.getJennyVideoModeV1 = getMode;
+    window.setJennyVideoModeV1 = setMode;
+
+    function fmt(sec) {
+        sec = Math.max(0, Math.floor(Number(sec) || 0));
+        var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+        var mm = (h > 0 && m < 10) ? '0' + m : String(m);
+        return (h > 0 ? h + ':' : '') + mm + ':' + (s < 10 ? '0' : '') + s;
+    }
+    function bridge(name) {
+        try { var b = window.AndroidBridge; if (b && typeof b[name] === 'function') return b; } catch (e) {}
+        return null;
+    }
+
+    var S = window.jnvStateV1 = {
+        open: false, src: '', playUrl: '', title: '', opts: {}, probe: null, aidx: 0,
+        rev: false, revPaused: false, revSession: 0, revQueue: [], revCur: null, revFetching: false,
+        revEnded: false, spd: 1, fit: 'contain', rot: false, hideTimer: null, loopOn: false,
+        triedPrep: false, lastSave: 0, wantPlay: true, prepPoll: null
+    };
+
+    // ------------------------------------------------------------------ DOM
+    function css() {
+        if (document.getElementById('jnvCssV1')) return;
+        var st = document.createElement('style');
+        st.id = 'jnvCssV1';
+        st.textContent = [
+            '#jnvRootV1{position:fixed;inset:0;z-index:2147483000;background:#000;display:none;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;font-family:system-ui,sans-serif;color:#fff}',
+            '#jnvRootV1.on{display:block}',
+            '#jnvStageV1{position:absolute;inset:0}',
+            '#jnvRootV1.rot #jnvStageV1{width:100vh;height:100vw;top:50%;left:50%;inset:auto;transform:translate(-50%,-50%) rotate(90deg)}',
+            '#jnvStageV1 video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}',
+            '#jnvRootV1.cover #jnvStageV1 video{object-fit:cover}',
+            '#jnvStageV1 video.hid{visibility:hidden}',
+            '#jnvUiV1{position:absolute;inset:0;transition:opacity .25s}',
+            '#jnvRootV1.idle #jnvUiV1{opacity:0;pointer-events:none}',
+            '#jnvRootV1.rot #jnvUiV1{width:100vh;height:100vw;top:50%;left:50%;inset:auto;transform:translate(-50%,-50%) rotate(90deg)}',
+            '.jnv-top{position:absolute;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 10px) 10px 26px;background:linear-gradient(#000c,#0000)}',
+            '.jnv-title{flex:1;min-width:0;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.jnv-b{background:rgba(22,27,34,.82);border:1px solid rgba(255,255,255,.22);color:#fff;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700;flex-shrink:0}',
+            '.jnv-b.on{border-color:#e3b341;color:#e3b341;background:rgba(227,179,65,.18)}',
+            '.jnv-mid{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);display:flex;justify-content:center;gap:34px;align-items:center;pointer-events:none}',
+            '.jnv-mid .jnv-b{pointer-events:auto;border-radius:50%;width:56px;height:56px;padding:0;font-size:18px}',
+            '.jnv-mid .jnv-play{width:74px;height:74px;font-size:28px}',
+            '.jnv-bot{position:absolute;left:0;right:0;bottom:0;padding:30px 12px calc(env(safe-area-inset-bottom,0px) + 10px);background:linear-gradient(#0000,#000c)}',
+            '.jnv-row{display:flex;gap:7px;align-items:center}',
+            '.jnv-time{font-size:12px;font-variant-numeric:tabular-nums;min-width:96px}',
+            '#jnvSeekV1{flex:1;accent-color:#58a6ff;height:28px}',
+            '#jnvSeekV1.rev{accent-color:#e3b341}',
+            '#jnvMsgV1{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(13,17,23,.88);border:1px solid #30363d;border-radius:12px;padding:12px 16px;font-size:13px;max-width:82%;text-align:center;display:none;z-index:3;line-height:1.4}',
+            '#jnvMsgV1.on{display:block}',
+            '#jnvMsgV1 .jnv-b{margin-top:10px}',
+            '.jnv-pop{position:absolute;right:10px;top:calc(env(safe-area-inset-top,0px) + 54px);background:#161b22;border:1px solid #30363d;border-radius:12px;padding:6px;display:none;flex-direction:column;gap:6px;z-index:4;min-width:220px}',
+            '.jnv-pop.on{display:flex}',
+            '.jnv-pop .jnv-b{text-align:left}'
+        ].join('\n');
+        document.head.appendChild(st);
+    }
+
+    function build() {
+        var root = document.getElementById('jnvRootV1');
+        if (root) return root;
+        css();
+        root = document.createElement('div');
+        root.id = 'jnvRootV1';
+        root.innerHTML =
+            '<div id="jnvStageV1">' +
+            '  <video id="jnvVidV1" playsinline webkit-playsinline preload="auto"></video>' +
+            '  <video id="jnvRevAV1" class="hid" playsinline preload="auto"></video>' +
+            '  <video id="jnvRevBV1" class="hid" playsinline preload="auto"></video>' +
+            '</div>' +
+            '<div id="jnvUiV1">' +
+            '  <div class="jnv-top">' +
+            '    <button class="jnv-b" data-a="close">✕</button>' +
+            '    <div class="jnv-title" id="jnvTitleV1"></div>' +
+            '    <button class="jnv-b" data-a="fit" id="jnvFitV1">⛶</button>' +
+            '    <button class="jnv-b" data-a="rot">⟳</button>' +
+            '    <button class="jnv-b" data-a="menu">🎬 ▾</button>' +
+            '  </div>' +
+            '  <div class="jnv-pop" id="jnvPopV1"></div>' +
+            '  <div class="jnv-mid">' +
+            '    <button class="jnv-b" data-a="back10">−10</button>' +
+            '    <button class="jnv-b jnv-play" data-a="play" id="jnvPlayV1">▶</button>' +
+            '    <button class="jnv-b" data-a="fwd10">+10</button>' +
+            '  </div>' +
+            '  <div class="jnv-bot">' +
+            '    <div class="jnv-row"><span class="jnv-time" id="jnvTimeV1">0:00 / 0:00</span>' +
+            '      <input type="range" id="jnvSeekV1" min="0" max="1000" step="1" value="0"></div>' +
+            '    <div class="jnv-row" style="margin-top:6px;justify-content:flex-end">' +
+            '      <button class="jnv-b" data-a="audio" id="jnvAudV1" style="display:none">🔊 1</button>' +
+            '      <button class="jnv-b" data-a="speed" id="jnvSpdV1">1×</button>' +
+            '      <button class="jnv-b" data-a="rev" id="jnvRevBtnV1">⏪ REV</button>' +
+            '    </div>' +
+            '  </div>' +
+            '</div>' +
+            '<div id="jnvMsgV1"></div>';
+        document.body.appendChild(root);
+
+        root.addEventListener('click', function (ev) {
+            var b = ev.target.closest('[data-a]');
+            if (!b) return;
+            ev.stopPropagation();
+            act(b.getAttribute('data-a'), b);
+            poke();
+        });
+        // тап по картинке — показать/спрятать кнопки; двойной тап слева/справа — ±10 с
+        var lastTap = 0, lastX = 0;
+        root.addEventListener('pointerup', function (ev) {
+            if (ev.target.closest('[data-a],#jnvSeekV1,.jnv-pop,#jnvMsgV1')) return;
+            var now = Date.now(), x = ev.clientX, w = window.innerWidth;
+            if (now - lastTap < 300 && Math.abs(x - lastX) < 60) {
+                lastTap = 0;
+                if (x < w * 0.4) skip(-10); else if (x > w * 0.6) skip(10); else togglePlay();
+                poke();
+                return;
+            }
+            lastTap = now; lastX = x;
+            setTimeout(function () {
+                if (lastTap !== now) return;
+                if (root.classList.contains('idle')) poke(); else hideUi();
+            }, 310);
+        });
+        var seek = root.querySelector('#jnvSeekV1');
+        seek.addEventListener('input', function () {
+            S.seeking = true;
+            var d = duration();
+            document.getElementById('jnvTimeV1').textContent = fmt(seek.value / 1000 * d) + ' / ' + fmt(d);
+            poke();
+        });
+        seek.addEventListener('change', function () {
+            S.seeking = false;
+            seekTo(seek.value / 1000 * duration());
+        });
+
+        var v = vid();
+        v.addEventListener('playing', function () { msg(''); syncBtns(); });
+        v.addEventListener('pause', syncBtns);
+        v.addEventListener('waiting', function () { if (!S.rev) msg('⏳ Загрузка…', false, 600); });
+        v.addEventListener('loadedmetadata', onMeta);
+        v.addEventListener('error', onError);
+        v.addEventListener('ended', function () { syncBtns(); poke(); });
+        [revEl(0), revEl(1)].forEach(function (el) {
+            el.addEventListener('ended', function () { if (S.rev && S.revCur && S.revCur.el === el) nextRev(); });
+            el.addEventListener('error', function () { if (S.rev && S.revCur && S.revCur.el === el) nextRev(); });
+        });
+        return root;
+    }
+
+    function vid() { return document.getElementById('jnvVidV1'); }
+    function revEl(i) { return document.getElementById(i ? 'jnvRevBV1' : 'jnvRevAV1'); }
+    function root() { return document.getElementById('jnvRootV1'); }
+
+    var msgTimer = null;
+    function msg(text, withButtons, delayMs) {
+        var el = document.getElementById('jnvMsgV1');
+        if (!el) return;
+        clearTimeout(msgTimer);
+        if (!text) { el.classList.remove('on'); el.innerHTML = ''; return; }
+        var show = function () {
+            el.innerHTML = '<div>' + text + '</div>' + (withButtons ? '<button class="jnv-b" data-a="old">🧪 Открыть в старом плеере</button>' : '');
+            el.classList.add('on');
+        };
+        if (delayMs) msgTimer = setTimeout(show, delayMs); else show();
+    }
+
+    function poke() {
+        var r = root();
+        if (!r) return;
+        r.classList.remove('idle');
+        clearTimeout(S.hideTimer);
+        S.hideTimer = setTimeout(hideUi, 3500);
+    }
+    function hideUi() {
+        var r = root();
+        if (!r || S.seeking) return;
+        if (!isPlaying()) return; // на паузе кнопки не прячем
+        var pop = document.getElementById('jnvPopV1');
+        if (pop && pop.classList.contains('on')) return;
+        r.classList.add('idle');
+    }
+
+    // ------------------------------------------------------------------ время
+    function duration() {
+        var v = vid();
+        var d = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+        if (!d && S.probe && S.probe.dur) d = S.probe.dur;
+        return d;
+    }
+    function revTime() {
+        var c = S.revCur;
+        if (!c) return S.revAnchor || 0;
+        return Math.max(0, c.end - (c.el.currentTime || 0));
+    }
+    function curTime() { return S.rev ? revTime() : (vid().currentTime || 0); }
+    function isPlaying() {
+        if (S.rev) return !S.revPaused;
+        var v = vid();
+        return v && !v.paused && !v.ended;
+    }
+
+    function loop() {
+        if (!S.open) { S.loopOn = false; return; }
+        S.loopOn = true;
+        var d = duration(), t = curTime();
+        if (!S.seeking) {
+            var tEl = document.getElementById('jnvTimeV1');
+            var txt = (S.rev ? '⏪ ' : '') + fmt(t) + ' / ' + fmt(d);
+            if (tEl.textContent !== txt) tEl.textContent = txt;
+            var sk = document.getElementById('jnvSeekV1');
+            if (d > 0) sk.value = String(Math.round(t / d * 1000));
+        }
+        if (S.rev) revTick();
+        var now = Date.now();
+        if (now - S.lastSave > 5000 && d > 0) { S.lastSave = now; savePos(t, d); }
+        requestAnimationFrame(loop);
+    }
+    function savePos(t, d) {
+        try {
+            if (t > 15 && t < d - 20) localStorage.setItem(POS_KEY + S.src, String(Math.round(t)));
+            else localStorage.removeItem(POS_KEY + S.src);
+        } catch (e) {}
+    }
+
+    function syncBtns() {
+        var p = document.getElementById('jnvPlayV1');
+        if (p) p.textContent = isPlaying() ? '⏸' : '▶';
+        var rb = document.getElementById('jnvRevBtnV1');
+        if (rb) rb.classList.toggle('on', S.rev);
+        var sk = document.getElementById('jnvSeekV1');
+        if (sk) sk.classList.toggle('rev', S.rev);
+        var sb = document.getElementById('jnvSpdV1');
+        if (sb) sb.textContent = S.spd + '×';
+        var fb = document.getElementById('jnvFitV1');
+        if (fb) fb.classList.toggle('on', S.fit === 'cover');
+        var ab = document.getElementById('jnvAudV1');
+        var tracks = (S.probe && S.probe.audio) || [];
+        if (ab) {
+            ab.style.display = tracks.length > 1 ? '' : 'none';
+            var t = tracks[S.aidx];
+            ab.textContent = '🔊 ' + (S.aidx + 1) + (t && t.lang ? ' ' + t.lang : '');
+        }
+    }
+
+    // ------------------------------------------------------------------ действия
+    function act(a, btn) {
+        if (a === 'close') return close();
+        if (a === 'play') return togglePlay();
+        if (a === 'back10') return skip(-10);
+        if (a === 'fwd10') return skip(10);
+        if (a === 'rev') return S.rev ? stopRev(true) : startRev(curTime());
+        if (a === 'speed') {
+            var i = SPEEDS.indexOf(S.spd);
+            S.spd = SPEEDS[(i + 1) % SPEEDS.length];
+            applySpeed();
+            return syncBtns();
+        }
+        if (a === 'fit') {
+            S.fit = (S.fit === 'contain') ? 'cover' : 'contain';
+            root().classList.toggle('cover', S.fit === 'cover');
+            return syncBtns();
+        }
+        if (a === 'rot') { S.rot = !S.rot; root().classList.toggle('rot', S.rot); return; }
+        if (a === 'menu') return toggleMenu();
+        if (a === 'old') return openInOld(false);
+        if (a === 'oldAlways') return openInOld(true);
+        if (a === 'audio') return nextAudio();
+        if (a.indexOf('aud:') === 0) return pickAudio(parseInt(a.slice(4), 10) || 0);
+    }
+
+    function toggleMenu() {
+        var pop = document.getElementById('jnvPopV1');
+        if (pop.classList.contains('on')) { pop.classList.remove('on'); return; }
+        var p = S.probe || {};
+        var info = [];
+        if (p.container) info.push(p.container.split(',')[0]);
+        if (p.vcodec) info.push(p.vcodec);
+        if (p.audio && p.audio.length) info.push('звук: ' + p.audio.map(function (a) { return a.codec + (a.lang ? '/' + a.lang : ''); }).join(', '));
+        pop.innerHTML =
+            '<div style="font-size:11px;color:#8b949e;padding:4px 6px">🎬 Родной плеер' + (S.playUrl !== S.src ? ' • через копию .mp4' : ' • файл напрямую') +
+            (info.length ? '<br>' + info.join(' • ') : '') + '</div>' +
+            '<button class="jnv-b" data-a="old">🧪 Открыть это видео в старом плеере</button>' +
+            '<button class="jnv-b" data-a="oldAlways">🧪 Всегда открывать в старом</button>';
+        pop.classList.add('on');
+    }
+
+    function applySpeed() {
+        try { vid().playbackRate = S.spd; } catch (e) {}
+        try { revEl(0).playbackRate = S.spd; revEl(1).playbackRate = S.spd; } catch (e) {}
+    }
+
+    function togglePlay() {
+        if (S.rev) {
+            S.revPaused = !S.revPaused;
+            var c = S.revCur;
+            if (c) { if (S.revPaused) c.el.pause(); else c.el.play().catch(function () {}); }
+            return syncBtns();
+        }
+        var v = vid();
+        if (v.paused || v.ended) {
+            if (v.ended) v.currentTime = 0;
+            v.play().catch(function () {});
+        } else v.pause();
+        syncBtns();
+    }
+    function skip(d) { seekTo(curTime() + d); }
+    function seekTo(sec) {
+        var d = duration();
+        sec = Math.max(0, d > 0 ? Math.min(d - 0.3, sec) : sec);
+        if (S.rev) { startRev(sec, true); return; }
+        try { vid().currentTime = sec; } catch (e) {}
+    }
+
+    // ------------------------------------------------------------------ реверс кусочками
+    function revUrl(end, win) {
+        return '/api/video/reverse_precache_blob?src=' + encodeURIComponent(S.src) +
+            '&pos=' + end.toFixed(1) + '&win=' + win.toFixed(1) + '&aidx=' + S.aidx +
+            '&spd=' + Math.max(1, S.spd).toFixed(2) + '&no_audio=0&t=' + Date.now();
+    }
+    function startRev(fromSec, keepPause) {
+        var wasPaused = keepPause ? (S.rev ? S.revPaused : vid().paused) : false;
+        cleanRev();
+        S.rev = true;
+        S.revPaused = wasPaused;
+        S.revSession++;
+        S.revAnchor = Math.max(0, fromSec);
+        S.revNextEnd = S.revAnchor;
+        S.revFirst = true;
+        try { vid().pause(); } catch (e) {}
+        if (S.revAnchor < 0.3) { stopRev(true); return; }
+        msg('⏪ Готовлю обратный ход…', false, 250);
+        syncBtns();
+        pumpRev();
+    }
+    function pumpRev() {
+        if (!S.rev || S.revFetching) return;
+        if (S.revQueue.length >= 2) return;
+        var end = S.revNextEnd;
+        if (end <= 0.15) return;
+        // первый кусочек короткий — чтобы обратный ход начался быстро; дальше длиннее
+        var win = Math.min(end, S.revFirst ? 4 : 15);
+        S.revFirst = false;
+        S.revNextEnd = Math.max(0, end - win);
+        var sess = S.revSession;
+        S.revFetching = true;
+        var ctrl = new AbortController();
+        S.revCtrl = ctrl;
+        fetch(revUrl(end, win), { signal: ctrl.signal }).then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.blob();
+        }).then(function (blob) {
+            S.revFetching = false;
+            if (sess !== S.revSession) return;
+            if (!blob || blob.size < 1024) throw new Error('пустой кусок');
+            S.revQueue.push({ end: end, win: win, url: URL.createObjectURL(blob) });
+            if (!S.revCur) nextRev(); else preloadNext();
+            pumpRev();
+        }).catch(function (e) {
+            S.revFetching = false;
+            if (sess !== S.revSession || (e && e.name === 'AbortError')) return;
+            S.revErrors = (S.revErrors || 0) + 1;
+            if (S.revErrors <= 2) { S.revNextEnd = end; setTimeout(pumpRev, 600); return; }
+            stopRev(false);
+            msg('⚠️ Обратный ход не получился: ' + (e && e.message ? e.message : e), false);
+            setTimeout(function () { msg(''); }, 3500);
+        });
+    }
+    function preloadNext() {
+        var nx = S.revQueue[0];
+        if (!nx || nx.el) return;
+        var free = (S.revCur && S.revCur.el === revEl(0)) ? revEl(1) : revEl(0);
+        nx.el = free;
+        free.src = nx.url;
+        free.playbackRate = S.spd;
+        try { free.load(); } catch (e) {}
+    }
+    function nextRev() {
+        var old = S.revCur;
+        var nx = S.revQueue.shift();
+        if (!nx) {
+            if (old && old.end - old.win <= 0.2) { finishRevAtStart(); return; }
+            // кусок ещё готовится — держим последний кадр, показываем ожидание
+            S.revWaiting = true;
+            msg('⏪ Готовлю следующий кусок…', false, 300);
+            pumpRev();
+            return;
+        }
+        S.revWaiting = false;
+        if (!nx.el) {
+            nx.el = (old && old.el === revEl(0)) ? revEl(1) : revEl(0);
+            nx.el.src = nx.url;
+        }
+        nx.el.playbackRate = S.spd;
+        nx.el.classList.remove('hid');
+        vid().classList.add('hid');
+        if (!S.revPaused) nx.el.play().catch(function () {});
+        S.revCur = nx;
+        msg('');
+        if (old) {
+            old.el.classList.add('hid');
+            try { old.el.pause(); old.el.removeAttribute('src'); old.el.load(); } catch (e) {}
+            try { URL.revokeObjectURL(old.url); } catch (e) {}
+        }
+        syncBtns();
+        preloadNext();
+        pumpRev();
+    }
+    function revTick() {
+        if (S.revWaiting && S.revQueue.length) nextRev();
+    }
+    function finishRevAtStart() {
+        // дошли до начала: как в старом плеере — дальше обычное воспроизведение с нуля
+        stopRev(true, 0);
+    }
+    function cleanRev() {
+        S.revSession++;
+        try { if (S.revCtrl) S.revCtrl.abort(); } catch (e) {}
+        S.revFetching = false;
+        S.revErrors = 0;
+        S.revWaiting = false;
+        var all = S.revQueue.slice();
+        if (S.revCur) all.push(S.revCur);
+        all.forEach(function (c) { try { URL.revokeObjectURL(c.url); } catch (e) {} });
+        [revEl(0), revEl(1)].forEach(function (el) {
+            if (!el) return;
+            el.classList.add('hid');
+            try { el.pause(); el.removeAttribute('src'); el.load(); } catch (e) {}
+        });
+        S.revQueue = [];
+        S.revCur = null;
+    }
+    function stopRev(resume, atSec) {
+        if (!S.rev) return;
+        var t = (atSec !== undefined) ? atSec : revTime();
+        var paused = S.revPaused;
+        cleanRev();
+        S.rev = false;
+        var v = vid();
+        v.classList.remove('hid');
+        try { v.currentTime = t; } catch (e) {}
+        if (resume && !paused) v.play().catch(function () {});
+        msg('');
+        syncBtns();
+    }
+
+    // ------------------------------------------------------------------ звуковые дорожки
+    function nextAudio() {
+        var n = ((S.probe && S.probe.audio) || []).length;
+        if (n < 2) return;
+        pickAudio((S.aidx + 1) % n);
+    }
+    function pickAudio(i) {
+        var tracks = (S.probe && S.probe.audio) || [];
+        if (!tracks[i] || i === S.aidx) return;
+        var t = curTime();
+        S.aidx = i;
+        syncBtns();
+        if (i === 0 && !S.probe.need_prep) { setSource(S.src, t); return; }
+        prepare(t);
+    }
+
+    // ------------------------------------------------------------------ открытие / закрытие
+    function setSource(url, startAt) {
+        var v = vid();
+        S.playUrl = url;
+        S.pendingStart = startAt || 0;
+        v.classList.remove('hid');
+        v.playbackRate = S.spd;
+        v.src = url;
+        try { v.load(); } catch (e) {}
+        if (S.wantPlay) v.play().catch(function () {});
+    }
+    function onMeta() {
+        var v = vid();
+        if (S.pendingStart > 0 && S.pendingStart < v.duration - 1) { try { v.currentTime = S.pendingStart; } catch (e) {} }
+        S.pendingStart = 0;
+        applySpeed();
+        syncBtns();
+    }
+    function onError() {
+        if (!S.open || S.rev) return;
+        var v = vid(), code = v.error ? v.error.code : 0;
+        if (!S.triedPrep && S.probe && S.probe.is_local_file && S.probe.video_ok && S.playUrl === S.src) {
+            S.triedPrep = true;
+            prepare(v.currentTime || 0);
+            return;
+        }
+        msg('⚠️ Телефон не смог открыть это видео (код ' + code + ').', true);
+    }
+    function prepare(startAt) {
+        S.triedPrep = true;
+        clearInterval(S.prepPoll);
+        var sess = S.openSession;
+        var tick = function () {
+            fetch('/api/video/native_prep_v1?src=' + encodeURIComponent(S.src) + '&aidx=' + S.aidx + '&t=' + Date.now())
+                .then(function (r) { return r.json(); })
+                .then(function (j) {
+                    if (sess !== S.openSession) { clearInterval(S.prepPoll); return; }
+                    if (j.state === 'done') {
+                        clearInterval(S.prepPoll);
+                        msg('');
+                        setSource(j.url, startAt);
+                    } else if (j.state === 'running') {
+                        msg('🔧 Готовлю копию, которую телефон умеет играть (видео не перекодируется): ' + (j.pct || 0) + '%', true);
+                    } else {
+                        clearInterval(S.prepPoll);
+                        msg('⚠️ Не получилось подготовить видео: ' + (j.error || 'ошибка'), true);
+                    }
+                }).catch(function () {});
+        };
+        tick();
+        S.prepPoll = setInterval(tick, 900);
+    }
+
+    function pauseOthers() {
+        try { if (typeof window.pauseOtherIslandModesV263 === 'function') window.pauseOtherIslandModesV263('music', 'deckB'); } catch (e) {}
+        try { var p = document.getElementById('player'); if (p && !p.paused) p.pause(); } catch (e) {}
+        try {
+            var st = window._vidStateV130;
+            if (st && st.active && typeof window.closeVideoPlayerV130 === 'function') window.closeVideoPlayerV130();
+        } catch (e) {}
+    }
+
+    function openNative(url, title, opts) {
+        build();
+        pauseOthers();
+        if (S.open) close(true);
+        S.open = true;
+        S.openSession = (S.openSession || 0) + 1;
+        S.src = url; S.title = title || 'Видео'; S.opts = opts || {};
+        S.probe = null; S.aidx = 0; S.triedPrep = false; S.rev = false; S.wantPlay = true;
+        var r = root();
+        r.classList.add('on');
+        r.classList.toggle('rot', S.rot);
+        r.classList.toggle('cover', S.fit === 'cover');
+        document.getElementById('jnvTitleV1').textContent = S.title;
+        document.getElementById('jnvPopV1').classList.remove('on');
+        msg('⏳ Открываю…', false, 400);
+        var b = bridge('setVideoFullscreenLock');
+        if (b) { try { b.setVideoFullscreenLock(true, false); } catch (e) {} }
+        poke();
+        if (!S.loopOn) requestAnimationFrame(loop);
+
+        var startAt = 0;
+        try { startAt = parseFloat(localStorage.getItem(POS_KEY + url) || '0') || 0; } catch (e) {}
+        var sess = S.openSession;
+        var probeCtrl = new AbortController();
+        var to = setTimeout(function () { probeCtrl.abort(); }, 9000);
+        fetch('/api/video/native_probe_v1?src=' + encodeURIComponent(url) + '&t=' + Date.now(), { signal: probeCtrl.signal })
+            .then(function (r) { return r.json(); })
+            .catch(function () { return null; })
+            .then(function (p) {
+                clearTimeout(to);
+                if (sess !== S.openSession) return;
+                S.probe = (p && p.status === 'ok') ? p : null;
+                syncBtns();
+                if (S.probe && !S.probe.video_ok && S.probe.vcodec) {
+                    msg('Формат видео «' + S.probe.vcodec + '» телефон сам не играет — открываю в старом плеере…');
+                    setTimeout(function () { if (sess === S.openSession) openInOld(false); }, 900);
+                    return;
+                }
+                if (S.probe && S.probe.need_prep) {
+                    if (!S.probe.is_local_file) {
+                        msg('Этот файл ещё качается, а его формат телефону нужно подготовить — открываю в старом плеере…');
+                        setTimeout(function () { if (sess === S.openSession) openInOld(false); }, 900);
+                        return;
+                    }
+                    prepare(startAt);
+                    return;
+                }
+                setSource(url, startAt);
+            });
+    }
+
+    function close(silent) {
+        if (!S.open) return;
+        var d = duration();
+        if (d > 0) savePos(curTime(), d);
+        S.open = false;
+        S.openSession = (S.openSession || 0) + 1;
+        clearInterval(S.prepPoll);
+        cleanRev();
+        S.rev = false;
+        var v = vid();
+        try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {}
+        msg('');
+        var r = root();
+        if (r) r.classList.remove('on', 'idle');
+        if (!silent) {
+            var b = bridge('setVideoFullscreenLock');
+            if (b) { try { b.setVideoFullscreenLock(false, false); } catch (e) {} }
+        }
+    }
+    window.closeJennyNativeVideoV1 = close;
+
+    function openInOld(always) {
+        var url = S.src, title = S.title, opts = S.opts, t = curTime();
+        if (always) setMode('old');
+        close();
+        try { localStorage.setItem('jnvLastOldPosV1', String(t)); } catch (e) {}
+        S.forceOld = true;
+        try { window.openJennyVideoPlayerV130(url, title, opts); } finally { S.forceOld = false; }
+    }
+
+    // ------------------------------------------------------------------ перехват входа
+    // повторная установка нужна, если какой-то модуль позже подменит вход; каждая обёртка помнит СВОЙ «предыдущий»
+    function chainHasOurs(f) {
+        for (var i = 0; f && i < 30; i++) { if (f._jnvWrappedV1) return true; f = f._jnvInnerV1; }
+        return false;
+    }
+    function install() {
+        var cur = window.openJennyVideoPlayerV130;
+        if (typeof cur !== 'function' || cur._jnvWrappedV1) return;
+        var inner = cur;
+        var wrapped = function (streamUrl, titleStr, opts) {
+            opts = opts || {};
+            var s = String(streamUrl || '');
+            var isYt = Boolean(opts.isYoutube) || s.indexOf('/api/youtube/') !== -1 || /\[YT\]|YouTube/i.test(String(titleStr || ''));
+            if (!S.forceOld && !S.inWrapper && getMode() === 'native' && !isYt) {
+                openNative(s, titleStr, opts);
+                return Promise.resolve(true);
+            }
+            // внутри цепочки могла остаться наша прежняя обёртка — она должна просто пропустить вызов дальше
+            S.inWrapper = true;
+            var r;
+            try { r = inner.apply(this, arguments); } finally { S.inWrapper = false; }
+            if (getMode() === 'old' && !isYt) setTimeout(addNativeChipToOld, 400);
+            return r;
+        };
+        wrapped._jnvInnerV1 = inner;
+        wrapped._jnvWrappedV1 = true;
+        // флажок острова: его обёртка уже стоит внутри цепочки (или будет поставлена поверх нашей)
+        if (cur._v262IslandHooked) wrapped._v262IslandHooked = true;
+        window.openJennyVideoPlayerV130 = wrapped;
+    }
+    // в старом плеере — кнопка вернуться в «Родной»
+    function addNativeChipToOld() {
+        if (document.getElementById('jnvChipOldV1')) return;
+        var closeBtn = document.querySelector('button[onclick*="closeVideoPlayerV130"]');
+        if (!closeBtn || !closeBtn.parentElement) return;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.id = 'jnvChipOldV1';
+        b.className = closeBtn.className;
+        b.textContent = '🎬 Родной';
+        b.onclick = function (ev) {
+            if (ev) ev.stopPropagation();
+            var st = window._vidStateV130 || {};
+            var url = st.currentUrl, title = st.currentTitle;
+            setMode('native');
+            try { window.closeVideoPlayerV130(); } catch (e) {}
+            if (url) window.openJennyVideoPlayerV130(url, title, { torHash: st.torHash || undefined, torFileIdx: st.torFileIdx });
+        };
+        closeBtn.parentElement.insertBefore(b, closeBtn);
+    }
+
+    install();
+    document.addEventListener('DOMContentLoaded', install);
+    setTimeout(install, 1500);
+    setTimeout(install, 5000);
+
+    // «Назад» Android: пока открыт родной плеер, MainActivity зовёт toggleVideoNativeFullscreenV132 — закрываем видео
+    function installBack() {
+        var cur = window.toggleVideoNativeFullscreenV132;
+        if (cur && cur._jnvBackV1) return;
+        var w = function () {
+            if (S.open) {
+                var pop = document.getElementById('jnvPopV1');
+                if (pop && pop.classList.contains('on')) { pop.classList.remove('on'); return; }
+                close();
+                return;
+            }
+            if (typeof cur === 'function') return cur.apply(this, arguments);
+            var b = bridge('setVideoFullscreenLock');
+            if (b) { try { b.setVideoFullscreenLock(false, false); } catch (e) {} }
+        };
+        w._jnvBackV1 = true;
+        window.toggleVideoNativeFullscreenV132 = w;
+    }
+    installBack();
+    setTimeout(installBack, 1500);
+    setTimeout(installBack, 5000);
+})();

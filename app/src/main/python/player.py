@@ -298,6 +298,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_easyai_v1.js',        # [FIX-EASY-AI-KEY-V1] «🎁 Бесплатный ИИ в пару нажатий»: ключ OpenRouter/Google без копирования и вставки
     'ui_assist_v1.js',        # [FIX-ASSIST-FIND-V1] ИИ в строке поиска торрентов ([FIX-CS-ONE-LINE-V1]: кнопки «Помочь найти» больше нет): фраза → ИИ → поиск; «🙅 Не то» — другой вариант
     'ui_torbar_v1.js',        # [FIX-TOR-BAR-V1] верх Торрент-студии: 🧲 в шапке (magnet / зажать — .torrent), ⚙️ фильтры в окошке, старые ядра спрятаны
+    'ui_video_native_v1.js',  # [FIX-VIDEO-NATIVE-V1] родной видеоплеер (видео напрямую, перемотка, реверс кусочками); переключатель «Родной / Старый»
 ]
 
 
@@ -21980,3 +21981,204 @@ _override_bottle_route_v212('/api/pcm_chunk_v71/<filename:path>', 'GET', get_pcm
 _override_bottle_route_v212('/api/media/<filename:path>', 'GET', serve_media_v420)
 _override_bottle_route_v212('/api/media/<filename:path>', 'HEAD', serve_media_v420)
 # ================= END [XFLAC-SEG-V420] =================
+
+
+# ================= [FIX-VIDEO-NATIVE-V1] Родной видеоплеер: проба формата и подготовка файлов =================
+# Родной плеер играет файл напрямую через <video> телефона (правильная длительность и перемотка).
+# Сервер нужен только чтобы: 1) узнать контейнер/кодеки (ffmpeg -i), 2) для файлов, которые телефон
+# сам не играет (звук AC3/DTS, контейнер avi/ts …), один раз собрать копию .mp4: видео копируется
+# как есть, звук перекодируется в AAC. Копия лежит в кэше приложения, держим не больше 3 штук.
+_JNV_VCODECS_OK_V1 = {"h264", "hevc", "vp8", "vp9", "av1"}
+_JNV_ACODECS_OK_V1 = {"aac", "mp3", "opus", "vorbis", "flac"}
+_JNV_FORMATS_OK_V1 = ("mov", "mp4", "m4a", "3gp", "matroska", "webm")
+_JNV_PREP_JOBS_V1 = {}
+_JNV_PREP_LOCK_V1 = threading.Lock()
+
+
+def _jnv_cache_dir_v1():
+    d = os.path.join(tempfile.gettempdir(), "jenny_native_video_v1")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _jnv_parse_ffmpeg_info_v1(text):
+    info = {"container": "", "dur": 0.0, "vcodec": "", "audio": []}
+    m = re.search(r"Input #0, ([^ ]+?), from", text)
+    if m:
+        info["container"] = m.group(1)
+    m = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", text)
+    if m:
+        info["dur"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    a_idx = 0
+    for line in text.splitlines():
+        ms = re.search(r"Stream #\d+:\d+(?:\[[^\]]*\])?(?:\(([a-zA-Z]+)\))?: (Video|Audio): ([a-zA-Z0-9_]+)", line)
+        if not ms:
+            continue
+        lang, kind, codec = (ms.group(1) or ""), ms.group(2), ms.group(3).lower()
+        if kind == "Video":
+            if not info["vcodec"] and "attached pic" not in line:
+                info["vcodec"] = codec
+        else:
+            info["audio"].append({"idx": a_idx, "codec": codec, "lang": lang,
+                                  "default": "(default)" in line, "ok": codec in _JNV_ACODECS_OK_V1})
+            a_idx += 1
+    return info
+
+
+def _jnv_probe_v1(src):
+    path = _resolve_rev_src_input_v223(src, 0.0)
+    if not path:
+        return {"status": "error", "error": "файл не найден"}
+    ff = find_ffmpeg_binary()
+    try:
+        pr = subprocess.run([ff, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        text = pr.stderr.decode("utf-8", errors="replace")
+    except Exception as e:
+        return {"status": "error", "error": "ffmpeg: " + str(e)}
+    info = _jnv_parse_ffmpeg_info_v1(text)
+    cont = info["container"]
+    info["status"] = "ok"
+    info["is_local_file"] = os.path.isfile(path)
+    info["video_ok"] = info["vcodec"] in _JNV_VCODECS_OK_V1
+    info["container_ok"] = any(c in cont.split(",") for c in _JNV_FORMATS_OK_V1)
+    first_audio = info["audio"][0] if info["audio"] else None
+    info["audio_ok"] = (first_audio is None) or bool(first_audio["ok"])
+    info["need_prep"] = bool(info["video_ok"] and (not info["container_ok"] or not info["audio_ok"]))
+    return info
+
+
+def _jnv_prune_v1(keep_name):
+    try:
+        d = _jnv_cache_dir_v1()
+        files = [os.path.join(d, f) for f in os.listdir(d) if f.endswith(".mp4") and f != keep_name]
+        files.sort(key=lambda f: os.path.getmtime(f), reverse=True)
+        for f in files[2:]:
+            try:
+                os.remove(f)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _jnv_prep_start_v1(src, aidx):
+    info = _jnv_probe_v1(src)
+    if info.get("status") != "ok":
+        return {"state": "error", "error": info.get("error") or "проба не удалась"}
+    if not info.get("is_local_file"):
+        return {"state": "error", "error": "файл ещё не скачан целиком"}
+    path = _resolve_rev_src_input_v223(src, 0.0)
+    key = hashlib.sha1((path + "|" + str(aidx) + "|v1").encode("utf-8")).hexdigest()[:16]
+    name = key + ".mp4"
+    out = os.path.join(_jnv_cache_dir_v1(), name)
+    url = "/api/video/native_file_v1/" + name
+    with _JNV_PREP_LOCK_V1:
+        job = _JNV_PREP_JOBS_V1.get(key)
+        if job and job["state"] in ("running", "done"):
+            if job["state"] == "done" and not os.path.isfile(out):
+                job = None
+            else:
+                return dict(job)
+        if os.path.isfile(out):
+            os.utime(out, None)
+            job = {"state": "done", "pct": 100, "url": url}
+            _JNV_PREP_JOBS_V1[key] = job
+            return dict(job)
+        try:
+            need = os.path.getsize(path) * 1.1 + 50 * 1024 * 1024
+            if shutil.disk_usage(_jnv_cache_dir_v1()).free < need:
+                return {"state": "error", "error": "мало свободного места для копии"}
+        except Exception:
+            pass
+        job = {"state": "running", "pct": 0, "url": url}
+        _JNV_PREP_JOBS_V1[key] = job
+
+    a_list = info.get("audio") or []
+    a_ok = bool(a_list[aidx]["ok"]) if 0 <= aidx < len(a_list) else True
+    dur = float(info.get("dur") or 0.0)
+
+    def _run():
+        part = out + ".part"
+        ff = find_ffmpeg_binary()
+        cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
+               "-i", path, "-map", "0:v:0", "-map", "0:a:" + str(int(aidx)) + "?", "-c:v", "copy"]
+        if info.get("vcodec") == "hevc":
+            cmd += ["-tag:v", "hvc1"]
+        if a_ok:
+            cmd += ["-c:a", "copy"]
+        else:
+            cmd += ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+        cmd += ["-sn", "-dn", "-movflags", "+faststart", "-f", "mp4", part]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                    try:
+                        t_sec = int(line.split("=", 1)[1]) / 1000000.0
+                        if dur > 0:
+                            job["pct"] = max(0, min(99, int(t_sec * 100 / dur)))
+                    except Exception:
+                        pass
+            err = proc.stderr.read().decode("utf-8", errors="replace")[-400:]
+            rc = proc.wait()
+            if rc == 0 and os.path.isfile(part) and os.path.getsize(part) > 1024:
+                os.replace(part, out)
+                job["pct"] = 100
+                job["state"] = "done"
+                _jnv_prune_v1(name)
+            else:
+                job["state"] = "error"
+                job["error"] = "ffmpeg код " + str(rc) + ": " + err
+        except Exception as e:
+            job["state"] = "error"
+            job["error"] = str(e)
+        finally:
+            if job["state"] != "done":
+                try:
+                    os.remove(part)
+                except Exception:
+                    pass
+
+    threading.Thread(target=_run, daemon=True).start()
+    return dict(job)
+
+
+def api_video_native_probe_v1():
+    response.content_type = 'application/json; charset=utf-8'
+    src = (request.query.get('src') or '').strip()
+    if not src:
+        return json.dumps({"status": "error", "error": "нет src"})
+    try:
+        return json.dumps(_jnv_probe_v1(src), ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "error": str(e)}, ensure_ascii=False)
+
+
+def api_video_native_prep_v1():
+    response.content_type = 'application/json; charset=utf-8'
+    src = (request.query.get('src') or '').strip()
+    try:
+        aidx = max(0, int(request.query.get('aidx') or 0))
+    except Exception:
+        aidx = 0
+    if not src:
+        return json.dumps({"state": "error", "error": "нет src"})
+    try:
+        return json.dumps(_jnv_prep_start_v1(src, aidx), ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"state": "error", "error": str(e)}, ensure_ascii=False)
+
+
+def api_video_native_file_v1(name):
+    if not re.fullmatch(r"[0-9a-f]{16}\.mp4", name or ""):
+        response.status = 404
+        return "Not found"
+    return static_file(name, root=_jnv_cache_dir_v1(), mimetype='video/mp4')
+
+
+_override_bottle_route_v212('/api/video/native_probe_v1', 'GET', api_video_native_probe_v1)
+_override_bottle_route_v212('/api/video/native_prep_v1', 'GET', api_video_native_prep_v1)
+_override_bottle_route_v212('/api/video/native_file_v1/<name>', 'GET', api_video_native_file_v1)
+_override_bottle_route_v212('/api/video/native_file_v1/<name>', 'HEAD', api_video_native_file_v1)
+# ================= END [FIX-VIDEO-NATIVE-V1] =================
