@@ -20,7 +20,10 @@
     var POS_KEY = 'jnvPosV1:';
     var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-    function getMode() { try { return localStorage.getItem(MODE_KEY) || 'native'; } catch (e) { return 'native'; } }
+    // [FIX-VIDEO-OLD-SHUT-V1] 20.12.2026, пользователь: «старый плеер отключи, перекрой трубы». Код старого плеера
+    // не удалён — просто родной плеер больше никогда туда не отправляет (кроме YouTube, у него свой поток).
+    var OLD_SHUT = true;
+    function getMode() { if (OLD_SHUT) return 'native'; try { return localStorage.getItem(MODE_KEY) || 'native'; } catch (e) { return 'native'; } }
     function setMode(m) { try { localStorage.setItem(MODE_KEY, m); } catch (e) {} }
     window.getJennyVideoModeV1 = getMode;
     window.setJennyVideoModeV1 = setMode;
@@ -89,9 +92,9 @@
         root.id = 'jnvRootV1';
         root.innerHTML =
             '<div id="jnvStageV1">' +
-            '  <video id="jnvVidV1" playsinline webkit-playsinline preload="auto"></video>' +
-            '  <video id="jnvRevAV1" class="hid" playsinline preload="auto"></video>' +
-            '  <video id="jnvRevBV1" class="hid" playsinline preload="auto"></video>' +
+            '  <video id="jnvVidV1" playsinline webkit-playsinline crossorigin="anonymous" preload="auto"></video>' +
+            '  <video id="jnvRevAV1" class="hid" playsinline crossorigin="anonymous" preload="auto"></video>' +
+            '  <video id="jnvRevBV1" class="hid" playsinline crossorigin="anonymous" preload="auto"></video>' +
             '</div>' +
             '<div id="jnvUiV1">' +
             '  <div class="jnv-top">' +
@@ -181,7 +184,7 @@
         clearTimeout(msgTimer);
         if (!text) { el.classList.remove('on'); el.innerHTML = ''; return; }
         var show = function () {
-            el.innerHTML = '<div>' + text + '</div>' + (withButtons ? '<button class="jnv-b" data-a="old">🧪 Открыть в старом плеере</button>' : '');
+            el.innerHTML = '<div>' + text + '</div>' + (withButtons && !OLD_SHUT ? '<button class="jnv-b" data-a="old">🧪 Открыть в старом плеере</button>' : '');
             el.classList.add('on');
         };
         if (delayMs) msgTimer = setTimeout(show, delayMs); else show();
@@ -290,6 +293,7 @@
         if (a === 'old') return openInOld(false);
         if (a === 'oldAlways') return openInOld(true);
         if (a === 'audio') return nextAudio();
+        if (a === 'audroute') { if (window.jnvToggleAudioRouteV1) window.jnvToggleAudioRouteV1(); document.getElementById('jnvPopV1').classList.remove('on'); return toggleMenu(); }
         if (a.indexOf('aud:') === 0) return pickAudio(parseInt(a.slice(4), 10) || 0);
     }
 
@@ -304,8 +308,10 @@
         pop.innerHTML =
             '<div style="font-size:11px;color:#8b949e;padding:4px 6px">🎬 Родной плеер' + (S.playUrl !== S.src ? ' • через копию .mp4' : ' • файл напрямую') +
             (info.length ? '<br>' + info.join(' • ') : '') + '</div>' +
-            '<button class="jnv-b" data-a="old">🧪 Открыть это видео в старом плеере</button>' +
-            '<button class="jnv-b" data-a="oldAlways">🧪 Всегда открывать в старом</button>';
+            (OLD_SHUT ? '' : '<button class="jnv-b" data-a="old">🧪 Открыть это видео в старом плеере</button>' +
+            '<button class="jnv-b" data-a="oldAlways">🧪 Всегда открывать в старом</button>') +
+            // [FIX-VIDEO-NATIVE-DECKB-AUDIO-V1] переключатель: звук через Деку Б или напрямую
+            '<button class="jnv-b" data-a="audroute">' + ((window.jnvAudioViaDeckBV1 && window.jnvAudioViaDeckBV1()) ? '🎚 Звук: через Деку Б (нажми — напрямую)' : '🔈 Звук: напрямую (нажми — через Деку Б)') + '</button>';
         pop.classList.add('on');
     }
 
@@ -493,6 +499,7 @@
         v.playbackRate = S.spd;
         v.src = url;
         try { v.load(); } catch (e) {}
+        if (typeof window.jnvRouteAudioV1 === 'function') window.jnvRouteAudioV1(); // [FIX-VIDEO-NATIVE-DECKB-AUDIO-V1]
         if (S.wantPlay) v.play().catch(function () {});
     }
     function onMeta() {
@@ -580,13 +587,14 @@
                 S.probe = (p && p.status === 'ok') ? p : null;
                 syncBtns();
                 if (S.probe && !S.probe.video_ok && S.probe.vcodec) {
-                    msg('Формат видео «' + S.probe.vcodec + '» телефон сам не играет — открываю в старом плеере…');
-                    setTimeout(function () { if (sess === S.openSession) openInOld(false); }, 900);
+                    msg('Формат видео «' + S.probe.vcodec + '» телефон сам не играет' + (OLD_SHUT ? '. Пока такое не открыть.' : ' — открываю в старом плеере…'));
+                    if (!OLD_SHUT) setTimeout(function () { if (sess === S.openSession) openInOld(false); }, 900);
                     return;
                 }
                 if (S.probe && S.probe.need_prep) {
                     if (!S.probe.is_local_file) {
-                        msg('Этот файл ещё качается, а его формат телефону нужно подготовить — открываю в старом плеере…');
+                        msg('Этот файл ещё качается, а его звук телефону нужно подготовить' + (OLD_SHUT ? '. Пробую играть как есть — если звука нет, открой, когда докачается.' : ' — открываю в старом плеере…'));
+                        if (OLD_SHUT) { setTimeout(function () { if (sess === S.openSession) { msg(''); setSource(url, startAt); } }, 2500); return; }
                         setTimeout(function () { if (sess === S.openSession) openInOld(false); }, 900);
                         return;
                     }
@@ -619,6 +627,7 @@
     window.closeJennyNativeVideoV1 = close;
 
     function openInOld(always) {
+        if (OLD_SHUT) { msg('Старый плеер отключён.'); return; }
         var url = S.src, title = S.title, opts = S.opts, t = curTime();
         if (always) setMode('old');
         close();
@@ -641,7 +650,7 @@
             opts = opts || {};
             var s = String(streamUrl || '');
             var isYt = Boolean(opts.isYoutube) || s.indexOf('/api/youtube/') !== -1 || /\[YT\]|YouTube/i.test(String(titleStr || ''));
-            if (!S.forceOld && !S.inWrapper && getMode() === 'native' && !isYt) {
+            if ((OLD_SHUT || !S.forceOld) && !S.inWrapper && getMode() === 'native' && !isYt) {
                 openNative(s, titleStr, opts);
                 return Promise.resolve(true);
             }
@@ -794,4 +803,67 @@
     });
     window.addEventListener('pointercancel', function () { dbDown = null; }, true);
     // ================= END [FIX-VIDEO-NATIVE-DECKB-V1] =================
+
+    // ================= [FIX-VIDEO-NATIVE-DECKB-AUDIO-V1] Звук родного плеера через Деку Б =================
+    // 20.12.2026, пользователь: «панель лучше не трогать, просто пусти звук через нее».
+    // Звук всех трёх видео родного плеера (обычное + два для реверса) подаётся на вход цепочки Деки Б
+    // (videoDeckV131.inputMixer): дальше её предусилитель, эквалайзер, компрессоры, громкость и спектр.
+    // Подаём не на вход старого видео (htmlGain): старый плеер сам глушит его, когда стоит/реверсит.
+    // В меню 🎬 ▾ можно переключить «напрямую» (мимо обработки) — если вдруг звук отстанет от картинки
+    // (цепочка обработки добавляет задержку, особенно на Bluetooth). Выбор хранится в jnvAudioRouteV1.
+    var AR_KEY = 'jnvAudioRouteV1';
+    window.jnvAudioViaDeckBV1 = function () { try { return (localStorage.getItem(AR_KEY) || 'deckb') === 'deckb'; } catch (e) { return true; } };
+    var AR = { srcs: [], out: null, ctx: null, via: null };
+    window.jnvRouteAudioV1 = function () {
+        try {
+            if (typeof window.initVideoDeckAudioV131 === 'function') window.initVideoDeckAudioV131();
+        } catch (e) {}
+        var vd = window.videoDeckV131;
+        if (!vd || !vd.ctx || !vd.inputMixer) return false;
+        try {
+            if (!AR.out || AR.ctx !== vd.ctx) {
+                AR.ctx = vd.ctx;
+                AR.out = vd.ctx.createGain();
+                AR.out.gain.value = 1.0;
+                AR.srcs = [];
+                [vid(), revEl(0), revEl(1)].forEach(function (el) {
+                    if (!el) return;
+                    var n = vd.ctx.createMediaElementSource(el);
+                    n.connect(AR.out);
+                    AR.srcs.push(n);
+                });
+                AR.via = null;
+            }
+            var want = window.jnvAudioViaDeckBV1() ? 'deckb' : 'direct';
+            if (AR.via !== want) {
+                try { AR.out.disconnect(); } catch (e) {}
+                AR.out.connect(want === 'deckb' ? vd.inputMixer : vd.ctx.destination);
+                AR.via = want;
+            }
+            if (vd.ctx.state === 'suspended') vd.ctx.resume().catch(function () {});
+            return true;
+        } catch (e) {
+            try { console.warn('[jnv] audio route', e); } catch (e2) {}
+            return false;
+        }
+    };
+    window.jnvToggleAudioRouteV1 = function () {
+        var nv = window.jnvAudioViaDeckBV1() ? 'direct' : 'deckb';
+        try { localStorage.setItem(AR_KEY, nv); } catch (e) {}
+        window.jnvRouteAudioV1();
+        msg(nv === 'deckb' ? '🎚 Звук идёт через Деку Б' : '🔈 Звук идёт напрямую', false, 0);
+        setTimeout(function () { msg(''); }, 1800);
+    };
+    // Если контекст звука Деки Б уснул (Android его иногда усыпляет) — будим, пока видео играет.
+    setInterval(function () {
+        if (!S.open || !AR.ctx) return;
+        if (AR.ctx.state === 'suspended' && isPlaying()) AR.ctx.resume().catch(function () {});
+    }, 1000);
+    ['play', 'playing'].forEach(function (tp) {
+        document.addEventListener(tp, function (ev) {
+            var t = ev.target;
+            if (t && t.id && /^jnv(Vid|RevA|RevB)V1$/.test(t.id)) window.jnvRouteAudioV1();
+        }, true);
+    });
+    // ================= END [FIX-VIDEO-NATIVE-DECKB-AUDIO-V1] =================
 })();
