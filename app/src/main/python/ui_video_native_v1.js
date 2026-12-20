@@ -107,6 +107,7 @@
             '    <button class="jnv-b" data-a="fit" id="jnvFitV1">⛶</button>' +
             '    <button class="jnv-b" data-a="full" id="jnvFullBtnV1">⛶</button>' + // [FIX-VIDEO-NATIVE-FULL-V1]
             '    <button class="jnv-b" data-a="rot">⟳</button>' +
+            '    <button class="jnv-b" data-a="mini" title="Свернуть в маленькое окно">▣</button>' + // [FIX-VIDEO-NATIVE-MINI-V1]
             '    <button class="jnv-b" data-a="menu">🎬 ▾</button>' +
             '  </div>' +
             '  <div class="jnv-pop" id="jnvPopV1"></div>' +
@@ -312,6 +313,7 @@
         if (a === 'audroute') { if (window.jnvToggleAudioRouteV1) window.jnvToggleAudioRouteV1(); document.getElementById('jnvPopV1').classList.remove('on'); return toggleMenu(); }
         if (a.indexOf('aud:') === 0) return pickAudio(parseInt(a.slice(4), 10) || 0);
         if (a === 'trk') { if (window.jnvTrkToggleV1) window.jnvTrkToggleV1(); return; } // [FIX-VIDEO-NATIVE-SUBS-V1]
+        if (a === 'mini') { if (window.jnvMiniV1) window.jnvMiniV1(true); return; } // [FIX-VIDEO-NATIVE-MINI-V1]
     }
 
     function toggleMenu() {
@@ -724,7 +726,7 @@
         var cur = window.toggleVideoNativeFullscreenV132;
         if (cur && cur._jnvBackV1) return;
         var w = function () {
-            if (S.open) {
+            if (S.open && !S.mini) { // [FIX-VIDEO-NATIVE-MINI-V1] в маленьком окне «назад» работает как обычно в приложении
                 var pop = document.getElementById('jnvPopV1');
                 if (pop && pop.classList.contains('on')) { pop.classList.remove('on'); return; }
                 close();
@@ -757,6 +759,7 @@
         var r = root();
         if (!r) return;
         if (!S.open) { r.style.bottom = ''; r.style.zIndex = ''; return; }
+        if (S.mini) { r.style.bottom = ''; r.style.zIndex = ''; return; } // [FIX-VIDEO-NATIVE-MINI-V1] размеры мини-окна ставит его собственный код
         if (S.rot || S.full) { r.style.bottom = '0px'; r.style.zIndex = '2147483100'; return; }
         r.style.zIndex = '';
         var d = dbDock(), cut = 0;
@@ -1757,4 +1760,226 @@
     // старая кнопка «🔊 1» в нижнем ряду теперь тоже открывает этот список
     nextAudio = function () { window.jnvTrkToggleV1(); };
     // ================= END [FIX-VIDEO-NATIVE-SUBS-V1] =================
+    // ================= [FIX-VIDEO-NATIVE-MINI-V1] Маленькое окно видео внутри плеера =================
+    // 20.12.2026, пользователь: «сделай свернуть видео в мини-окно в самом плеере, чтобы оно было маленьким — четверть
+    // ширины, высота авто в зависимости от разрешения … окно должно засовываться за край экрана, чтобы торчал только
+    // ярлычок … засовывается, только если его резко туда пихнуть; если плавно таскать — просто таскается».
+    //  ▣ наверху — свернуть; тап по окошку — развернуть обратно; таскать пальцем — двигается;
+    //  резкий бросок к левому/правому краю — уезжает за край, торчит полупрозрачный ярлычок (▶/⏸ и полоска времени);
+    //  тап по ярлычку или вытянуть его от края — окно возвращается. Ярлычок можно двигать вдоль края вверх-вниз.
+    //  Видео и звук при этом играют дальше, Дека Б управляет как обычно. Место окна запоминается.
+    (function () {
+        var st = document.createElement('style');
+        st.textContent = [
+            '#jnvRootV1.mini{right:auto!important;bottom:auto!important;border-radius:10px;box-shadow:0 6px 22px rgba(0,0,0,.75),0 0 0 1px rgba(255,255,255,.14);z-index:2147483060!important;touch-action:none}',
+            '#jnvRootV1.mini.mini-anim{transition:left .22s cubic-bezier(.2,.8,.3,1),top .22s cubic-bezier(.2,.8,.3,1)}',
+            '#jnvRootV1.mini #jnvUiV1,#jnvRootV1.mini #jnvMsgV1,#jnvRootV1.mini #jnvTrkV1,#jnvRootV1.mini #jnvMixV1,#jnvRootV1.mini #jnvSubV1{display:none!important}',
+            '#jnvRootV1.mini #jnvStageV1{inset:0!important;width:auto!important;height:auto!important;transform:none!important}',
+            '#jnvMiniTabV1{position:fixed;z-index:2147483061;width:22px;height:68px;display:none;flex-direction:column;align-items:center;justify-content:center;gap:6px;' +
+                'background:rgba(22,27,34,.45);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.22);color:#fff;font-size:11px;touch-action:none;' +
+                'box-shadow:0 2px 10px rgba(0,0,0,.5);user-select:none;-webkit-user-select:none}',
+            '#jnvMiniTabV1.on{display:flex}',
+            '#jnvMiniTabV1.l{left:0;border-left:none;border-radius:0 10px 10px 0}',
+            '#jnvMiniTabV1.r{right:0;border-right:none;border-radius:10px 0 0 10px}',
+            '#jnvMiniTabV1 .pg{width:3px;height:30px;border-radius:2px;background:rgba(255,255,255,.25);position:relative;overflow:hidden}',
+            '#jnvMiniTabV1 .pg i{position:absolute;left:0;right:0;top:0;background:#58a6ff}'
+        ].join('');
+        document.head.appendChild(st);
+    })();
+    S.mini = false;
+    var MINI = { x: null, y: null, tuck: '', tabY: null, w: 0, h: 0 };
+    var MINI_KEY = 'jnvMiniPosV1';
+    try { var mp = JSON.parse(localStorage.getItem(MINI_KEY) || 'null'); if (mp) { MINI.x = mp.x; MINI.y = mp.y; } } catch (e) {}
+    function miniSave() { try { localStorage.setItem(MINI_KEY, JSON.stringify({ x: MINI.x, y: MINI.y })); } catch (e) {} }
+    function miniTab() {
+        var t = document.getElementById('jnvMiniTabV1');
+        if (t) return t;
+        t = document.createElement('div'); t.id = 'jnvMiniTabV1';
+        t.innerHTML = '<span class="ic">▶</span><span class="pg"><i></i></span>';
+        document.body.appendChild(t);
+        tabGestures(t);
+        return t;
+    }
+    function miniSize() {
+        var v = vid(), vw = (v && v.videoWidth) || 16, vh = (v && v.videoHeight) || 9;
+        var w = Math.max(110, Math.round(innerWidth * 0.25));
+        var h = Math.round(w * vh / vw);
+        if (h > innerHeight * 0.45) { h = Math.round(innerHeight * 0.45); w = Math.round(h * vw / vh); }
+        MINI.w = w; MINI.h = h;
+    }
+    function dockTop() {
+        var d = document.getElementById('bottomPlayerDock');
+        if (!d) return innerHeight;
+        var rc = d.getBoundingClientRect(), cs = getComputedStyle(d);
+        return (cs.display !== 'none' && rc.height > 10 && rc.top < innerHeight) ? rc.top : innerHeight;
+    }
+    function clampXY() {
+        var maxX = innerWidth - MINI.w - 6, maxY = innerHeight - MINI.h - 6;
+        if (MINI.x === null) { MINI.x = maxX - 6; MINI.y = Math.max(8, dockTop() - MINI.h - 12); }
+        MINI.x = Math.max(6, Math.min(maxX, MINI.x));
+        MINI.y = Math.max(6, Math.min(maxY, MINI.y));
+    }
+    function miniPlace(anim) {
+        var r = root(); if (!r || !S.mini) return;
+        miniSize();
+        r.classList.toggle('mini-anim', !!anim);
+        var x, y = MINI.y;
+        if (MINI.tuck === 'l') x = -MINI.w - 4;
+        else if (MINI.tuck === 'r') x = innerWidth + 4;
+        else { clampXY(); x = MINI.x; y = MINI.y; }
+        r.style.left = Math.round(x) + 'px'; r.style.top = Math.round(y) + 'px';
+        r.style.width = MINI.w + 'px'; r.style.height = MINI.h + 'px';
+        var t = miniTab();
+        if (MINI.tuck) {
+            var ty = MINI.tabY !== null ? MINI.tabY : (y + MINI.h / 2 - 34);
+            ty = Math.max(8, Math.min(innerHeight - 76, ty));
+            MINI.tabY = ty;
+            t.className = 'on ' + MINI.tuck; t.style.top = Math.round(ty) + 'px';
+        } else { t.className = ''; }
+    }
+    function miniTabPaint() {
+        var t = document.getElementById('jnvMiniTabV1');
+        if (!t || !t.classList.contains('on')) return;
+        var ic = t.querySelector('.ic'), want = isPlaying() ? '⏸' : '▶';
+        if (ic.textContent !== want) ic.textContent = want;
+        var d = duration(), f = d > 0 ? Math.max(0, Math.min(1, curTime() / d)) : 0;
+        t.querySelector('.pg i').style.height = (f * 100).toFixed(1) + '%';
+    }
+    function setMini(on) {
+        var r = root(); if (!r || !S.open) return;
+        if (on === S.mini) return;
+        if (on) {
+            if (S.full) { try { toggleFull(); } catch (e) {} }
+            if (S.rot) { S.rot = false; r.classList.remove('rot'); }
+            try { if (MIX.mode) mixClose(); } catch (e) {}
+            try { trkClose(); } catch (e) {}
+            try { var pop = document.getElementById('jnvPopV1'); if (pop) pop.classList.remove('on'); } catch (e) {}
+            S.mini = true; MINI.tuck = '';
+            r.classList.add('mini'); r.classList.remove('idle');
+            var b = bridge('setVideoFullscreenLock'); if (b) { try { b.setVideoFullscreenLock(false, false); } catch (e) {} }
+            miniPlace(false);
+        } else {
+            S.mini = false; MINI.tuck = '';
+            r.classList.remove('mini', 'mini-anim');
+            r.style.left = r.style.top = r.style.width = r.style.height = '';
+            var t = document.getElementById('jnvMiniTabV1'); if (t) t.className = '';
+            var b2 = bridge('setVideoFullscreenLock'); if (b2) { try { b2.setVideoFullscreenLock(true, false); } catch (e) {} }
+            dbLayout(); poke();
+        }
+        try { window.dispatchEvent(new Event('resize')); } catch (e) {} // дорисовка кадров пересчитывает размер холста
+    }
+    window.jnvMiniV1 = setMini;
+    function untuck(anim) { MINI.tuck = ''; miniPlace(anim !== false); miniSave(); }
+    // --- окошко: тап = развернуть, таскать = двигать, резкий бросок к краю = спрятать
+    var MD = null;
+    var FLING = 1.1; // пикселей за миллисекунду — «резко пихнуть»; спокойное перетаскивание обычно 0.1–0.5
+    function onDown(ev) {
+        if (!S.mini) return;
+        ev.stopPropagation(); ev.preventDefault();
+        var r = root();
+        MD = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, ox: MINI.x, oy: MINI.y, t0: Date.now(), moved: false, hist: [[Date.now(), ev.clientX, ev.clientY]] };
+        r.classList.remove('mini-anim');
+        try { r.setPointerCapture(ev.pointerId); } catch (e) {}
+    }
+    function onMove(ev) {
+        if (!S.mini || !MD || ev.pointerId !== MD.id) return;
+        ev.stopPropagation(); ev.preventDefault();
+        var dx = ev.clientX - MD.sx, dy = ev.clientY - MD.sy;
+        if (!MD.moved && Math.abs(dx) + Math.abs(dy) > 8) MD.moved = true;
+        if (!MD.moved) return;
+        var now = Date.now();
+        MD.hist.push([now, ev.clientX, ev.clientY]);
+        while (MD.hist.length > 2 && now - MD.hist[0][0] > 90) MD.hist.shift();
+        // во время перетаскивания окно может немного заходить за край — граница ставится при отпускании
+        MINI.x = MD.ox + dx; MINI.y = MD.oy + dy;
+        var r = root();
+        r.style.left = Math.round(Math.max(-MINI.w * 0.6, Math.min(innerWidth - MINI.w * 0.4, MINI.x))) + 'px';
+        r.style.top = Math.round(Math.max(0, Math.min(innerHeight - MINI.h, MINI.y))) + 'px';
+    }
+    function onUp(ev) {
+        if (!S.mini || !MD || ev.pointerId !== MD.id) return;
+        ev.stopPropagation(); ev.preventDefault();
+        var md = MD; MD = null;
+        if (!md.moved) { if (Date.now() - md.t0 < 450) setMini(false); return; }
+        var h = md.hist, a = h[0], z = h[h.length - 1], dt = Math.max(1, z[0] - a[0]);
+        var vx = (z[1] - a[1]) / dt, vy = (z[2] - a[2]) / dt;
+        var fresh = Date.now() - z[0] < 60; // палец не останавливался перед отпусканием
+        if (fresh && Math.abs(vx) > FLING && Math.abs(vx) > Math.abs(vy) * 1.2) {
+            MINI.tuck = vx < 0 ? 'l' : 'r';
+            MINI.tabY = null;
+            MINI.y = Math.max(6, Math.min(innerHeight - MINI.h - 6, MINI.y + vy * 120));
+            miniPlace(true);
+            return;
+        }
+        miniPlace(true); miniSave();
+    }
+    function stopEv(ev) { if (S.mini) { ev.stopPropagation(); ev.preventDefault(); } }
+    function bindMini() {
+        var r = root(); if (!r || r._jnvMiniV1) return;
+        r._jnvMiniV1 = true;
+        r.addEventListener('pointerdown', onDown, true);
+        r.addEventListener('pointermove', onMove, true);
+        r.addEventListener('pointerup', onUp, true);
+        r.addEventListener('pointercancel', function (ev) { if (S.mini && MD) { MD = null; miniPlace(true); } }, true);
+        r.addEventListener('click', stopEv, true);
+        r.addEventListener('dblclick', stopEv, true);
+    }
+    // --- ярлычок: тап или вытянуть от края = вернуть окно; вверх-вниз = двигать вдоль края
+    function tabGestures(t) {
+        var TD = null;
+        t.addEventListener('pointerdown', function (ev) {
+            ev.stopPropagation(); ev.preventDefault();
+            TD = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, oy: MINI.tabY || 0, t0: Date.now(), moved: false };
+            try { t.setPointerCapture(ev.pointerId); } catch (e) {}
+        });
+        t.addEventListener('pointermove', function (ev) {
+            if (!TD || ev.pointerId !== TD.id) return;
+            ev.stopPropagation(); ev.preventDefault();
+            var dx = ev.clientX - TD.sx, dy = ev.clientY - TD.sy;
+            var out = MINI.tuck === 'l' ? dx : -dx; // насколько тянем от края внутрь экрана
+            if (out > 24) {
+                // вытянули: окно выезжает и дальше идёт за пальцем, как обычное перетаскивание
+                var r = root();
+                MINI.x = MINI.tuck === 'l' ? Math.max(6, ev.clientX - MINI.w) : Math.min(innerWidth - MINI.w - 6, ev.clientX);
+                MINI.y = Math.max(6, Math.min(innerHeight - MINI.h - 6, ev.clientY - MINI.h / 2));
+                TD = null;
+                untuck(true);
+                return;
+            }
+            if (Math.abs(dy) > 6) { TD.moved = true; MINI.tabY = TD.oy + dy; t.style.top = Math.round(Math.max(8, Math.min(innerHeight - 76, MINI.tabY))) + 'px'; }
+        });
+        t.addEventListener('pointerup', function (ev) {
+            if (!TD || ev.pointerId !== TD.id) return;
+            ev.stopPropagation(); ev.preventDefault();
+            var td = TD; TD = null;
+            if (!td.moved) {
+                // тап — окно возвращается к тому краю, за которым пряталось, на высоте ярлычка
+                MINI.x = MINI.tuck === 'l' ? 6 : innerWidth - MINI.w - 6;
+                MINI.y = Math.max(6, Math.min(innerHeight - MINI.h - 6, (MINI.tabY || 0) + 34 - MINI.h / 2));
+                untuck(true);
+            } else {
+                MINI.y = Math.max(6, Math.min(innerHeight - MINI.h - 6, (MINI.tabY || 0) + 34 - MINI.h / 2));
+                miniPlace(false);
+            }
+        });
+        t.addEventListener('pointercancel', function () { TD = null; });
+        t.addEventListener('click', function (ev) { ev.stopPropagation(); });
+    }
+    setInterval(function () {
+        if (S.open) bindMini();
+        if (!S.open && S.mini) {
+            S.mini = false; MINI.tuck = '';
+            var r = root(); if (r) { r.classList.remove('mini', 'mini-anim'); r.style.left = r.style.top = r.style.width = r.style.height = ''; }
+            var t = document.getElementById('jnvMiniTabV1'); if (t) t.className = '';
+            return;
+        }
+        if (S.mini) {
+            var v = vid(), ow = MINI.w, oh = MINI.h;
+            miniSize();
+            if ((ow !== MINI.w || oh !== MINI.h) && !MD) miniPlace(false); // пришли размеры видео — подгоняем высоту
+            miniTabPaint();
+        }
+    }, 250);
+    window.addEventListener('resize', function () { if (S.mini && !MD) miniPlace(false); });
+    // ================= END [FIX-VIDEO-NATIVE-MINI-V1] =================
 })();
