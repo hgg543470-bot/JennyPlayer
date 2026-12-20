@@ -50,10 +50,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 10         # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 11         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 # 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
+# 11 — [FIX-CS-JUNK-GUESS-V1] без мусорных догадок (транслит длинных фраз, случайные песни из каталогов) (20.12.2026)
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -844,6 +845,8 @@ def run_indexer(src, q, log, timeout):
     if not fn:
         return [], "нет разборщика для вида «%s»" % src.get("kind")
     t0 = time.time()
+    # [FIX-CS-JUNK-GUESS-V1] Torrents-CSV отвечал 500 на «(» и «&» («Ray Parker Jr. Ghostbusters (From»)
+    q = " ".join(re.sub(r"[()\[\]{}&|!\"<>^~*]", " ", q or "").split()) or q
     try:
         res = fn(src, q, log, timeout)
         res = [x for x in res if not _JUNK_RE.search(x["title"])]
@@ -903,19 +906,41 @@ def _json_get(url, log, timeout=6, headers=None):
     return json.loads(data.decode("utf-8", "ignore"))
 
 
+def _cat_clean(t):
+    """[FIX-CS-JUNK-GUESS-V1] Название из каталога — без хвостов: «(Original Motion Picture Soundtrack)», «(From»,
+    «(Instrumental Version)», «- Single», «[Remastered]»."""
+    t = re.sub(r"\s*[\(\[][^\)\]]*([\)\]]|$)", " ", str(t or ""))
+    t = re.sub(r"(?i)\s+-\s+(single|ep|remaster(ed)?( \d{4})?)\s*$", "", t)
+    return " ".join(t.split()).strip(" -—:")
+
+
+def _cat_pair(q, art, name):
+    """[FIX-CS-JUNK-GUESS-V1] «исполнитель + альбом/трек» из каталога, но без мусора:
+    • альбом уже начинается с имени исполнителя → не повторять («The Simpsons The Simpsons Sing The Blues»);
+    • с запросом совпало только название песни, а исполнитель случайный («spaross Симпсоны», «холли ветролов
+      Симпсоны») → не брать: сам запрос и так ищется."""
+    art, name = _cat_clean(art), _cat_clean(name)
+    if not art or not name:
+        return ""
+    if _sim(q, name) >= 0.8 and _sim(q, art) < 0.5:
+        return ""
+    if (" " + " ".join(latin_tokens(art)) + " ") in (" " + " ".join(latin_tokens(name)) + " "):
+        return name                     # имя исполнителя уже есть в названии альбома — не повторять
+    return art + " " + name
+
+
 def cat_deezer(q, log):
     d = _json_get("https://api.deezer.com/search?limit=10&q=" + urllib.parse.quote_plus(q), log)
     out = []
     for x in d.get("data") or []:
         art = (x.get("artist") or {}).get("name") or ""
         if art:
-            out.append(art)
-        alb = (x.get("album") or {}).get("title") or ""
-        if art and alb:
-            out.append(art + " " + alb)
-        if art and x.get("title"):
-            out.append(art + " " + x["title"])
-    return out
+            out.append(_cat_clean(art))
+        for nm in ((x.get("album") or {}).get("title"), x.get("title")):
+            pr = _cat_pair(q, art, nm)
+            if pr:
+                out.append(pr)
+    return [o for o in out if o]
 
 
 def cat_itunes(q, log):
@@ -924,13 +949,28 @@ def cat_itunes(q, log):
     for x in d.get("results") or []:
         art = x.get("artistName") or ""
         if art:
-            out.append(art)
-        if art and x.get("collectionName"):
-            out.append(art + " " + x["collectionName"])
-    return out
+            out.append(_cat_clean(art))
+        pr = _cat_pair(q, art, x.get("collectionName"))
+        if pr:
+            out.append(pr)
+    return [o for o in out if o]
 
 
 def cat_musicbrainz(q, log):
+    # [FIX-CS-JUNK-GUESS-V1] MusicBrainz отвечал 503 («занят», ограничение 1 запрос/с на адрес) почти на каждый
+    # поиск — после 503 отдыхает 10 минут
+    if _STATE.get("mb_rest", 0) > time.time():
+        return []
+    try:
+        return _cat_musicbrainz(q, log)
+    except OSError as e:
+        if "503" in str(e) or "429" in str(e):
+            _STATE["mb_rest"] = time.time() + 600
+            raise OSError("%s — отдыхает 10 мин" % e)
+        raise
+
+
+def _cat_musicbrainz(q, log):
     d = _json_get("https://musicbrainz.org/ws/2/artist/?fmt=json&limit=5&query=" + urllib.parse.quote_plus(q), log,
                   headers={"User-Agent": "JennySearch/5.2 (music player)"})
     out = []
@@ -1647,12 +1687,18 @@ def build_variants(q, s, log):
         if vowel_ratio(q) < 0.25 and vowel_ratio(sw) >= 0.3:
             _add_variant(variants, sw, 0.85, "другая раскладка клавиатуры", "layout")
             log("⌨️ Похоже на неправильную раскладку: «%s» → «%s»" % (q, sw))
-    if s.get("use_translit"):
+    # [FIX-CS-JUNK-GUESS-V1] журнал 19-20.12.2026: длинные фразы, переписанные другими буквами
+    # («тхе симпсонс хомер мелтдовн еписоде», «seriya simpsonov gde homer slomal…»), не находят ничего никогда —
+    # это 6 пустых запросов к сайтам на каждый поиск. Другими буквами переписываем только короткое (имя, название).
+    nwords = len(q.split())
+    if s.get("use_translit") and nwords <= 3:
         if has_cyr(q):
             _add_variant(variants, ru2lat(q), 0.7, "русские буквы → латиница", "translit")
         elif re.search(r"[a-z]", q, re.I):
             _add_variant(variants, lat2ru(q), 0.6, "латиница → русские буквы", "translit")
-    if s.get("use_typos"):
+    # [FIX-CS-JUNK-GUESS-V1] исправление опечаток пишет вариант латиницей; для русского ввода это полезно только для
+    # имени/названия из 1-2 слов («рамштайн»), фраза латиницей («soundtrek iz gladiator») не находит ничего
+    if s.get("use_typos") and (nwords <= 2 or not has_cyr(q)):
         toks = latin_tokens(q)
         fixed, changed = [], []
         for w in toks:
@@ -1761,11 +1807,20 @@ def search(q, req_cfg=None):
         for f, r, e in _collect(canary_f.keys(), min(deadline, time.time() + 9)):
             if r == "broken":
                 broken.add(canary_f[f])
-        for f, r, e in _collect(ix_f.keys(), deadline - 1):
+        # [FIX-CS-SLOW-FIRST-V1] журнал 20.12.2026 («трек из сорвиголовы»): два сайта не ответили за 7 с, ядро ждало
+        # их до конца — и догадки («Сорвиголова», «Daredevil») на сайты не ушли вовсе: 0 раздач за 13 с.
+        # Теперь ждём первые ответы не дольше 4,5 с; опоздавших добираем вместе с ответами по догадкам.
+        late = {}
+        got1 = _collect(ix_f.keys(), min(deadline - 1, t_start + 4.5))
+        done1 = set(f for f, r, e in got1)
+        for f, r, e in got1:
             res, err = r if r else ([], str(e))
             raw[ix_f[f]] = res
             if err:
                 errs[ix_f[f][0]] = err
+        for f in ix_f:
+            if f not in done1:
+                late[f] = ix_f[f]
 
         if cat_f is not None:
             try:
@@ -1841,12 +1896,13 @@ def search(q, req_cfg=None):
                     _launch(lv[:5])
             except Exception as e:
                 log("   ⚠️ Модель: %s" % (str(e)[:160] or "не ответила за отведённое время (бесплатные модели бывают медленными)"))
+        ix2.update(late)                     # [FIX-CS-SLOW-FIRST-V1] опоздавшие первые ответы — тоже сюда
         if ix2:
             got = _collect(ix2.keys(), deadline)
             for f, r, e in got:
                 raw[ix2[f]] = (r[0] if r else [])
             if len(got) < len(ix2):
-                log("   ⏱ %d запросов по догадкам не успели за отведённое время" % (len(ix2) - len(got)))
+                log("   ⏱ %d запросов не успели за отведённое время" % (len(ix2) - len(got)))
     except Exception as e:
         log("   ⏱ Не всё успело: %s" % str(e)[:120])
     finally:
