@@ -50,10 +50,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 11         # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 12         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 # 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
+# 12 — [FIX-CS-COST-V1] настоящая цена ответа ИИ по счёту OpenRouter (usage.cost), без оценок (20.12.2026)
 # 11 — [FIX-CS-JUNK-GUESS-V1] без мусорных догадок (транслит длинных фраз, случайные песни из каталогов) (20.12.2026)
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
@@ -1110,6 +1111,34 @@ def llm_ready():
     return bool(llm_key() and settings().get("llm_model"))
 
 
+# [FIX-CS-COST-V1] 20.12.2026: показывать цену запроса — только настоящую, как её посчитал OpenRouter (поле
+# usage.cost в его ответе, в долларах). Своих оценок по прайсу нет: если хоть один ответ пришёл без цены
+# (Gemini, модель в телефоне, OpenRouter не прислал) — цена не показывается вовсе.
+_COST = threading.local()
+
+
+def cost_begin():
+    _COST.items = []
+
+
+def cost_end():
+    """Сумма настоящих цен всех ответов модели с cost_begin() в этом потоке; None — если хоть одной цены нет."""
+    items = getattr(_COST, "items", None)
+    _COST.items = None
+    if not items or any(c is None for c in items):
+        return None
+    return round(sum(items), 10)
+
+
+def _cost_note(c):
+    items = getattr(_COST, "items", None)
+    if items is not None:
+        try:
+            items.append(float(c) if c is not None else None)
+        except (TypeError, ValueError):
+            items.append(None)
+
+
 def _llm_chat(messages, model=None, timeout=20):
     """Один вопрос модели (OpenRouter / Google / в телефоне). Возвращает (текст ответа, модель, размышления, конец)."""
     prov = LLM_PROVIDERS[llm_provider()]
@@ -1118,7 +1147,9 @@ def _llm_chat(messages, model=None, timeout=20):
         if not ask:
             raise OSError("Gemini Nano доступен только в самом плеере на телефоне")
         flat = "\n\n".join(str(m.get("content") or "") for m in messages)
-        return _llm_text(ask(flat, int(max(5, timeout) * 1000))), NANO_MODEL, "", ""
+        out = _llm_text(ask(flat, int(max(5, timeout) * 1000)))
+        _cost_note(None)            # [FIX-CS-COST-V1] в телефоне цены нет — не показываем
+        return out, NANO_MODEL, "", ""
     key = llm_key()
     model = model or settings().get("llm_model") or ""
     if not key:
@@ -1132,6 +1163,7 @@ def _llm_chat(messages, model=None, timeout=20):
     req = {"model": model, "temperature": 0.2, "max_tokens": 1500, "messages": messages}
     if llm_provider() == "openrouter":
         req["reasoning"] = {"effort": "low", "exclude": False}
+        req["usage"] = {"include": True}        # [FIX-CS-COST-V1] пусть OpenRouter пришлёт настоящую цену ответа
     body = json.dumps(req).encode("utf-8")
     st, data, _ = http_fetch(prov["chat"], data=body, timeout=timeout,
                              headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
@@ -1142,16 +1174,22 @@ def _llm_chat(messages, model=None, timeout=20):
         if isinstance(d, list) and d:
             err = (d[0] or {}).get("error") or {}
         raise OSError("%s ответил %s: %s" % (prov["title"], st, (err.get("message") if isinstance(err, dict) else err) or ""))
+    _cost_note(((d.get("usage") or {}).get("cost")) if isinstance(d, dict) and isinstance(d.get("usage"), dict) else None)
     ch = ((d.get("choices") or [{}])[0]) if isinstance(d, dict) else {}
     msg = ch.get("message") or {}
     reasoning = _llm_text(msg.get("reasoning")) or _llm_text(msg.get("reasoning_content"))
     return _llm_text(msg.get("content")), model, reasoning, ch.get("finish_reason") or ""
 
 
+def _fmt_cost(c):
+    return ("%.8f" % c).rstrip("0").rstrip(".") if c else "0"
+
+
 def llm_ask(q, log, model=None, timeout=20, total=None):
     if llm_provider() == "nano":
         return _nano_ask(q, log, timeout)
     t0 = time.time()
+    cost_begin()                   # [FIX-CS-COST-V1]
     ctx = hist_context(6)          # [FIX-CS-HISTORY-V1]
     msgs = [{"role": "system", "content": LLM_PROMPT},
             {"role": "user", "content": (("Recent searches (context):\n" + ctx + "\n\nQuery: ") if ctx else "") + q}]
@@ -1173,11 +1211,14 @@ def llm_ask(q, log, model=None, timeout=20, total=None):
             if r2.get("queries"):
                 res = r2
     qs = [str(x).strip() for x in (res.get("queries") or []) if str(x).strip()][:4]
+    cost = cost_end()
     if log:
-        log("🤖 Модель %s за %d мс: %s → %s" % (model, int((time.time() - t0) * 1000), res.get("explain") or "", qs))
+        log("🤖 Модель %s за %d мс%s: %s → %s" % (model, int((time.time() - t0) * 1000),
+            (", цена $%s" % _fmt_cost(cost)) if cost is not None else "", res.get("explain") or "", qs))
         if not qs:
             log("   🤖 ответ без названий (%s): %s" % (fin or "?", (txt or "— пусто —")[:300].replace("\n", " ")))
-    return {"kind": res.get("kind") or "", "queries": qs, "explain": res.get("explain") or "", "model": model}
+    return {"kind": res.get("kind") or "", "queries": qs, "explain": res.get("explain") or "", "model": model,
+            "cost": cost}
 
 
 # ------------------------------------------------------------------------------------------------
@@ -1429,12 +1470,14 @@ def assist(text, rejected=None):
             "%d) [%s] — %s" % (i + 1, r.get("query"), r.get("what") or "") for i, r in enumerate(rej))
     log = Log(bool(_log_path()), _log_path())
     t0 = time.time()
+    cost_begin()                               # [FIX-CS-COST-V1] обе просьбы к модели (ответ и сверка)
     log("🔎🤖 Помочь найти: «%s»%s — спрашиваю ИИ (память: %d запис.)…" % (
         text, (" [не то: %s]" % ", ".join(r.get("query") for r in rej)) if rej else "", ctx.count("\n") + 1 if ctx else 0))
     try:
         res, model = _chat_with_fallback([{"role": "system", "content": ASSIST_PROMPT}, {"role": "user", "content": user}],
                                          log=log, total_s=40, parse=_assist_parse_v2)
     except Exception as e:
+        cost_end()
         log("   ❌ Помочь найти: ИИ не ответил за %d с — %s" % (int(time.time() - t0), str(e)[:300]))
         log.flush()
         raise
@@ -1475,12 +1518,16 @@ def assist(text, rejected=None):
             except Exception as e:
                 log("   📖 Сверка не удалась: %s" % str(e)[:120])
     res.pop("raw", None)
+    res["cost"] = cost_end()
+    if res["cost"] is not None:
+        log("   💲 Цена ответа ИИ (по счёту OpenRouter): $%s" % _fmt_cost(res["cost"]))
     if not res.get("query"):
         # ответ-разговор, без скобок: искать нечего — показываем текст (интерфейс выводит его вместо ошибки)
         log("🔎🤖 Помочь найти: «%s» → разговор: %s — %s, %d мс" % (text, res.get("what"), model, int((time.time() - t0) * 1000)))
         hist_add({"type": "assist", "text": text, "query": "", "what": res.get("what") or ""})
         log.flush()
-        raise OSError("💬 " + (res.get("what") or "ИИ ответил без строки для поиска — опишите, что ищете"))
+        raise OSError("💬 " + (res.get("what") or "ИИ ответил без строки для поиска — опишите, что ищете") +
+                      (("  · $" + _fmt_cost(res["cost"])) if res.get("cost") is not None else ""))   # [FIX-CS-COST-V1]
     bad = set(" ".join(latin_tokens(r.get("query"))) for r in rej)
     if " ".join(latin_tokens(res["query"])) in bad and rej:
         raise OSError("модель повторила отвергнутый ответ — нажмите «Не то» ещё раз")

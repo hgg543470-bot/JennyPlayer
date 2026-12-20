@@ -20,6 +20,13 @@
 
     function reset() { A.orig = ''; A.rejected = []; A.last = null; A.note = ''; A.err = ''; }
 
+    // [FIX-CS-COST-V1] цена ответа ИИ — только настоящая, как её прислал OpenRouter (ядро шлёт cost или null)
+    function costTag(c) {
+        if (typeof c !== 'number' || !isFinite(c)) return '';
+        var t = c === 0 ? 'бесплатно' : ('$' + (c < 0.001 ? c.toFixed(6) : c.toFixed(4)).replace(/0+$/, '').replace(/\.$/, ''));
+        return ' <span style="color:#6e7681;white-space:nowrap;">· ' + t + '</span>';
+    }
+
     function html() {
         // [FIX-ASSIST-FIND-V2] счётчик секунд: бесплатные модели бывают заняты, ядро перебирает их до 40 с —
         // без счётчика казалось, что кнопка заела (пользователь, 19.12.2026)
@@ -31,7 +38,8 @@
         else if (A.err) line = '<b style="color:#ff7b72;">⚠️ ' + esc(A.err) + '</b>';
         else if (A.note && !A.last) line = '<span style="color:#e6edf3;">' + esc(A.note) + '</span>';   // [FIX-CS-ASSIST-BRACKETS-V1]
         else if (A.last) line = '🤖 Похоже, это: <b style="color:#e6edf3;">' + esc(A.last.what || A.last.query) + '</b>' +
-            (A.rejected.length ? ' <span style="color:#6e7681;">(вариант ' + (A.rejected.length + 1) + ')</span>' : '');
+            (A.rejected.length ? ' <span style="color:#6e7681;">(вариант ' + (A.rejected.length + 1) + ')</span>' : '') +
+            costTag(A.last.cost);
         else line = '<span style="color:#6e7681;">Не знаете названия? Опишите своими словами в поле выше и нажмите.</span>';
         return '<div style="display:flex;gap:6px;align-items:center;">' +
                 '<button type="button" data-as-act="go"' + (A.busy ? ' disabled' : '') + ' style="flex:none;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;border:1.5px solid ' + col + ';background:#161b22;color:' + col + ';">' + label + '</button>' +
