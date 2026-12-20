@@ -50,7 +50,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 8          # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 9          # увеличивать при каждой правке встроенной версии
+# 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
+#     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -1019,7 +1021,12 @@ LLM_PROMPT = (
     "\"queries\": [up to 4 short search strings written the way torrent titles usually are, most likely first: "
     "canonical artist/album/track or title names in their original or English form, add a year only if sure], "
     "\"explain\": \"one short sentence in Russian: what you think the user wants\"}\n"
-    "If the query is meaningless, return {\"kind\":\"other\",\"queries\":[],\"explain\":\"…\"}.")
+    "If the query is meaningless, return {\"kind\":\"other\",\"queries\":[],\"explain\":\"…\"}.\n"
+    # [FIX-CS-ASSIST-BRACKETS-V1] трекеры хранят раздачи целиком: сезон, альбом, саундтрек — не серию и не песню
+    "Torrents are whole releases: a series episode lives inside a season pack (\"<Title> S04\"), a song inside "
+    "its album or the film's soundtrack. Name the release, not the episode/scene/song description. If you are "
+    "unsure which season or album, give the plain series/artist title. Recent searches of this user may be given "
+    "as context — use them to understand follow-ups.")
 
 
 def looks_like_description(q):
@@ -1104,7 +1111,9 @@ def llm_ask(q, log, model=None, timeout=20, total=None):
     if llm_provider() == "nano":
         return _nano_ask(q, log, timeout)
     t0 = time.time()
-    msgs = [{"role": "system", "content": LLM_PROMPT}, {"role": "user", "content": q}]
+    ctx = hist_context(6)          # [FIX-CS-HISTORY-V1]
+    msgs = [{"role": "system", "content": LLM_PROMPT},
+            {"role": "user", "content": (("Recent searches (context):\n" + ctx + "\n\nQuery: ") if ctx else "") + q}]
     txt, fin = "", ""
     if model is None and total:
         # [FIX-ASSIST-FIND-V2] в поиске: занятая модель (429) — сразу пробуем другую бесплатную, пока есть время
@@ -1136,7 +1145,54 @@ def llm_ask(q, log, model=None, timeout=20, total=None):
 #  строкой для поиска, плеер сразу вставляет её в поиск. «🙅 Не то» — модель получает список отвергнутых
 #  ответов и предлагает другой.
 # ------------------------------------------------------------------------------------------------
+# [FIX-CS-ASSIST-BRACKETS-V2] Пользователь (20.12.2026) о первом варианте: «смотри сериал целиком — это вообще
+# не то… весь смысл в том, чтобы она именно поняла, что я хочу найти». Поэтому: ИИ ОБЯЗАН назвать одну конкретную
+# вещь (фильм, серию, песню) и раздачу, где она лежит; никаких «смотри всё». Не угадал — для этого есть
+# «🙅 Не то» и память поиска: следующий ответ учтёт отказ и новые детали.
 ASSIST_PROMPT = (
+    "You are the search assistant of a music/video player that searches BitTorrent trackers (rutor, The Pirate Bay, "
+    "Knaben, BitSearch, Nyaa…). The user almost always wants a RESULT, not a conversation. They describe in their "
+    "own words (usually Russian, often with typos or slang) a scene, a plot, a song, a melody, an episode — and your "
+    "job is to UNDERSTAND exactly which work/episode/song they mean, like a film buff friend would, and name it.\n\n"
+    "RULES:\n"
+    "1. Always commit to ONE concrete answer: the single most likely film / episode / song. Never answer with a vague "
+    "\"look through everything\", \"all films of the series\", \"the whole series\" — that is useless. If you are not "
+    "sure, still pick the most likely one; the user has a «Не то» (not it) button for the next guess.\n"
+    "2. Trackers store whole releases, so the search string names the release that CONTAINS the answer:\n"
+    "   - an episode → its season: \"<Original series title> S03\" (two-digit season);\n"
+    "   - a scene from a film → the film: \"<Original title> <year>\";\n"
+    "   - a song/melody from a film, series or game → \"<Original title> soundtrack\", or \"<Artist> - <Album>\" "
+    "if the song is on a regular album;\n"
+    "   - a song in general → \"<Artist> - <Album that contains it>\" (or \"<Artist> - <Song>\" for a famous single).\n"
+    "   Use the original title (usually English/Latin); Russian only for Russian works. 2-6 words, no quotes, no "
+    "download/torrent/mp3/скачать.\n"
+    "   RUSSIAN TITLES: when the user writes a title in Russian, FIRST check whether a Russian/Soviet film, series, "
+    "band or song with exactly that title exists (it usually does — the user is Russian) and prefer it over a foreign "
+    "work whose translated title merely sounds similar. Search Russian works by their Russian title.\n"
+    "3. The clarification (in Russian, 1-2 short sentences) says WHAT exactly it is, so the user can find it inside "
+    "the release: episode title and number, the scene, the track name and artist. If you were not sure, add which "
+    "detail would help to pin it down (e.g. «если не то — вспомните год или актёра»). Do not hedge with lists of "
+    "alternatives.\n\n"
+    "ANSWER FORMAT — exactly this, nothing else:\n"
+    "[search string]\n"
+    "уточнение\n\n"
+    "EXAMPLES:\n"
+    "«фильм где парень трахнул пирог» →\n[American Pie 1999]\n«Американский пирог» (1999): Джим и яблочный пирог на кухне.\n"
+    "«серия симпсонов где гомер чуть не взорвал атомную станцию считалкой» →\n[The Simpsons S03]\n"
+    "Серия «Homer Defined» (3 сезон, 5 серия): Гомер считалкой выбирает кнопку и спасает станцию от расплавления.\n"
+    "«музыка из гладиатора когда он идёт рукой по полю» →\n[Gladiator soundtrack]\n"
+    "Трек «Now We Are Free» (Hans Zimmer, Lisa Gerrard) — финал фильма, рука по пшенице.\n"
+    "«трек из бой с тенью» →\n[Бой с тенью саундтрек]\n"
+    "Российский фильм «Бой с тенью» (2005, реж. Алексей Сидоров) — музыка из него.\n\n"
+    "Only if the message is clearly NOT a search (a question about the player, small talk) — answer in Russian in "
+    "1-2 sentences WITHOUT square brackets.\n"
+    "The user's recent searches may be listed as context (oldest first): use them to understand follow-ups such as "
+    "\"а вторую часть\", \"другую серию\", \"там ещё был…\". If earlier answers were rejected, they are listed: they are "
+    "WRONG — think again about the description and give a DIFFERENT concrete answer (another film/episode/song). "
+    "Never repeat a rejected search string.")
+
+
+ASSIST_PROMPT_V1 = (
     "You are the search helper inside a music/video player that searches BitTorrent trackers. The user describes, "
     "in their own words (usually Russian, often with typos), something they want: a song, an album, a soundtrack, "
     "a film, a series, a game, a book. Work out the single most likely specific thing. Reply with ONLY one JSON "
@@ -1183,14 +1239,25 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
     tried, errors = [], []
     cur = settings().get("llm_model") or ""
     cands = [cur] if cur else []
+    cool = _STATE.setdefault("llm_cool", {})        # [FIX-CS-LLM-COOL-V1] модель → до какого времени не трогать
+    now = time.time()
     if llm_provider() == "openrouter":
         try:
             free = _free_models()
             if not cur or cur.endswith(":free") or cur == "openrouter/free":
                 # [FIX-ASSIST-FIND-V2] бесплатные — сильные первыми, а не та, что запомнилась, когда сильные были заняты
-                cands = free[:6]
-                if cur and cur not in cands:
+                # [FIX-CS-LLM-COOL-V1] …но (журнал 20.12) сильные бесплатные почти всегда «заняты» (429), а
+                # nemotron-ultra всегда «ломается» (400) — каждый поиск терял на них 3-5 с. Теперь: сломанная (400)
+                # отдыхает 6 ч, занятая (429) — 2 мин; та, что ответила последней, пробуется первой.
+                ok = _STATE.get("llm_last_ok") or ""
+                if ok and any(w in ok for w in _OR_FREE_LAST):
+                    ok = ""     # слабую (1.7b, nano…) первой не ставим — сильные пробуем снова после их отдыха
+                pool_ids = [m for m in free if cool.get(m, 0) < now]
+                cands = ([ok] if ok and ok in pool_ids else []) + [m for m in pool_ids if m != ok][:6]
+                if cur and cur not in cands and cool.get(cur, 0) < now:
                     cands.append(cur)
+                if not cands:              # все «отдыхают» — всё равно пробуем, иначе ответа не будет вовсе
+                    cands = ([ok] if ok else []) + [m for m in free if m != ok][:3]
             else:
                 cands += [m for m in free if m != cur][:5]     # платную, выбранную человеком, пробуем первой
         except Exception as e:
@@ -1212,6 +1279,9 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
                 if log:
                     log("   🤖 %s: пустой ответ — пробую другую" % mid)
                 continue
+            if mid:
+                _STATE["llm_last_ok"] = mid
+                cool.pop(mid, None)
             cur_free = (not cur) or cur.endswith(":free") or cur == "openrouter/free"
             # [FIX-ASSIST-FIND-V3] запоминаем замену, только если стояла бесплатная (её выбрал помощник); модель,
             # которую человек выбрал сам (платную), не трогаем — пользователь: «выбрал другую, а стоит прежняя»
@@ -1226,9 +1296,44 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None):
             if log:
                 log("   🤖 %s: %s — пробую другую" % (mid, (msg or "не ответила вовремя")[:120]))
             low = msg.lower()
+            if mid and llm_provider() == "openrouter" and mid.endswith(":free"):
+                if "ответил 400" in msg or "ответил 404" in msg:
+                    cool[mid] = time.time() + 6 * 3600
+                elif "ответил 429" in msg or "ответил 503" in msg:
+                    cool[mid] = time.time() + 120
             if llm_provider() == "nano" or "401" in msg or ("403" in msg and "management" not in low) or "location" in low:
                 break        # ключ/страна — другие модели ответят так же
     raise OSError("; ".join(errors[-3:]) or "модель не ответила")
+
+
+def _good_query(q):
+    """[FIX-CS-ASSIST-BRACKETS-V1] Строка для поиска годится, если в ней есть хотя бы 2 буквы/цифры
+    (19.12.2026 слабая модель ответила «...», и ядро честно искало «...»)."""
+    q = " ".join(str(q or "").replace('"', " ").split()).strip(" .,;:-—–«»")
+    return q if (len(re.findall(r"[^\W_]", q)) >= 2 and len(q) <= 120) else ""
+
+
+def _assist_parse_v2(txt):
+    """Ответ «[что искать] + уточнение». Квадратные скобки — главный знак; на всякий случай понимаем и 【…】.
+    Без скобок и без JSON — это ответ-разговор (kind=chat)."""
+    t = _llm_text(txt)
+    if not t:
+        return None
+    m = re.search(r"\[([^\[\]\n]{2,160})\]", t) or re.search(r"【([^【】\n]{2,160})】", t)
+    if m:
+        q = _good_query(m.group(1))
+        if not q:
+            return None
+        what = (t[:m.start()] + " " + t[m.end():])
+        what = re.sub(r"(?im)^\s*(уточнение|пояснение|clarification|note)\s*[:：-]\s*", "", what)
+        what = " ".join(what.replace("*", " ").split())[:400]
+        return {"query": q, "what": what, "kind": ""}
+    old = _assist_parse(t)
+    if old:
+        return old
+    if t.lstrip().startswith("{"):
+        return None
+    return {"query": "", "what": " ".join(t.split())[:400], "kind": "chat"}
 
 
 def _assist_parse(txt):
@@ -1237,8 +1342,8 @@ def _assist_parse(txt):
             d = json.loads(m.group(0))
         except Exception:
             continue
-        q = " ".join(str(d.get("query") or "").replace('"', " ").split())
-        if q and len(q) <= 120:
+        q = _good_query(d.get("query"))      # [FIX-CS-ASSIST-BRACKETS-V1] «...» — не ответ
+        if q:
             return {"query": q, "what": str(d.get("what") or "").strip()[:300], "kind": str(d.get("kind") or "")}
     return None
 
@@ -1250,29 +1355,101 @@ def assist(text, rejected=None):
     if not llm_ready():
         raise LookupError("need_setup")
     rej = [r for r in (rejected or []) if isinstance(r, dict) and r.get("query")][-8:]
-    user = "Описание: " + text
+    user = ""
+    ctx = hist_context(8, skip_text=text)       # [FIX-CS-HISTORY-V1] память поиска — как контекст для ИИ
+    if ctx:
+        user += "Недавние поиски этого человека (старые сверху):\n" + ctx + "\n\n"
+    user += "Сейчас он пишет: " + text
     if rej:
         user += "\nОтклонено пользователем (это НЕ то):\n" + "\n".join(
-            "%d) %s — %s" % (i + 1, r.get("query"), r.get("what") or "") for i, r in enumerate(rej))
+            "%d) [%s] — %s" % (i + 1, r.get("query"), r.get("what") or "") for i, r in enumerate(rej))
     log = Log(bool(_log_path()), _log_path())
     t0 = time.time()
-    log("🔎🤖 Помочь найти: «%s»%s — спрашиваю ИИ…" % (text, (" [не то: %s]" % ", ".join(r.get("query") for r in rej)) if rej else ""))
+    log("🔎🤖 Помочь найти: «%s»%s — спрашиваю ИИ (память: %d запис.)…" % (
+        text, (" [не то: %s]" % ", ".join(r.get("query") for r in rej)) if rej else "", ctx.count("\n") + 1 if ctx else 0))
     try:
         res, model = _chat_with_fallback([{"role": "system", "content": ASSIST_PROMPT}, {"role": "user", "content": user}],
-                                         log=log, total_s=40, parse=_assist_parse)
+                                         log=log, total_s=40, parse=_assist_parse_v2)
     except Exception as e:
         log("   ❌ Помочь найти: ИИ не ответил за %d с — %s" % (int(time.time() - t0), str(e)[:300]))
         log.flush()
         raise
+    res["model"] = model
+    if not res.get("query"):
+        # ответ-разговор, без скобок: искать нечего — показываем текст (интерфейс выводит его вместо ошибки)
+        log("🔎🤖 Помочь найти: «%s» → разговор: %s — %s, %d мс" % (text, res.get("what"), model, int((time.time() - t0) * 1000)))
+        hist_add({"type": "assist", "text": text, "query": "", "what": res.get("what") or ""})
+        log.flush()
+        raise OSError("💬 " + (res.get("what") or "ИИ ответил без строки для поиска — опишите, что ищете"))
     bad = set(" ".join(latin_tokens(r.get("query"))) for r in rej)
     if " ".join(latin_tokens(res["query"])) in bad and rej:
         raise OSError("модель повторила отвергнутый ответ — нажмите «Не то» ещё раз")
-    res["model"] = model
-    log("🔎🤖 Помочь найти: «%s»%s → «%s» (%s) — %s, %d мс" % (
+    log("🔎🤖 Помочь найти: «%s»%s → [%s] %s — %s, %d мс" % (
         text, (" [не то: %s]" % ", ".join(r.get("query") for r in rej)) if rej else "", res["query"], res["what"],
         model, int((time.time() - t0) * 1000)))
+    hist_add({"type": "assist", "text": text, "query": res["query"], "what": res.get("what") or "",
+              "rejected": [r.get("query") for r in rej]})
     log.flush()
     return res
+
+
+# ------------------------------------------------------------------------------------------------
+#  [FIX-CS-HISTORY-V1] Память поиска (просьба пользователя 20.12.2026: «небольшой лог, который будет аналогом
+#  контекста для ИИ»). Файл …/ClaudeSearch/history.json: последние 30 событий — что искал, сколько нашлось,
+#  первые названия, что ответил «Помочь найти», что отвергнуто. ИИ видит последние 8 событий за 12 часов.
+# ------------------------------------------------------------------------------------------------
+HIST_MAX = 30
+HIST_CTX_HOURS = 12
+
+
+def _hist():
+    with _LOCK:
+        if _STATE.get("hist") is None:
+            h = _read_json(_p("history.json"), [])
+            _STATE["hist"] = h if isinstance(h, list) else []
+        return _STATE["hist"]
+
+
+def hist_add(entry):
+    try:
+        e = dict(entry)
+        e["ts"] = int(time.time())
+        with _LOCK:
+            h = _hist()
+            h.append(e)
+            del h[:-HIST_MAX]
+            _write_json(_p("history.json"), h)
+    except Exception:
+        pass
+
+
+def hist_context(n=8, skip_text=""):
+    """Короткий текст для ИИ: по строке на событие.
+    skip_text — текущий вопрос: прошлые ответы на ТОТ ЖЕ вопрос не показываем (проверка 20.12.2026: увидев свой
+    прошлый ответ, модель решала, что он «не то», и уходила в сторону — «Бой с тенью» → «Creed»). Настоящие отказы
+    («🙅 Не то») передаются отдельным списком."""
+    now = time.time()
+    rows = []
+    skip = " ".join(norm(skip_text).split())
+    for e in [x for x in _hist() if not (skip and x.get("type") == "assist" and " ".join(norm(x.get("text")).split()) == skip)][-n:]:
+        if now - float(e.get("ts") or 0) > HIST_CTX_HOURS * 3600:
+            continue
+        ago = int((now - float(e.get("ts") or now)) / 60)
+        when = ("%d мин назад" % ago) if ago < 120 else ("%d ч назад" % (ago // 60))
+        if e.get("type") == "search":
+            top = "; ".join(e.get("top") or [])
+            rows.append("- %s: искал «%s» → %d раздач%s" % (when, e.get("q"), int(e.get("count") or 0),
+                                                         (" (первые: %s)" % top) if top else ""))
+        elif e.get("type") == "assist":
+            if e.get("query"):
+                rows.append("- %s: «Помочь найти» на «%s» → [%s]%s" % (
+                    when, e.get("text"), e.get("query"),
+                    (" (до этого не то: %s)" % ", ".join(e.get("rejected"))) if e.get("rejected") else ""))
+            else:
+                rows.append("- %s: спросил «%s» (разговор)" % (when, e.get("text")))
+    if rows:
+        rows[-1] += "   ← ПОСЛЕДНИЙ, только что («а вторую часть», «там ещё…» — это про него)"
+    return "\n".join(rows)
 
 
 def _llm_text(c):
@@ -1543,16 +1720,39 @@ def search(q, req_cfg=None):
             _launch(rest)
         if llm_f is not None:
             try:
-                llm_info = llm_f.result(timeout=max(0.5, deadline - 2.5 - time.time()))
+                # [FIX-CS-LLM-WAIT-V1] уже нашлось много (журнал 20.12: «симпсоны» — 80 раздач, но поиск ждал
+                # бесплатную модель и шёл 9,6 с) — модель ждём не дольше 2 с, без неё результат уже хороший
+                wait_s = max(0.5, deadline - 2.5 - time.time())
+                if _count_ok() >= 20:
+                    wait_s = min(wait_s, 2.0)
+                llm_info = llm_f.result(timeout=wait_s)
                 lv = []
                 for i, mq in enumerate(llm_info.get("queries") or []):
-                    _add_variant(variants, mq, 0.8 - 0.05 * i, "подсказала модель: " + (llm_info.get("explain") or ""), "llm")
+                    # [FIX-CS-ASSIST-BRACKETS-V1] в названии группы — коротко; пояснение модели и так в журнале
+                    _add_variant(variants, mq, 0.8 - 0.05 * i, "подсказала модель", "llm")
+                # [FIX-CS-COMMON-TITLE-V1] Пользователь, 20.12.2026 (скриншоты «Симпсонов»): модель дала
+                # «The Simpsons S03E01 Stark Raving Dad», «The Simpsons Homer nuclear plant», «The Simpsons S01E04…»
+                # — нашлась одна серия в двух раздачах, а сериал целиком (где есть все варианты) не искался.
+                # Общее начало вариантов модели («The Simpsons») — это и есть раздача, содержащая их все.
+                lq = [str(x) for x in (llm_info.get("queries") or []) if str(x).strip()]
+                if len(lq) >= 2:
+                    ws = [x.split() for x in lq]
+                    pre = []
+                    for col in zip(*ws):
+                        if len(set(w.lower() for w in col)) != 1:
+                            break
+                        pre.append(col[0])
+                    base = " ".join(pre).strip(" -—:")
+                    if len(re.findall(r"[^\W_]", base)) >= 4 and all(len(w) > len(pre) for w in ws):
+                        _add_variant(variants, base, 0.78, "целиком (общее у вариантов модели)", "llm")
+                        log("🤖🧩 Общее у вариантов модели: «%s» — ищу и целиком" % base)
                 for v in variants:
                     if v["kind"] == "llm" and v["key"] not in done_keys:
                         lv.append(v)
                 if lv and deadline - time.time() > 1.5:
-                    log("🤖➡️ Варианты модели идут на сайты: " + "; ".join("«%s»" % v["text"] for v in lv[:4]))
-                    _launch(lv[:4])
+                    lv.sort(key=lambda v: not v["reason"].startswith("целиком"))   # [FIX-CS-COMMON-TITLE-V1] не отрезать
+                    log("🤖➡️ Варианты модели идут на сайты: " + "; ".join("«%s»" % v["text"] for v in lv[:5]))
+                    _launch(lv[:5])
             except Exception as e:
                 log("   ⚠️ Модель: %s" % (str(e)[:160] or "не ответила за отведённое время (бесплатные модели бывают медленными)"))
         if ix2:
@@ -1681,6 +1881,9 @@ def search(q, req_cfg=None):
             "in_progress": False, "snapshot_version": 1, "completed_jobs": 1, "total_jobs": 1,
             "broken_sources": sorted(broken), "llm": llm_info}
     _STATE["last"] = {"q": q, "ts": time.time(), "count": len(final)}
+    # [FIX-CS-HISTORY-V1] в память поиска: запрос, сколько нашлось, первые три названия
+    hist_add({"type": "search", "q": q, "count": len(final),
+              "top": [_html.unescape(o["title"])[:70] for _r, o, _v in final[:3]]})
     return resp
 
 
@@ -1715,7 +1918,7 @@ def carry_state(old_module):
     try:
         old = getattr(old_module, "_STATE", None)
         if isinstance(old, dict):
-            for k in ("canary", "explain", "engine_cfg"):
+            for k in ("canary", "explain", "engine_cfg", "llm_cool"):
                 if isinstance(old.get(k), dict):
                     _STATE[k] = old[k]
     except Exception:

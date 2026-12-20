@@ -29,6 +29,7 @@
         var line = '';
         if (A.busy) line = secs >= 8 ? '<span style="color:#e3b341;">Бесплатные модели сейчас заняты — пробую другие…</span>' : '<span style="color:#8b949e;">Спрашиваю ИИ…</span>';
         else if (A.err) line = '<b style="color:#ff7b72;">⚠️ ' + esc(A.err) + '</b>';
+        else if (A.note && !A.last) line = '<span style="color:#e6edf3;">' + esc(A.note) + '</span>';   // [FIX-CS-ASSIST-BRACKETS-V1]
         else if (A.last) line = '🤖 Похоже, это: <b style="color:#e6edf3;">' + esc(A.last.what || A.last.query) + '</b>' +
             (A.rejected.length ? ' <span style="color:#6e7681;">(вариант ' + (A.rejected.length + 1) + ')</span>' : '');
         else line = '<span style="color:#6e7681;">Не знаете названия? Опишите своими словами в поле выше и нажмите.</span>';
@@ -96,6 +97,10 @@
                     return;
                 }
                 var em = String((d && d.error) || '');
+                // [FIX-CS-ASSIST-BRACKETS-V1] ответ-разговор без строки для поиска (ядро шлёт его с «💬») —
+                // показываем как ответ, а не как «ИИ не ответил»
+                if (em.indexOf('💬') === 0) { A.err = ''; A.note = em; A.last = null; paint(); return; }
+                A.note = '';
                 A.err = /429|rate|занят|не ответила вовремя|timed? ?out/i.test(em)
                     ? 'Все бесплатные модели сейчас заняты — попробуйте через минуту. (' + em.slice(0, 120) + ')'
                     : 'ИИ не ответил: ' + (em || 'попробуйте ещё раз');
