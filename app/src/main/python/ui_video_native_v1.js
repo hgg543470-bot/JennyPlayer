@@ -937,6 +937,10 @@
         if (!vplaying) { avStop(); return; }
         var target = v.currentTime + lat * (v.playbackRate || 1);
         var now = performance.now();
+        // [FIX-VIDEO-NATIVE-AVSYNC-END-V1] звук впереди картинки и кончается раньше; play() у доигравшего звука
+        // начинает его с нуля — в конце каждого ролика проскакивал кусочек начала. У конца звук просто ждёт.
+        var ad = a.duration;
+        if (isFinite(ad) && ad > 0 && (a.ended || target >= ad - 0.05)) return;
         if (a.paused || a.readyState < 2) {
             if (now - AV.lastSeekTs > 400) { try { a.currentTime = target; } catch (e) {} AV.lastSeekTs = now; AV.reset = true; }
             a.playbackRate = v.playbackRate || 1;
