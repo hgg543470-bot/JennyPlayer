@@ -6138,3 +6138,65 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         return r;
     };
 })();
+
+/* [FIX-TOR-INSPECTOR-SCROLL-V1] 20.12.2026, пользователь: «захожу в инспектор торрента… когда пытаюсь прокрутить, чтобы
+ * глянуть, как там закачка, меня откидывает вверх». Окно перерисовывается каждую секунду (renderTorrentInspectorHubV128
+ * через три обёртки: V128 → V238 → V243). Базовая версия возвращает прокрутку, но V243 после неё ещё вынимает и
+ * вставляет карточки, а перерисовка посреди движения пальца обрывает прокрутку. Поэтому самая внешняя обёртка:
+ * пока палец на списке (и 1,2 с после) — не перерисовываем, а отложенную перерисовку делаем потом; после каждой
+ * перерисовки прокрутка ставится на прежнее место. Заголовок окна — как в списке недавно открытых окон. */
+;(function() {
+    if (window._torInspectorScrollFixV1) return;
+    window._torInspectorScrollFixV1 = true;
+    var prev = window.renderTorrentInspectorHubV128;
+    if (typeof prev !== 'function') return;
+    var touchUntil = 0, pending = false, pendTimer = null, bound = null;
+    function busy() { return Date.now() < touchUntil; }
+    function bind(sb) {
+        if (!sb || bound === sb) return;
+        bound = sb;
+        var hold = function(ms) { return function() { touchUntil = Math.max(touchUntil, Date.now() + ms); }; };
+        sb.addEventListener('touchstart', hold(60000), { passive: true });
+        sb.addEventListener('touchmove', hold(60000), { passive: true });
+        sb.addEventListener('touchend', function() { touchUntil = Date.now() + 1200; }, { passive: true });
+        sb.addEventListener('touchcancel', function() { touchUntil = Date.now() + 1200; }, { passive: true });
+        sb.addEventListener('scroll', function() { touchUntil = Math.max(touchUntil, Date.now() + 700); }, { passive: true });
+        sb.addEventListener('wheel', hold(900), { passive: true });
+    }
+    function later() {
+        if (pendTimer) return;
+        pendTimer = setTimeout(function() {
+            pendTimer = null;
+            if (!document.getElementById('jennyTorInspectorModalV128')) { pending = false; return; }
+            if (busy()) { later(); return; }
+            if (pending) { pending = false; window.renderTorrentInspectorHubV128(); }
+        }, 400);
+    }
+    window.renderTorrentInspectorHubV128 = function() {
+        var sb = document.getElementById('torHubScrollBodyV128');
+        bind(sb);
+        var hdr = document.querySelector('#jennyTorInspectorModalV128 .jenny-modal-hdr-v71 > span');
+        if (hdr && hdr.textContent.indexOf('ЦЕНТР ЗАКАЧЕК') !== -1) hdr.textContent = '🔎 ИНСПЕКТОР ТОРРЕНТА';
+        if (sb && busy() && !window._torForceRenderV1) { pending = true; later(); return; }
+        var top = sb ? sb.scrollTop : 0;
+        var grid = document.getElementById('torHubPiecesGridBoxV129');
+        var gTop = grid ? grid.scrollTop : 0;
+        var r = prev.apply(this, arguments);
+        var sb2 = document.getElementById('torHubScrollBodyV128');
+        if (sb2 && top > 0 && sb2.scrollTop !== top) sb2.scrollTop = top;
+        var g2 = document.getElementById('torHubPiecesGridBoxV129');
+        if (g2 && gTop > 0 && g2.scrollTop !== gTop) g2.scrollTop = gTop;
+        return r;
+    };
+    // переключение вкладки и нажатия внутри окна должны перерисовывать сразу, даже если палец только что был на списке
+    var prevSwitch = window.switchTorHubTabV128;
+    if (typeof prevSwitch === 'function') {
+        window.switchTorHubTabV128 = function() {
+            touchUntil = 0; window._torForceRenderV1 = true;
+            try { return prevSwitch.apply(this, arguments); } finally { window._torForceRenderV1 = false; }
+        };
+    }
+    document.addEventListener('click', function(ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('#jennyTorInspectorModalV128')) touchUntil = 0;
+    }, true);
+})();

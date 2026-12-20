@@ -296,7 +296,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_permsheet_v1.js',     # [FIX-PERM-SHEET-V1] стартовый гид: все разрешения на одной странице, проверка выдачи, автовыдача через Shizuku
     'ui_claudesearch_v1.js',  # [FIX-CLAUDE-SEARCH-V1] настройки ядра Claude Search 5.2: сайты, прощение, подсказчики, языковая модель
     'ui_easyai_v1.js',        # [FIX-EASY-AI-KEY-V1] «🎁 Бесплатный ИИ в пару нажатий»: ключ OpenRouter/Google без копирования и вставки
-    'ui_assist_v1.js',        # [FIX-ASSIST-FIND-V1] «🔎 Помочь найти» под поиском торрентов: описание словами → ИИ → поиск; «🙅 Не то» — другой вариант
+    'ui_assist_v1.js',        # [FIX-ASSIST-FIND-V1] ИИ в строке поиска торрентов ([FIX-CS-ONE-LINE-V1]: кнопки «Помочь найти» больше нет): фраза → ИИ → поиск; «🙅 Не то» — другой вариант
 ]
 
 

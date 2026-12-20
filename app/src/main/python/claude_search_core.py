@@ -50,10 +50,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CORE_NAME = "Claude Search"
 CORE_VERSION = "5.2-cs"
-CORE_BUILD = 14         # увеличивать при каждой правке встроенной версии
+CORE_BUILD = 15         # увеличивать при каждой правке встроенной версии
 # 9 — [FIX-CS-ASSIST-BRACKETS-V1] «Помочь найти»: ответ «[что искать] + пояснение», память поиска (history.json),
 #     сломанные/занятые бесплатные модели не дёргаются каждый раз (20.12.2026)
 # 10 — [FIX-CS-ASSIST-WIKI-V1] ответ «Помочь найти» сверяется с Википедией (20.12.2026)
+# 15 — [FIX-CS-GEMINI-GOOGLE-V1] Gemini всегда ищет в Google перед ответом (20.12.2026)
 # 14 — [FIX-CS-NO-SHEET-V1] черновик рассуждений модели не показывается как ответ; «скачать её» — поиск прошлого (20.12.2026)
 # 13 — [FIX-CS-ONE-SEARCH-V1] описание в обычном поиске понимается так же, как «Помочь найти»; ответ без скобок,
 #      но со строками wiki: — это всё равно ответ для поиска (20.12.2026)
@@ -1159,6 +1160,8 @@ def _llm_chat(messages, model=None, timeout=20):
         raise OSError("нет ключа %s" % prov["title"])
     if not model:
         raise OSError("не выбрана модель")
+    if llm_provider() == "gemini":
+        return _gemini_grounded(messages, model, key, timeout)
     # [FIX-LLM-EMPTY-ANSWER-V1] На телефоне (19.12.2026) nvidia/nemotron-3.5-super-vl:free ответил пусто:
     # «думающие» модели тратят весь запас слов (было max_tokens 400) на размышления, а сам ответ — пустой.
     # Теперь запас больше, у OpenRouter просим думать поменьше, а если ответ всё же пуст — ищем
@@ -1198,6 +1201,51 @@ def is_description(q):
     а не на название — такой поиск понимаем так же, как кнопка «Помочь найти»."""
     w = re.findall(r"[а-яёa-z0-9]+", str(q or "").lower())
     return has_cyr(q) and len(w) >= 3 and any(x in _DESCR_WORDS for x in w)
+
+
+def _gemini_grounded(messages, model, key, timeout):
+    """[FIX-CS-GEMINI-GOOGLE-V1] Пользователь (20.12.2026): «пусть ищет всегда». Gemini перед ответом сама ищет в Google
+    (инструмент google_search) — так она находит мелочи вроде «серия, где Бендер купил отмычку за 300». Это родной
+    способ Google (generateContent), похожий на OpenAI вход google_search не понимает. Если Google откажет в поиске
+    (запас кончился, модель не умеет) — тот же вопрос без поиска."""
+    sys_t = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
+    contents = []
+    for m in messages:
+        if m.get("role") == "system":
+            continue
+        contents.append({"role": "model" if m.get("role") == "assistant" else "user",
+                         "parts": [{"text": str(m.get("content") or "")}]})
+    mid = model[len("models/"):] if model.startswith("models/") else model
+    url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % urllib.parse.quote(mid)
+
+    def call(with_search):
+        req = {"contents": contents, "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1500}}
+        if sys_t:
+            req["systemInstruction"] = {"parts": [{"text": sys_t}]}
+        if with_search:
+            req["tools"] = [{"google_search": {}}]
+        st, data, _ = http_fetch(url, data=json.dumps(req).encode("utf-8"), timeout=timeout, verified_only=True,
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": key})
+        d = json.loads(data.decode("utf-8", "ignore") or "{}")
+        if isinstance(d, list) and d:
+            d = d[0]
+        return st, d if isinstance(d, dict) else {}
+
+    st, d = call(True)
+    searched = st == 200
+    if st != 200 and st not in (401, 403) and st != 429:
+        st, d = call(False)
+    if st != 200:
+        err = d.get("error") or {}
+        raise OSError("Google AI Studio (Gemini) ответил %s: %s" % (st, (err.get("message") if isinstance(err, dict) else err) or ""))
+    cand = (d.get("candidates") or [{}])[0]
+    parts = ((cand.get("content") or {}).get("parts") or [])
+    txt = "".join(str(p.get("text") or "") for p in parts if not p.get("thought"))
+    gm = cand.get("groundingMetadata") or {}
+    _STATE["gemini_last_search"] = {"t": time.time(), "searched": searched,
+                                    "queries": list(gm.get("webSearchQueries") or [])[:5]}
+    _cost_note(None)       # Google цену в ответе не присылает — не показываем
+    return txt, model, "", str(cand.get("finishReason") or "").lower()
 
 
 def llm_ask(q, log, model=None, timeout=20, total=None):
@@ -1391,7 +1439,8 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None, strong_only=
         except Exception as e:
             errors.append("список моделей: %s" % str(e)[:80])
     elif llm_provider() == "gemini":
-        cands += [m for m in ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest") if m != cur]
+        # [FIX-CS-GEMINI-GOOGLE-V1] 2.5 у новых ключей отвечает 404 «no longer available to new users» (20.12.2026)
+        cands += [m for m in ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite") if m != cur]
     if strong_only:
         # [FIX-CS-ONE-SEARCH-V1] понять описание слабые бесплатные (1.7b, nano…) не могут — 20.12.2026 liquid 1.7b
         # вернула кусок памяти поиска вместо ответа, и он ушёл в поиск. Лучше без ответа, чем мусор.
@@ -1409,7 +1458,9 @@ def _chat_with_fallback(messages, log=None, total_s=45, parse=None, strong_only=
             break
         tried.append(mid)
         try:
-            txt, model, reasoning, fin = _llm_chat(messages, model=mid or None, timeout=min(15, left))
+            # [FIX-CS-GEMINI-GOOGLE-V1] с поиском в Google Gemini думает дольше — ждём до 25 с
+            txt, model, reasoning, fin = _llm_chat(messages, model=mid or None,
+                                                   timeout=min(25 if llm_provider() == "gemini" else 15, left))
             res = parse(txt) if parse else txt
             if (not res) and reasoning and parse:
                 res = parse(reasoning)
@@ -1572,6 +1623,12 @@ def assist(text, rejected=None, log=None, budget=40, from_search=False):
             log.flush()
         raise
     res["model"] = model
+    gs = _STATE.get("gemini_last_search") or {}
+    if llm_provider() == "gemini" and gs.get("t", 0) >= t0:
+        log("   🔍 Gemini искала в Google: %s" % ("; ".join("«%s»" % x for x in gs.get("queries") or []) or
+                                                 ("поиск включён" if gs.get("searched") else "без поиска")))
+        if gs.get("searched"):
+            res["wiki"] = []        # сверка с Википедией не нужна — Gemini уже проверила в Google
     # [FIX-CS-ASSIST-WIKI-V1] 20.12.2026: Haiku плохо помнит, в какой серии что было («Homer's Odyssey» вместо
     # «Homer Defined»), а «подумай сначала» только сбивало. Английская Википедия по словам модели находит точно
     # («Simpsons episode Homer nuclear meltdown» → Homer Defined, «…space shuttle» → Deep Space Homer, 5 сезон 15 серия).

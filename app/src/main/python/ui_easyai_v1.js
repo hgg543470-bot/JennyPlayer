@@ -1,4 +1,5 @@
 /* ================= [FIX-EASY-AI-KEY-V1] «🎁 Бесплатный ИИ в пару нажатий» =================
+ * [FIX-CS-ONE-LINE-V1] 20.12.2026: называется «🤖 ИИ в поиске» — пользователь: «там ведь и платные есть».
  * Просьба пользователя (19.12.2026): «тетка откроет мой плеер, ей 50 лет… какой ключ» — получение ключа
  * для языковой модели должно быть простым прокликиванием, без копирования и вставки.
  *   • OpenRouter: плеер открывает их страницу во «вкладке Chrome», человек входит (проще всего через Google)
@@ -155,7 +156,7 @@
         m.id = MODAL_ID;
         m.style.cssText = 'position:fixed;inset:0;z-index:2147483100;background:rgba(1,4,9,0.72);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;';
         m.innerHTML = '<div style="width:100%;max-width:440px;max-height:88vh;overflow-y:auto;background:linear-gradient(160deg,#141022,#0f1621);border:1.5px solid #a371f7;border-radius:18px;padding:16px;box-sizing:border-box;">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><b style="font-size:18px;color:#d2a8ff;">🎁 Бесплатный ИИ для поиска</b>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><b style="font-size:18px;color:#d2a8ff;">🤖 ИИ в поиске</b>' +
             '<button type="button" data-ea-act="close" aria-label="Закрыть" style="background:none;border:none;color:#8b949e;font-size:22px;cursor:pointer;padding:0 4px;">✕</button></div>' +
             '<div id="jennyEaBodyV1"></div></div>';
         m.addEventListener('click', function(ev) { if (ev.target === m) close(); });
@@ -294,11 +295,11 @@
         var on = S && S.llm_key_set && S.llm_model && S.llm_mode !== 'off';
         if (on) {
             return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
-                '<span style="font-size:12.5px;color:#3fb950;font-weight:800;">🎁 ИИ для поиска включён <span style="color:#8b949e;font-weight:normal;">· ' + esc(S.llm_model) + '</span></span>' +
+                '<span style="font-size:12.5px;color:#3fb950;font-weight:800;">🤖 ИИ в поиске включён <span style="color:#8b949e;font-weight:normal;">· ' + esc(S.llm_model) + '</span></span>' +
                 smallBtn('open', '#8b949e', '⚙️ Подключить заново') + '</div>';
         }
-        return '<button type="button" data-ea-act="open" style="' + BIG + 'border:2px solid #d2a8ff;background:rgba(163,113,247,0.14);color:#d2a8ff;text-align:center;">🎁 Включить бесплатный ИИ' +
-            '<div style="font-size:12px;font-weight:normal;color:#8b949e;margin-top:3px;">пара нажатий, без копирования ключей</div></button>';
+        return '<button type="button" data-ea-act="open" style="' + BIG + 'border:2px solid #d2a8ff;background:rgba(163,113,247,0.14);color:#d2a8ff;text-align:center;">🤖 ИИ в поиске' +
+            '<div style="font-size:12px;font-weight:normal;color:#8b949e;margin-top:3px;">бесплатные и платные модели · пара нажатий</div></button>';
     }
     function paintCard() {
         var c = document.getElementById(CARD_ID);
