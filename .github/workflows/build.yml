@@ -185,6 +185,13 @@ jobs:
         gradle assembleDebug -PtargetAbi=arm64-v8a --no-daemon
         cp -f app/build/outputs/apk/debug/app-debug.apk dist/JennyPlayer-arm64-v8a.apk
 
+    # [FIX-CI-EARLY-ARTIFACT-V1] выдаём каждый APK сразу после его сборки — Jenny Builder начинает качать 64-bit, не дожидаясь 32-bit и эмулятора.
+    - name: Выдача APK 64-bit (arm64-v8a)
+      uses: actions/upload-artifact@v4
+      with:
+        name: JennyPlayer-APK-arm64-v8a
+        path: dist/JennyPlayer-arm64-v8a.apk
+
     - name: Сборка APK №2 — отдельно под 32-bit (armeabi-v7a для Galaxy A30s / A20s)
       env:
         GRADLE_OPTS: "-Dorg.gradle.jvmargs=\"-Xmx4096m -Xms512m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8\""
@@ -196,6 +203,13 @@ jobs:
         cp -f app/build/outputs/apk/debug/app-debug.apk dist/JennyPlayer-armeabi-v7a.apk
         # Возвращаем 64-битный APK также по стандартному пути app-debug.apk для совместимости
         cp -f dist/JennyPlayer-arm64-v8a.apk app/build/outputs/apk/debug/app-debug.apk
+
+    # [FIX-CI-EARLY-ARTIFACT-V1] выдаём каждый APK сразу после его сборки — Jenny Builder начинает качать 64-bit, не дожидаясь 32-bit и эмулятора.
+    - name: Выдача APK 32-bit (armeabi-v7a для Galaxy A30s / A20s)
+      uses: actions/upload-artifact@v4
+      with:
+        name: JennyPlayer-APK-armeabi-v7a
+        path: dist/JennyPlayer-armeabi-v7a.apk
 
     # [FIX-CI-X86-EMU-V1] Сборка №3 — под эмулятор на ноутбуке (x86_64). Перенесено из main (03913f8).
     # Отдельный кэш и отдельная папка dist_x86: телефонные APK и общий пакет не меняются;
@@ -260,18 +274,6 @@ jobs:
         name: JennyPlayer-APK-x86_64
         path: dist_x86/JennyPlayer-x86_64.apk
         if-no-files-found: ignore
-
-    - name: Выдача APK 64-bit (arm64-v8a)
-      uses: actions/upload-artifact@v4
-      with:
-        name: JennyPlayer-APK-arm64-v8a
-        path: dist/JennyPlayer-arm64-v8a.apk
-
-    - name: Выдача APK 32-bit (armeabi-v7a для Galaxy A30s / A20s)
-      uses: actions/upload-artifact@v4
-      with:
-        name: JennyPlayer-APK-armeabi-v7a
-        path: dist/JennyPlayer-armeabi-v7a.apk
 
     - name: Выдача общего пакета (оба APK)
       uses: actions/upload-artifact@v4
