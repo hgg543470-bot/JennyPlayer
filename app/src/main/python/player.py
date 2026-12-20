@@ -22182,3 +22182,73 @@ _override_bottle_route_v212('/api/video/native_prep_v1', 'GET', api_video_native
 _override_bottle_route_v212('/api/video/native_file_v1/<name>', 'GET', api_video_native_file_v1)
 _override_bottle_route_v212('/api/video/native_file_v1/<name>', 'HEAD', api_video_native_file_v1)
 # ================= END [FIX-VIDEO-NATIVE-V1] =================
+
+
+# ================= [FIX-TOR-KEEP-DONE-V1] Не стирать скачанные раздачи при закрытии видео =================
+# 20.12.2026, пользователь: «были скачаны три серии южного парка … после переустановки … серии пропали».
+# Причина: при закрытии видео из торрента страница зовёт /api/torrent/stream_stop. Старая функция считала
+# «недокачанные» файлы (выбраны ⬇️ минус готовые) и, если таких НЕТ, удаляла с диска ВСЮ раздачу как временный
+# кэш потока. Но «нечего докачивать» бывает и тогда, когда всё выбранное уже скачано — и стирались готовые
+# серии/фильмы целиком (папка How High пропала так же). После переустановки страница ещё и не помнит, какие
+# файлы были выбраны ⬇️, поэтому спрашивает сервер почти при каждом закрытии.
+# Теперь: если у раздачи есть хоть один выбранный ⬇️ файл и всё выбранное скачано — удаляется только
+# сам просмотренный файл, если он НЕ был выбран ⬇️; готовые файлы остаются и раздаются дальше.
+# Чисто потоковые раздачи (ничего не выбрано ⬇️) чистятся как раньше.
+_orig_stop_and_clean_stream_data_keep_done_v1 = _stop_and_clean_stream_data_v143
+def _stop_and_clean_stream_data_v143(h: str, file_idx=None) -> dict:
+    hh = (h or "").strip().lower()
+    try:
+        st = _load_persisted_dl_state_v143()
+        entry = st.get(hh) or {}
+        explicit_set = set(int(x) for x in (entry.get("explicit_files") or []))
+        comp_set = set(int(x) for x in (entry.get("completed_files") or []))
+    except Exception:
+        explicit_set, comp_set = set(), set()
+    pending_explicit = explicit_set - comp_set
+    if not hh or not explicit_set or pending_explicit:
+        # Чистый поток или ещё идёт докачка — старая логика тут безопасна (готовые ⬇️ файлы она не трогает).
+        return _orig_stop_and_clean_stream_data_keep_done_v1(h, file_idx)
+
+    for k in [k for k in list(_TORRENT_MAX_PROGRESS_V212.keys()) if k.startswith(hh + "_")]:
+        _TORRENT_MAX_PROGRESS_V212.pop(k, None)
+    _TORRENT_STATUS_CACHE_V212["data"] = None
+    if file_idx is not None:
+        try:
+            _STREAM_ONLY_ACTIVE_V143.get(hh, set()).discard(int(file_idx))
+        except Exception:
+            pass
+    else:
+        _STREAM_ONLY_ACTIVE_V143.pop(hh, None)
+
+    freed_mb = 0.0
+    if file_idx is not None and int(file_idx) not in explicit_set and int(file_idx) not in comp_set:
+        # Смотрели серию, которую не качали ⬇️ — удаляем только её временный файл.
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{_JTORRENT_PORT_V96}/status", timeout=1.0) as r:
+                d_st = json.loads(r.read().decode("utf-8", "ignore"))
+            for tor in (d_st.get("torrents") or []):
+                if (tor.get("hash") or "").strip().lower() != hh:
+                    continue
+                for fobj in (tor.get("files") or []) + (tor.get("all_files") or []):
+                    if int(fobj.get("index", -1)) == int(file_idx):
+                        fp = fobj.get("full_path") or os.path.join(get_jenny_torrents_data_dir_v242(), (fobj.get("path") or "").lstrip("/"))
+                        if fp and os.path.isfile(fp):
+                            freed_mb = round(os.path.getsize(fp) / (1024.0 * 1024.0), 1)
+                            os.remove(fp)
+                        break
+        except Exception:
+            pass
+    # Оставляем выбранными только скачанные файлы — движок их раздаёт (как при запуске, [FIX-TOR-SEED-V1]).
+    try:
+        _JTORRENT_ACTIVE_FILES_V106[hh] = set(explicit_set)
+        cached_trs, _, _ = _load_trackers_state_v110()
+        dl_req = urllib.request.Request(
+            f"http://127.0.0.1:{_JTORRENT_PORT_V96}/download",
+            data=json.dumps({"hash": hh, "files": sorted(explicit_set), "trackers": list(cached_trs or [])}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(dl_req, timeout=2.5).read()
+    except Exception:
+        pass
+    return {"status": "ok", "cleaned_mb": freed_mb, "dropped_torrent": False, "kept_completed": True}
+# ================= END [FIX-TOR-KEEP-DONE-V1] =================
