@@ -30,6 +30,9 @@
     };
   }
   function recordErr(kind, msg, src, line, col, stack) {
+    // [FIX-RESIZEOBS-NOISE-V1] 20.12.2026: «ResizeObserver loop completed with undelivered notifications» (📍 Файл: :0) —
+    // служебное сообщение браузера, не ошибка плеера (окно просто перестроилось дважды за кадр); в журнал не пишем
+    if (/ResizeObserver loop/i.test(String(msg || ''))) return;
     var ts = new Date().toTimeString().split(' ')[0];
     var loc = src ? (src.split('/').pop() + ':' + (line || 0) + (col ? ':' + col : '')) : '';
     var entry = '[' + ts + '] ' + kind + ': ' + msg + (loc ? '\n  📍 Файл: ' + loc : '') + (stack ? '\n  🧵 Стек: ' + String(stack).split('\n').slice(0, 4).join(' | ') : '');

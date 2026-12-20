@@ -6200,3 +6200,44 @@ window.addP2pCompareFileToPlayerV162 = async function(trackName, mode, btnEl, to
         if (ev.target && ev.target.closest && ev.target.closest('#jennyTorInspectorModalV128')) touchUntil = 0;
     }, true);
 })();
+
+/* [FIX-TOR-NUKE-NOTE-V1] 20.12.2026, пользователь: после «🧹 Сброс всех + файлы» «уведомление должно быть информативное
+ * хоть немного сверху». Было одно «удалены (N МБ освобождено)». Теперь подсказкой в верхней зоне: сколько раздач и
+ * какие (первые три названия), сколько места освободилось. Старая подсказка на это время глушится, чтобы не было двух. */
+;(function() {
+    if (window._torNukeNoteV1) return;
+    window._torNukeNoteV1 = true;
+    var prev = window.nukeAllTorrentsV142;
+    if (typeof prev !== 'function') return;
+    function size(mb) {
+        mb = Number(mb || 0);
+        return mb >= 1024 ? (mb / 1024).toFixed(1).replace('.', ',') + ' ГБ' : Math.round(mb) + ' МБ';
+    }
+    window.nukeAllTorrentsV142 = async function() {
+        var names = [], seen = {};
+        (window._torLiveDaemonSnapV128 || []).concat(Object.values(window._torMapV112 || {})).forEach(function(t) {
+            var h = String((t && t.hash) || '').toLowerCase();
+            if (!h || seen[h]) return;
+            seen[h] = 1;
+            names.push(String(t.name || t.title || h.slice(0, 8)).replace(/[._]+/g, ' ').trim());
+        });
+        var freed = null, origToast = window.showToast;
+        window.showToast = function(msg) {
+            var m = String(msg || '').match(/^🧹 Все раздачи и кэш удалены с диска \((\d+(?:\.\d+)?) МБ/);
+            if (m) { freed = Number(m[1]); return; }
+            return origToast.apply(this, arguments);
+        };
+        var r;
+        try { r = await prev.apply(this, arguments); } finally { window.showToast = origToast; }
+        var n = names.length;
+        var text = n
+            ? '🧹 Удалено раздач: ' + n + ' — ' + names.slice(0, 3).map(function(x) { return x.length > 34 ? x.slice(0, 33) + '…' : x; }).join('; ') +
+              (n > 3 ? ' и ещё ' + (n - 3) : '') + '. Освобождено ' + size(freed) + '.'
+            : '🧹 Раздач не было. ' + (freed ? 'Удалены остатки кэша: ' + size(freed) + '.' : 'Нечего удалять.');
+        try {
+            if (typeof window.showJennyHintV422 === 'function') window.showJennyHintV422(text);
+            else if (typeof origToast === 'function') origToast(text);
+        } catch (e) {}
+        return r;
+    };
+})();
