@@ -400,6 +400,11 @@
                     window._lastActiveMediaSourceV243 = 'deckA';
                 } else if (self.id === 'jennyVideoElV130') {
                     window._lastActiveMediaSourceV243 = 'deckB';
+                } else if (/^jnv(Vid|RevA|RevB|Snd)V1$/.test(self.id || '')) {
+                    // [FIX-VIDEO-NATIVE-GUARD-V1] 20.12.2026: родной видеоплеер (ui_video_native_v1.js) — это Дека Б.
+                    // Раньше его видео/звук считались «чужим звуком»: при старте одного остальные глушились со стиранием
+                    // адреса («Телефон не смог открыть это видео, код 4»), а островок показывал SoundCloud.
+                    window._lastActiveMediaSourceV243 = 'deckB';
                 } else {
                     var isRad = Boolean(
                         (window._radioStateV91 && window._radioStateV91.audio === self) ||

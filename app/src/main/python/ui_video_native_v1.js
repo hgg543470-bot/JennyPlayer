@@ -548,6 +548,14 @@
     }
 
     function pauseOthers() {
+        // [FIX-VIDEO-NATIVE-GUARD-V1] островок должен знать, что играет Дека Б (видео), а не SoundCloud
+        try {
+            window._islandPauseOptimisticUntilV263 = 0;
+            window._isYoutubeDeckBActiveV262 = false;
+            window._islandActiveModeV245 = 'music';
+            window._lastActiveMediaSourceV243 = 'deckB';
+            window._islandExplicitModeTsV245 = Date.now();
+        } catch (e) {}
         try { if (typeof window.pauseOtherIslandModesV263 === 'function') window.pauseOtherIslandModesV263('music', 'deckB'); } catch (e) {}
         try { var p = document.getElementById('player'); if (p && !p.paused) p.pause(); } catch (e) {}
         try {

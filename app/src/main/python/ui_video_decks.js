@@ -6421,6 +6421,7 @@
     // -------------------------------------------------------------------------
     window.releaseDetachedAudioSocketV243 = function(audEl) {
         if (!audEl || audEl.id === 'audioPlayer' || audEl.id === 'jennyVideoElV130') return;
+        if (/^jnv(Vid|RevA|RevB|Snd)V1$/.test(audEl.id || '')) return; // [FIX-VIDEO-NATIVE-GUARD-V1] родной видеоплеер не трогаем
         try {
             audEl.onended = null;
             audEl.onerror = null;
