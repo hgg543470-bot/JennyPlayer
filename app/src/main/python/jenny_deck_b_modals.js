@@ -2110,3 +2110,93 @@
         window.refreshFourBuffersHudV359();
     }, 1253);
 })();
+
+// ================= [FIX-DECK-AUTO-BREAKER-V1] Деки без ручных плашек: видео всегда в Б, музыка всегда в А =================
+// 20.12.2026, пользователь: «убери визуал и функции ручной смены дек А/Б … звук видео играет всегда в Б, звук аудио
+// всегда в А, убери все плашки … плашки переключения дек вообще убери, только в настройках оставь — переключатель
+// как мини тумблер, как автомат в щитке». Уточнил: тумблер только для показа и правки настроек нужной деки.
+// Что сделано (старый код не удалялся, только прячется и подменяется):
+//  • в окнах эквалайзера и спектра (обеих дек) верхние плашки А/Б спрятаны; маленькие «А|Б» у разделов — тоже;
+//  • в окне настроек верхняя плашка заменена тумблером «А · Музыка ⇄ Б · Видео» — он открывает настройки другой деки,
+//    деки им не включаются и не выключаются; кнопка «📋 Из Музыки» у Деки Б оставлена рядом, мелко;
+//  • Дека А включается сама, когда видео закрыто или в ней что-то есть (раньше её можно было выключить и потерять).
+(function () {
+    var st = document.createElement('style');
+    st.textContent = [
+        '#deckSwitchBarEqV131,#deckSwitchBarSpecV131,#deckSwitchBarEqDeckB,#deckSwitchBarSpecDeckB{display:none!important}',
+        '.jenny-ab-sec-switch-v359{display:none!important}',
+        '.jbrk-row{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:2px 2px}',
+        '.jbrk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}',
+        '.jbrk-l{font-size:11px;font-weight:800;color:#6e7681;letter-spacing:.3px;transition:color .2s}',
+        '.jbrk-l.on.a{color:#c084fc}.jbrk-l.on.b{color:#60a5fa}',
+        // корпус автомата: серый пластик, окошко-индикатор и рычажок, который перекидывается
+        '.jbrk-box{position:relative;width:44px;height:24px;border-radius:5px;background:linear-gradient(#2d333b,#1c2128);border:1px solid #444c56;box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 1px 3px rgba(0,0,0,.6)}',
+        '.jbrk-box::before{content:"";position:absolute;left:5px;right:5px;top:50%;height:6px;margin-top:-3px;border-radius:3px;background:#0d1117;box-shadow:inset 0 1px 2px #000}',
+        '.jbrk-lev{position:absolute;top:3px;left:4px;width:16px;height:16px;border-radius:3px;background:linear-gradient(#f0f3f6,#b1bac4);box-shadow:0 1px 2px rgba(0,0,0,.7),inset 0 -2px 0 rgba(0,0,0,.15);transition:left .18s cubic-bezier(.5,1.6,.5,1)}',
+        '.jbrk-lev::after{content:"";position:absolute;left:5px;right:5px;top:4px;height:2px;border-radius:1px;background:#c084fc}',
+        '.jbrk.b .jbrk-lev{left:24px}',
+        '.jbrk.b .jbrk-lev::after{background:#60a5fa}',
+        '.jbrk-copy{margin-left:auto;padding:3px 8px;font-size:10px;font-weight:700;border-radius:12px;background:transparent;border:1px solid #2ea04366;color:#3fb950}'
+    ].join('');
+    document.head.appendChild(st);
+
+    function breakerHtml(isB) {
+        return '<div class="jbrk-row" data-jbrk="1">' +
+            '<div class="jbrk ' + (isB ? 'b' : 'a') + '" onclick="window.jennyDeckBreakerFlipV1(' + (isB ? "'music'" : "'video'") + ', event)" title="Чьи настройки показывать">' +
+                '<span class="jbrk-l a' + (isB ? '' : ' on') + '">А · Музыка</span>' +
+                '<span class="jbrk-box"><span class="jbrk-lev"></span></span>' +
+                '<span class="jbrk-l b' + (isB ? ' on' : '') + '">Б · Видео</span>' +
+            '</div>' +
+            (isB ? '<button type="button" class="jbrk-copy" onclick="window.copyMusicDspToVideoV131(event);if(window.syncAllDeckBClonedModalsUI)window.syncAllDeckBClonedModalsUI();">📋 Из Музыки</button>' : '') +
+        '</div>';
+    }
+    window.jennyDeckBreakerFlipV1 = function (target, ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        // сначала перекидываем рычажок (видно движение), потом открываем настройки другой деки
+        var el = ev && ev.currentTarget;
+        if (el) { el.classList.toggle('b', target === 'video'); el.classList.toggle('a', target !== 'video'); }
+        setTimeout(function () {
+            try { window.switchSettingsCopyABV359(target, 'sec_top', null); } catch (e) {}
+            applyBreakers();
+        }, 170);
+    };
+    function applyBreakers() {
+        [['deckSwitchBarSettingsV131', false], ['deckSwitchBarSettingsDeckB', true]].forEach(function (p) {
+            var el = document.getElementById(p[0]);
+            if (!el) return;
+            var cur = el.querySelector('[data-jbrk]');
+            var want = p[1] ? 'b' : 'a';
+            var sw = cur && cur.querySelector('.jbrk');
+            if (cur && sw && sw.classList.contains(want)) return;
+            el.innerHTML = breakerHtml(p[1]);
+        });
+    }
+    window.jennyApplyDeckBreakersV1 = applyBreakers;
+    ['decorateDeckAModalsWithABSwitchersV359', 'syncDeckBBannersOnlyV360', 'openDeckBIsolatedSettingsModal', 'switchSettingsCopyABV359'].forEach(function (name) {
+        var orig = window[name];
+        if (typeof orig !== 'function' || orig._jbrkV1) return;
+        var w = function () { var r = orig.apply(this, arguments); try { applyBreakers(); } catch (e) {} return r; };
+        w._jbrkV1 = true;
+        window[name] = w;
+    });
+
+    // Дека А сама включена, если видео закрыто или в ней что-то есть (ручного выключателя больше нет)
+    function deckAHasSomething() {
+        try { if (typeof window.isDeckAActuallyPlayingV232 === 'function' && window.isDeckAActuallyPlayingV232()) return true; } catch (e) {}
+        var a = document.getElementById('audioPlayer');
+        if (a && (a.currentSrc || a.getAttribute('src'))) return true;
+        return !!(window.studioBuffer || window.studioSourceNode || window.isStudioPlaying);
+    }
+    setInterval(function () {
+        var sA = document.getElementById('settingsModal'), sB = document.getElementById('settingsModalDeckB');
+        if ((sA && sA.classList.contains('open')) || (sB && sB.classList.contains('open'))) applyBreakers();
+        var d = window._jennyDualDeckV211;
+        if (!d || d.deckA) return;
+        var vidOpen = !!(window.jnvStateV1 && window.jnvStateV1.open) || !!(window._vidStateV130 && window._vidStateV130.active);
+        if (vidOpen && !deckAHasSomething()) return; // видео открыто, а Дека А пустая — её прячет родной плеер, так и задумано
+        d.deckA = true;
+        try { if (typeof window.saveDualDeckStateV211 === 'function' && !vidOpen) window.saveDualDeckStateV211(); } catch (e) {}
+        try { if (typeof window.syncDualDeckVisibilityAndAudioV211 === 'function') window.syncDualDeckVisibilityAndAudioV211(); } catch (e) {}
+    }, 700);
+})();
+// ================= END [FIX-DECK-AUTO-BREAKER-V1] =================
