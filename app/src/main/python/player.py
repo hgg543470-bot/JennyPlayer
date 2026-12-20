@@ -297,6 +297,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_claudesearch_v1.js',  # [FIX-CLAUDE-SEARCH-V1] настройки ядра Claude Search 5.2: сайты, прощение, подсказчики, языковая модель
     'ui_easyai_v1.js',        # [FIX-EASY-AI-KEY-V1] «🎁 Бесплатный ИИ в пару нажатий»: ключ OpenRouter/Google без копирования и вставки
     'ui_assist_v1.js',        # [FIX-ASSIST-FIND-V1] ИИ в строке поиска торрентов ([FIX-CS-ONE-LINE-V1]: кнопки «Помочь найти» больше нет): фраза → ИИ → поиск; «🙅 Не то» — другой вариант
+    'ui_torbar_v1.js',        # [FIX-TOR-BAR-V1] верх Торрент-студии: 🧲 в шапке (magnet / зажать — .torrent), ⚙️ фильтры в окошке, старые ядра спрятаны
 ]
 
 

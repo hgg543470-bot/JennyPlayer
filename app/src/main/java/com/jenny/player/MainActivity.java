@@ -2382,6 +2382,30 @@ public class MainActivity extends AppCompatActivity {
             return out[0];
         }
 
+        // [FIX-TOR-BAR-V1] magnet-ссылка из буфера обмена — для окошка «🧲» в Торрент-студии (вставляется сама).
+        // Отдаём только саму ссылку magnet:?…, остальное содержимое буфера странице не показываем.
+        @JavascriptInterface
+        public String readMagnetFromClipboardV1() {
+            final String[] out = {""};
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(() -> {
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    android.content.ClipData clip = (cm != null) ? cm.getPrimaryClip() : null;
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence cs = clip.getItemAt(0).coerceToText(MainActivity.this);
+                        String txt = cs == null ? "" : cs.toString();
+                        java.util.regex.Matcher m = java.util.regex.Pattern
+                                .compile("(?i)(magnet:\\?[^\\s\"'<>]+)").matcher(txt);
+                        if (m.find()) out[0] = m.group(1);
+                    }
+                } catch (Throwable ignored) {}
+                latch.countDown();
+            });
+            try { latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}
+            return out[0];
+        }
+
         // Страна сети/сим-карты (без разрешений и без запросов в интернет) — чтобы сразу предложить
         // путь, который работает: в России, Беларуси и ещё нескольких странах Google без VPN не работает.
         @JavascriptInterface
