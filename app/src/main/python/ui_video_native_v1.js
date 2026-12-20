@@ -853,7 +853,9 @@
                     if (side === 'center') scrubNormal(); else scrubStart(side);
                 }, side === 'center' ? 160 : 250);
             }
-            dbEat(ev);
+            // [FIX-DECKB-TOUCH-V1] на кнопке не отменяем касание (preventDefault) — иначе телефон не присылает «нажатие»
+            // (click) и кнопка молчит; так не работали громкость, ⏮/▶/⏭ и эквалайзер Деки Б. Только не пускаем дальше.
+            if (z) dbEat(ev); else { ev.stopImmediatePropagation(); ev.stopPropagation(); }
         }, true);
     });
     ['pointermove', 'touchmove', 'mousemove'].forEach(function (tp) {
@@ -877,6 +879,7 @@
             var z = dbHit(ev, '#seekZoneDeckB');
             var btn = dbHit(ev, DBSEL);
             if (!z && !btn && !dbDown) return;
+            if (btn && !z && !dbDown && tp !== 'click') { ev.stopImmediatePropagation(); ev.stopPropagation(); return; } // [FIX-DECKB-TOUCH-V1]
             dbEat(ev);
             if (tp === 'pointerup' && dbDown) {
                 var D = dbDown; dbDown = null;
