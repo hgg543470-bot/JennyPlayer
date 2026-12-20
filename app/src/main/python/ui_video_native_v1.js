@@ -2011,4 +2011,60 @@
         window.jnvPipChangedV1(false);
     };
     // ================= END [FIX-VIDEO-NATIVE-MINI-V1] =================
+    // ================= [FIX-DECKB-BUTTONS-V2] Только кнопки Деки Б, без моих дублей =================
+    // 20.12.2026, пользователь: «те кнопки, что ты нарисовал, не надо — их функционал встрой в кнопки уже готовой
+    // Деки Б; они должны быть полностью раздельны с Декой А, хоть и выглядят одинаково … анализатор спектра полностью
+    // убери с Деки Б … экспорт пока скрой, потом задействуем». На вопрос «куда дорожки и субтитры» — «на место спектра»,
+    // «стилизуй только значок».
+    //  • в нижнем ряду плеера спрятаны 🔊, 🎚, 💬 и старая «🔊 1» — громкость и эквалайзер уже на кнопках Деки Б;
+    //  • кнопка спектра Деки Б стала кнопкой «дорожки и субтитры» (значок — 💬, перерисованный линией в стиле остальных);
+    //  • окно спектра Деки Б больше не открывается ничем (функции не удалены, только перехвачены);
+    //  • кнопка экспорта Деки Б спрятана.
+    (function () {
+        var st = document.createElement('style');
+        st.textContent = '#jnvRootV1 [data-a="mixvol"],#jnvRootV1 [data-a="mixeq"],#jnvRootV1 [data-a="trk"],#jnvAudV1{display:none!important}' +
+            '#btnExportDeckBV216{display:none!important}';
+        document.head.appendChild(st);
+    })();
+    var TRK_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">' +
+        // 💬 один в один: овальное облачко, хвостик внизу слева, внутри пусто
+        '<path d="M3 10.5A9 7 0 1 1 9.4 17.2L5 20.5L6.6 16.2A9 7 0 0 1 3 10.5Z"/></svg>';
+    function specBtnRestyle() {
+        var b = document.getElementById('btnSpecDeckBV216');
+        if (!b || b._jnvTrkIconV2) return;
+        b._jnvTrkIconV2 = true;
+        b.innerHTML = TRK_SVG;
+        b.title = 'Звуковые дорожки и субтитры (Дека Б)';
+    }
+    function noSpecDeckB() {
+        if (typeof window.openDeckBIsolatedSpecModal === 'function' && !window.openDeckBIsolatedSpecModal._jnvNoSpecV2) {
+            var w = function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); }; // спектра у Деки Б больше нет
+            w._jnvNoSpecV2 = true; w._orig = window.openDeckBIsolatedSpecModal;
+            window.openDeckBIsolatedSpecModal = w;
+        }
+        var f = window.openSpectrumForDeckV216;
+        if (typeof f === 'function' && !f._jnvNoSpecV2) {
+            var w2 = function (which, ev) {
+                if (which === 'video' || which === 'B') { if (ev && ev.stopPropagation) ev.stopPropagation(); return; }
+                return f.apply(this, arguments);
+            };
+            w2._jnvNoSpecV2 = true;
+            window.openSpectrumForDeckV216 = w2;
+        }
+    }
+    function trkFromDeckB() {
+        if (S.open && window.jnvTrkToggleV1) { window.jnvTrkToggleV1(); return; }
+        if (typeof window.showToast === 'function') window.showToast('Открой видео — здесь выбираются звуковые дорожки и субтитры');
+    }
+    ['pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend', 'mouseup', 'click'].forEach(function (tp) {
+        window.addEventListener(tp, function (ev) {
+            var t = ev.target, b = t && t.closest ? t.closest('#btnSpecDeckBV216') : null;
+            if (!b) return;
+            ev.stopPropagation(); ev.stopImmediatePropagation();
+            if (tp === 'click') { ev.preventDefault(); trkFromDeckB(); }
+        }, true);
+    });
+    specBtnRestyle(); noSpecDeckB();
+    setInterval(function () { specBtnRestyle(); noSpecDeckB(); }, 1000);
+    // ================= END [FIX-DECKB-BUTTONS-V2] =================
 })();
