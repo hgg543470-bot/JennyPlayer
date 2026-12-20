@@ -3331,6 +3331,7 @@ const seeds = dTor.seeders !== undefined ? dTor.seeders : (job.seeders || 0);
 const peers = dTor.peers !== undefined ? dTor.peers : (job.peers || 0);
 const totPeers = dTor.total_peers || job.totalPeers || 0;
 const isPaused = Boolean(dTor.paused);
+// [FIX-TOR-SEED-V1] выбранные файлы скачаны целиком — «✅ Скачан · раздаётся» вместо «Пауза»/«Активен» (пользователь 20.12.2026)
 const readyCnt = job.readyCnt || files.filter(f => f.done).length;
 const targetCnt = files.length || (job.targetSet ? job.targetSet.size : 0);
 const pComp = dTor.pieces_complete || 0;
@@ -3338,7 +3339,7 @@ const pTot = dTor.num_pieces || 0;
 return `<div style="background:#0d1117;border:1px solid ${isPaused ? '#e3b341' : (spd > 0 ? '#3fb950' : '#30363d')};border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;gap:6px;">
 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
 <div style="color:#e6edf3;font-size:12px;font-weight:900;word-break:break-word;flex:1;">💿 ${name}</div>
-<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:bold;background:${isPaused ? 'rgba(227,179,65,0.2)' : 'rgba(63,185,80,0.2)'};color:${isPaused ? '#e3b341' : '#3fb950'};flex-shrink:0;">${isPaused ? '⏸ Пауза' : (spd > 0 ? '⚡ ' + spd + ' КБ/с' : '🧲 Активен')}</span></div>
+<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:bold;background:${isPaused ? 'rgba(227,179,65,0.2)' : 'rgba(63,185,80,0.2)'};color:${isPaused ? '#e3b341' : '#3fb950'};flex-shrink:0;">${(sumLen > 0 && sumDone >= sumLen) ? (isPaused ? '✅ Скачан · пауза' : '✅ Скачан · раздаётся') : (isPaused ? '⏸ Пауза' : (spd > 0 ? '⚡ ' + spd + ' КБ/с' : '🧲 Активен'))}</span></div>
 <div style="width:100%;height:6px;background:#161b22;border-radius:4px;overflow:hidden;border:1px solid #21262d;"><div style="width:${Math.min(100, parseFloat(pct) || 0)}%;height:100%;background:linear-gradient(90deg,#8957e5,#3fb950);"></div></div>
 <div style="font-size:10.5px;color:#8b949e;display:flex;justify-content:space-between;"><span>📥 ${doneMb}/${totMb} МБ (${pct}%)</span><span>▲ Сидов: <b style="color:#3fb950;">${seeds}</b> • ▼ Пиров: <b>${peers}${totPeers > peers ? '/' + totPeers : ''}</b></span></div>
 <div style="font-size:10.5px;color:#79c0ff;display:flex;justify-content:space-between;"><span>🎵 В плеере: <b>${readyCnt}/${targetCnt}</b></span>${pTot > 0 ? `<span>🧩 Частей: <b>${pComp}/${pTot}</b></span>` : ''}</div>

@@ -906,7 +906,7 @@ func main() {
 		PieceCompletion: storage.NewMapPieceCompletion(),
 	})
 	cfg.ListenPort = 0
-	cfg.Seed = false
+	cfg.Seed = true // [FIX-TOR-SEED-V1] раздавать скачанное (пользователь 20.12.2026: «должно показывать скачан и раздаётся»)
 	cfg.NoUpload = false
 	cfg.DisableIPv6 = false
 	cfg.EstablishedConnsPerTorrent = 80

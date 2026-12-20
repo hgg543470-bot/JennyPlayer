@@ -13515,6 +13515,17 @@ def _rehydrate_persisted_torrents_v242():
                     headers={"Content-Type": "application/json"},
                 )
                 urllib.request.urlopen(dl_req, timeout=8).read()
+            elif exp and not pending and not is_paused:
+                # [FIX-TOR-SEED-V1] 20.12.2026, пользователь: «раз я выбрал 1 файл и скачал… должно показывать скачан и
+                # раздаётся». Раньше скачанные раздачи после перезапуска ставились на паузу. Теперь выбираем только уже
+                # скачанные файлы (остальные серии не качаются) — движок проверяет их и раздаёт (cfg.Seed = true).
+                _JTORRENT_ACTIVE_FILES_V106[h] = set(exp)
+                dl_req = urllib.request.Request(
+                    f"http://127.0.0.1:{_JTORRENT_PORT_V96}/download",
+                    data=json.dumps({"hash": h, "files": exp, "trackers": list(cached_trs or [])}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                )
+                urllib.request.urlopen(dl_req, timeout=8).read()
             elif is_paused or not pending:
                 p_req = urllib.request.Request(
                     f"http://127.0.0.1:{_JTORRENT_PORT_V96}/control",
