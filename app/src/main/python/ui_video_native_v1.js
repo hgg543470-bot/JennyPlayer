@@ -2571,4 +2571,42 @@
     // старое решение «выкл», запомненное прежним строгим оценщиком, больше не держим
     try { ['sd', '720', '1080'].forEach(function (b) { if (localStorage.getItem(FG_AUTO_KEY + b) === 'off') localStorage.removeItem(FG_AUTO_KEY + b); }); } catch (e) {}
     // ================= END [FIX-FRAMEGEN-AUTO-FAIR-V1] =================
+    // [FIX-DECKB-MAINPOPUP-V1] 21.12.2026 пользователь: «сделай что бы кнопки работали везде и на главном экране —
+    // громкость, выбор аудио дорожки/субтитры, эквалайзер». Окна громкости/эквалайзера (#jnvMixV1) и дорожек (#jnvTrkV1)
+    // жили только внутри плеера (#jnvOvV1); в плавающем окне плеер маленький, и окно открывалось внутри миниатюры — его не видно.
+    // Теперь, когда Дека Б стоит на главном экране (плавающий плеер), эти окна переносятся в отдельный слой поверх всего экрана.
+    (function () {
+        var cs = document.createElement('style');
+        cs.textContent = '#jnvDockPopV1{position:fixed;inset:0;z-index:2147483000;pointer-events:none}' +
+            '#jnvDockPopV1>#jnvTrkV1,#jnvDockPopV1>#jnvMixV1{pointer-events:auto}';
+        document.head.appendChild(cs);
+        function host() {
+            var h = document.getElementById('jnvDockPopV1');
+            if (!h) { h = document.createElement('div'); h.id = 'jnvDockPopV1'; document.body.appendChild(h); }
+            return h;
+        }
+        function onMain() { return S.open && (S.mini || !DH.moved); }
+        function place() {
+            var tgt = onMain() ? host() : (document.getElementById('jnvOvV1') || null);
+            if (!tgt) return;
+            ['jnvMixV1', 'jnvTrkV1'].forEach(function (id) {
+                var e = document.getElementById(id);
+                if (e && e.parentElement !== tgt) tgt.appendChild(e);
+            });
+        }
+        function wrap(name) {
+            var orig = window[name];
+            if (typeof orig !== 'function') return;
+            window[name] = function () {
+                place();
+                var r = orig.apply(this, arguments);
+                place();
+                return r;
+            };
+        }
+        wrap('jnvMixToggleV1');
+        wrap('jnvTrkToggleV1');
+        // плеер развернули обратно — окна возвращаются внутрь плеера
+        setInterval(function () { if (S.open) place(); }, 500);
+    })();
 })();
