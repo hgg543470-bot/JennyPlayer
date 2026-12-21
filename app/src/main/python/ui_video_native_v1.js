@@ -2471,7 +2471,7 @@
         var f = window.syncDiscoveredVideosIntoPlaylistV134;
         if (typeof f !== 'function' || f._jnvDeferV1) return;
         var w = function (forceScan) {
-            if (!forceScan && syncCovered()) { SYNC_DEFER.pending = true; return Promise.resolve(); }
+            if (!forceScan && !SYNC_DEFER.bypass && syncCovered()) { SYNC_DEFER.pending = true; return Promise.resolve(); }
             return f.apply(this, arguments);
         };
         try { Object.keys(f).forEach(function (k) { w[k] = f[k]; }); } catch (e) {}
@@ -2482,7 +2482,9 @@
     setInterval(function () {
         if (SYNC_DEFER.pending && !syncCovered()) {
             SYNC_DEFER.pending = false;
+            SYNC_DEFER.bypass = true; // проверка «можно ли» уже сделана — второй раз не спрашиваем (иначе в окошке откладывалось бы вечно)
             try { window.syncDiscoveredVideosIntoPlaylistV134(false); } catch (e) {}
+            SYNC_DEFER.bypass = false;
         }
     }, 1000);
     window.jnvSyncDeferStateV1 = SYNC_DEFER;
