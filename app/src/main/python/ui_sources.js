@@ -634,6 +634,20 @@ window.stopFlacRadioStreamV91 = function() {
     document.querySelectorAll('.rad-play-btn-v91').forEach(b => { b.innerText = '▶'; });
 };
 
+// [FIX-RADIO-LOWPOOL-V1] третий, красный раздел радио: lossy-станции не выше 64 кбит/с (поле kbps приходит от /api/radio/stations).
+window.JENNY_NEON_SVGS_V92.badgeRedLowV1 = '<svg viewBox="0 0 42 16" width="38" height="15" style="vertical-align:middle;filter:drop-shadow(0 0 4px rgba(248,81,73,0.45));"><rect x="1" y="1" width="40" height="14" rx="4" fill="rgba(248,81,73,0.14)" stroke="#f85149" stroke-width="1.3"/><text x="21" y="11" fill="#f85149" font-size="8.8" font-weight="900" font-family="monospace" text-anchor="middle">≤64K</text></svg>';
+window.radioTierV1 = function(s) {
+    if (!s) return 'lossy';
+    if (s.lossless) return 'lossless';
+    var kb = Number(s.kbps || 0);
+    if (!kb) { var m = String(s.codec || '').match(/(\d+)\s*k/i); kb = m ? Number(m[1]) : 0; }
+    return (kb > 0 && kb <= 64) ? 'low' : 'lossy';
+};
+window.radioBadgeV1 = function(s) {
+    var t = window.radioTierV1(s), sv = window.JENNY_NEON_SVGS_V92;
+    return t === 'lossless' ? sv.badgeHigh : (t === 'low' ? sv.badgeRedLowV1 : sv.badgeLow);
+};
+
 window.setRadioQualityFilterV92 = function(qMode) {
     window._radioStateV91.qualityFilter = qMode;
     window.renderRadioFiltersAndStationsV92();
@@ -678,11 +692,13 @@ window.renderRadioFiltersAndStationsV92 = function() {
     const qBar = document.getElementById('radQualitySubStripV92');
     if (qBar) {
         const llCnt = byCategory.filter(x => x.lossless).length;
-        const lsCnt = byCategory.filter(x => !x.lossless).length;
+        const lsCnt = byCategory.filter(x => window.radioTierV1(x) === 'lossy').length; // [FIX-RADIO-LOWPOOL-V1] без ≤64k
+        const lwCnt = byCategory.filter(x => window.radioTierV1(x) === 'low').length;
         const svgs = window.JENNY_NEON_SVGS_V92;
         const qItems = [
             { id: 'lossless', html: `${svgs.badgeHigh} <span style="color:#3fb950;">Lossless (${llCnt})</span>` },
-            { id: 'lossy',    html: `${svgs.badgeLow} <span style="color:#e3b341;">Lossy (${lsCnt})</span>` }
+            { id: 'lossy',    html: `${svgs.badgeLow} <span style="color:#e3b341;">Lossy (${lsCnt})</span>` },
+            { id: 'low',      html: `${svgs.badgeRedLowV1} <span style="color:#f85149;">≤64 кбит/с (${lwCnt})</span>` } // [FIX-RADIO-LOWPOOL-V1]
         ];
         qBar.innerHTML = qItems.map(qi => {
             const act = (st.qualityFilter === qi.id);
@@ -692,7 +708,8 @@ window.renderRadioFiltersAndStationsV92 = function() {
 
     const filtered = byCategory.filter(s => {
         if (st.qualityFilter === 'lossless' && !s.lossless) return false;
-        if (st.qualityFilter === 'lossy' && s.lossless) return false;
+        if (st.qualityFilter === 'lossy' && window.radioTierV1(s) !== 'lossy') return false; // [FIX-RADIO-LOWPOOL-V1]
+        if (st.qualityFilter === 'low' && window.radioTierV1(s) !== 'low') return false;
         if (txtQ && !(s.title.toLowerCase().includes(txtQ) || (s.genre || '').toLowerCase().includes(txtQ))) return false;
         return true;
     });
@@ -708,9 +725,10 @@ window.renderRadioFiltersAndStationsV92 = function() {
     body.innerHTML = filtered.map(s => {
         const origIdx = all.indexOf(s);
         const isPlayingThis = Boolean(st.audio && st.currentStation && st.currentStation.url === s.url && !st.audio.paused);
-        const badgeSvg = s.lossless ? svgs.badgeHigh : svgs.badgeLow;
-        const clr = s.lossless ? '#3fb950' : '#e3b341';
-        const qTag = s.lossless ? 'LOSSLESS' : 'LOSSY';
+        const tierV1 = window.radioTierV1(s); // [FIX-RADIO-LOWPOOL-V1]
+        const badgeSvg = window.radioBadgeV1(s);
+        const clr = tierV1 === 'lossless' ? '#3fb950' : (tierV1 === 'low' ? '#f85149' : '#e3b341');
+        const qTag = tierV1 === 'lossless' ? 'LOSSLESS' : (tierV1 === 'low' ? '≤64K' : 'LOSSY');
         return `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:#0d1117;border:1px solid ${isPlayingThis ? '#3fb950' : '#262c36'};border-radius:9px;">
             <div style="flex:1;min-width:0;" onclick="window.playFlacRadioStationV91(${origIdx}, this.nextElementSibling)">
                 <div style="color:#e6edf3;font-size:12px;font-weight:bold;white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.32;display:flex;align-items:center;gap:6px;">${badgeSvg}<span>${s.title}</span></div>
@@ -745,7 +763,7 @@ window.playFlacRadioStationV91 = async function(idx, btnEl) {
     }
     try {
         await aud.play();
-        if (infoEl) infoEl.innerHTML = `${st.lossless ? window.JENNY_NEON_SVGS_V92.badgeHigh : window.JENNY_NEON_SVGS_V92.badgeLow} В эфире: ${st.title}`;
+        if (infoEl) infoEl.innerHTML = `${window.radioBadgeV1(st)} В эфире: ${st.title}`; // [FIX-RADIO-LOWPOOL-V1]
         window.renderRadioFiltersAndStationsV92();
     } catch (e) {
         if (btnEl) btnEl.innerText = '▶';
@@ -3758,7 +3776,7 @@ window.stopAllExternalStreamsV97 = function() {
         try {
             await aud.play();
             if (infoEl) {
-                var bSvg = st.lossless ? window.JENNY_NEON_SVGS_V92.badgeHigh : window.JENNY_NEON_SVGS_V92.badgeLow;
+                var bSvg = window.radioBadgeV1(st); // [FIX-RADIO-LOWPOOL-V1]
                 infoEl.innerHTML = bSvg + ' В эфире: ' + st.title;
             }
             window.renderRadioFiltersAndStationsV92();
@@ -3770,7 +3788,7 @@ window.stopAllExternalStreamsV97 = function() {
                 window._radioStateV91.audio = audDirect;
                 await audDirect.play();
                 if (infoEl) {
-                    var bSvg2 = st.lossless ? window.JENNY_NEON_SVGS_V92.badgeHigh : window.JENNY_NEON_SVGS_V92.badgeLow;
+                    var bSvg2 = window.radioBadgeV1(st); // [FIX-RADIO-LOWPOOL-V1]
                     infoEl.innerHTML = bSvg2 + ' В эфире: ' + st.title;
                 }
                 window.renderRadioFiltersAndStationsV92();

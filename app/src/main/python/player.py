@@ -2656,6 +2656,111 @@ def _map_radio_genre_v91(tags_str: str) -> str:
     if any(k in t for k in ("classic", "orchestra", "piano", "opera")): return "Classical"
     return "Pop / Misc"
 
+# [FIX-RADIO-LOWPOOL-V1] 21.12.2026 пользователь: «добавь ещё красный раздел, он будет считаться =< 64 кбит/с, какой-то пул
+# грамотно встрой по аналогии. и добавь радио Глогер https://glogerradio.com/».
+# 1) Без поиска раньше приходили только пресеты + 25 FLAC-станций каталога radio-browser. Теперь параллельно ещё два
+#    пула: обычные (≥96 кбит/с) и слабые (1–64 кбит/с) — для жёлтого и нового красного раздела.
+# 2) Глогер Радио — не живой эфир, а лента выпусков (mp3 64 кбит/с): последние выпуски идут станциями жанра
+#    «Глогер Радио». Страница сайта большая и медленная — читаем только начало (первые ~25 выпусков) и держим 30 минут.
+# 3) У каждой станции теперь есть поле kbps (число), по нему страница делит станции на разделы.
+_GLOGER_CACHE_V1 = {"ts": 0.0, "items": []}
+_GLOGER_LOCK_V1 = threading.Lock()
+
+
+def _gloger_fetch_v1(max_items=25):
+    import html as _html
+    req = urllib.request.Request("https://glogerradio.com/", headers={"User-Agent": "Mozilla/5.0"})
+    buf = b""
+    items = []
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        while len(buf) < 900000 and time.time() - t0 < 14:
+            ch = resp.read(32768)
+            if not ch:
+                break
+            buf += ch
+            if buf.count(b"data-mp3=") > max_items + 2:
+                break
+    txt = buf.decode("utf-8", "replace")
+    for m in re.finditer(r"data-podcast-id='(\d+)'\s+data-mp3='([^']+\.mp3)'\s+data-preview='(\d)'", txt):
+        pid, mp3, prev = m.group(1), m.group(2), m.group(3)
+        if prev == "1":
+            continue
+        tm = re.search(r'data-clean-title="([^"]*)"', txt[m.end():m.end() + 3000])
+        title = _html.unescape((tm.group(1) if tm else "").strip()) or ("Выпуск " + pid)
+        items.append({
+            "id": "gloger_" + pid,
+            "title": "Глогер Радио — " + pid + ": " + re.sub(r"\s+", " ", title)[:150],
+            "genre": "Глогер Радио",
+            "codec": "MP3 64k",
+            "kbps": 64,
+            "lossless": False,
+            "url": "https://glogerradio.com/podcasts/" + mp3,
+        })
+        if len(items) >= max_items:
+            break
+    return items
+
+
+def _gloger_items_v1(wait_sec=6.0):
+    now = time.time()
+    with _GLOGER_LOCK_V1:
+        fresh = _GLOGER_CACHE_V1["items"] and now - _GLOGER_CACHE_V1["ts"] < 1800
+        busy = _GLOGER_CACHE_V1.get("busy")
+    if fresh:
+        return list(_GLOGER_CACHE_V1["items"])
+
+    def _run():
+        try:
+            got = _gloger_fetch_v1()
+            if got:
+                with _GLOGER_LOCK_V1:
+                    _GLOGER_CACHE_V1["items"] = got
+                    _GLOGER_CACHE_V1["ts"] = time.time()
+        except Exception:
+            pass
+        finally:
+            with _GLOGER_LOCK_V1:
+                _GLOGER_CACHE_V1["busy"] = False
+
+    if not busy:
+        with _GLOGER_LOCK_V1:
+            _GLOGER_CACHE_V1["busy"] = True
+        th = threading.Thread(target=_run, daemon=True)
+        th.start()
+        th.join(wait_sec)
+    return list(_GLOGER_CACHE_V1["items"])
+
+
+def _radio_kbps_v1(codec_str):
+    m = re.search(r"(\d+)\s*k", str(codec_str or ""), re.I)
+    return int(m.group(1)) if m else 0
+
+
+def _radio_pool_rows_v1():
+    urls = [
+        "https://de1.api.radio-browser.info/json/stations/search?bitrateMin=96&hidebroken=true&order=clickcount&reverse=true&limit=20",
+        "https://de1.api.radio-browser.info/json/stations/search?bitrateMin=1&bitrateMax=64&hidebroken=true&order=clickcount&reverse=true&limit=20",
+    ]
+    out = [[] for _ in urls]
+
+    def _one(i, u):
+        try:
+            out[i] = _ost_fetch_json_v88(u, timeout=7) or []
+        except Exception:
+            out[i] = []
+
+    ths = [threading.Thread(target=_one, args=(i, u), daemon=True) for i, u in enumerate(urls)]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join(8)
+    rows = []
+    for r in out:
+        rows.extend(r or [])
+    return rows
+
+
 @post('/api/radio/stations')
 def api_radio_stations_v91():
     response.content_type = 'application/json'
@@ -2669,6 +2774,8 @@ def api_radio_stations_v91():
         )
         try:
             rows = _ost_fetch_json_v88(api_u, timeout=7)
+            if not q:
+                rows = list(rows or []) + _radio_pool_rows_v1()  # [FIX-RADIO-LOWPOOL-V1]
             seen = {s["url"] for s in stations}
             for r in (rows or []):
                 u = (r.get("url_resolved") or r.get("url") or "").strip()
@@ -2683,11 +2790,25 @@ def api_radio_stations_v91():
                         "title": nm,
                         "genre": _map_radio_genre_v91(r.get("tags") or ""),
                         "codec": f"{cdc} {br}k" if br else cdc,
+                        "kbps": br,  # [FIX-RADIO-LOWPOOL-V1]
                         "lossless": is_ll,
                         "url": u
                     })
         except Exception:
             pass
+        # [FIX-RADIO-LOWPOOL-V1] выпуски Глогер Радио + число кбит/с у пресетов
+        try:
+            gl = _gloger_items_v1()
+            if q:
+                gl = [g for g in gl if q in g["title"].lower() or q in g["genre"].lower() or q in "глогер gloger"]
+            seen2 = {x["url"] for x in stations}
+            stations.extend([g for g in gl if g["url"] not in seen2])
+        except Exception:
+            pass
+        stations = [dict(x) for x in stations]
+        for x in stations:
+            if not x.get("kbps"):
+                x["kbps"] = _radio_kbps_v1(x.get("codec"))
         return json.dumps({"status": "ok", "stations": stations}, ensure_ascii=False)
     except Exception as e:
         response.status = 500
