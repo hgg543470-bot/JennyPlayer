@@ -2386,4 +2386,64 @@
     setInterval(lpTick, 250);
     window.addEventListener('resize', function () { lpTick(); try { dbLayout(); } catch (e) {} });
     // ================= END [FIX-DECKB-LANDPHONE-V1] =================
+    // ================= [FIX-VIDEO-NATIVE-BACKMINI-V1] «Назад» сворачивает видео в окошко; молния нажимается =================
+    // 21.12.2026, пользователь:
+    //  1) «кнопка назад в вертикальном и горизонтальном положении при воспроизведении видео не должна писать „нет
+    //     открытых окон“, а должна сворачивать видео в то самое окошко, 1/4 ширины». Нижняя полоска «назад/домой/
+    //     окна» (ui_navbar_v423.js) не знала про плеер и писала «Открытых окон нет»; системный «назад» плеер закрывал.
+    //     Теперь: открыта панель (дорожки, громкость, меню) — «назад» закрывает её; иначе — видео в окошко.
+    //     Уже в окошке — «назад» работает как обычно в приложении.
+    //  2) «в горизонтальном положении брать 1/4 уже высоты, а ширину подстроить по разрешению видео».
+    //  3) «кнопка генерации кадров серая всегда… почини». Причина — правило [FIX-VIDEO-NATIVE-ICONS-V1]
+    //     «#jnvFgWrapV1 .jnv-b{pointer-events:none}» задевало и сам список выбора (у него тоже класс jnv-b):
+    //     касание проходило сквозь, режим не выбирался. Значок оставляем «сквозным», список — снова нажимается.
+    (function () {
+        var st = document.createElement('style');
+        st.textContent = '#jnvFgWrapV1 select#jnvFgSelV1{pointer-events:auto!important}';
+        document.head.appendChild(st);
+    })();
+    var miniSizePrevBM = miniSize;
+    miniSize = function () {
+        if (innerWidth <= innerHeight) return miniSizePrevBM.apply(this, arguments);
+        var v = vid(), vw = (v && v.videoWidth) || 16, vh = (v && v.videoHeight) || 9;
+        var h = Math.max(62, Math.round(innerHeight * 0.25));
+        var w = Math.round(h * vw / vh);
+        if (w > innerWidth * 0.45) { w = Math.round(innerWidth * 0.45); h = Math.round(w * vh / vw); }
+        MINI.w = w; MINI.h = h;
+    };
+    function backToMini() {
+        if (!S.open || S.mini) return false;
+        var pop = document.getElementById('jnvPopV1');
+        if (pop && pop.classList.contains('on')) { pop.classList.remove('on'); return true; }
+        var trk = document.getElementById('jnvTrkV1');
+        if (trk && trk.classList.contains('on')) { try { trkClose(); } catch (e) { trk.classList.remove('on'); } return true; }
+        try { if (MIX.mode) { mixClose(); return true; } } catch (e) {}
+        setMini(true);
+        return true;
+    }
+    window.jnvBackToMiniV1 = backToMini;
+    function hookBackMini() {
+        var n = window.jennyNavV423;
+        if (typeof n === 'function' && !n._jnvBackMiniV1) {
+            var wn = function (cmd) {
+                if (cmd === 'back') { try { if (backToMini()) return; } catch (e) {} }
+                return n.apply(this, arguments);
+            };
+            try { Object.keys(n).forEach(function (k) { wn[k] = n[k]; }); } catch (e) {}
+            wn._jnvBackMiniV1 = true;
+            window.jennyNavV423 = wn;
+        }
+        var f = window.toggleVideoNativeFullscreenV132;
+        if (typeof f === 'function' && !f._jnvBackMiniV1) {
+            var wf = function () {
+                try { if (backToMini()) return; } catch (e) {}
+                return f.apply(this, arguments);
+            };
+            try { Object.keys(f).forEach(function (k) { wf[k] = f[k]; }); } catch (e) {}
+            wf._jnvBackMiniV1 = true;
+            window.toggleVideoNativeFullscreenV132 = wf;
+        }
+    }
+    hookBackMini(); setInterval(hookBackMini, 1500);
+    // ================= END [FIX-VIDEO-NATIVE-BACKMINI-V1] =================
 })();
