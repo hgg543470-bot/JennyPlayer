@@ -1052,6 +1052,17 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         } catch (Exception ignored) {}
+        // [FIX-NAV-BACK-HOME-V1] «назад» Android = «назад» нижней панели плеера: из видео — в главное окно с плавающим
+        // плеером, когда закрывать нечего — на рабочий стол (страница сама зовёт AndroidBridge.goDesktopV1).
+        // Если страница не ответила (ещё не загружена) — как раньше.
+        if (webView != null) {
+            try {
+                webView.evaluateJavascript("(function(){try{return !!(window.jnvSysBackV1&&window.jnvSysBackV1());}catch(e){return false;}})()", v -> {
+                    if (!"true".equals(v)) { try { MainActivity.super.onBackPressed(); } catch (Throwable ignored) {} }
+                });
+                return;
+            } catch (Throwable ignored) {}
+        }
         super.onBackPressed();
     }
 
@@ -1856,6 +1867,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public class WebAppInterface {
+        // [FIX-NAV-BACK-HOME-V1] «назад», когда закрывать нечего: на рабочий стол телефона. Видео в мини-окне
+        // уходит в плавающее окно (PiP), иначе программа просто уходит в фон (музыка играет дальше).
+        @JavascriptInterface
+        public void goDesktopV1() {
+            runOnUiThread(() -> {
+                try { if (tryEnterJnvPipV1()) return; } catch (Throwable ignored) {}
+                try { moveTaskToBack(true); } catch (Throwable ignored) {}
+            });
+        }
         // [FIX-VIDEO-NATIVE-PIP-V1] страница сообщает: свёрнуто ли видео в мини-окно и какие у него пропорции
         @android.annotation.TargetApi(26)
         @JavascriptInterface

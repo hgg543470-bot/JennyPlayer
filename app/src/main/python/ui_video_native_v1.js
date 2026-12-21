@@ -2609,4 +2609,84 @@
         // плеер развернули обратно — окна возвращаются внутрь плеера
         setInterval(function () { if (S.open) place(); }, 500);
     })();
+    // [FIX-NAV-BACK-HOME-V1] 21.12.2026 пользователь: «назад и тот и тот из видео выходит в главное окно с плавающим
+    // плейером, еще назад выходит на раб стол с плав плейером … раб стол приложения выходит на заданный дом экран,
+    // который можно указать в настройках». «Тот и тот» — кнопка в нижней панели плеера и кнопка «назад» Android
+    // (MainActivity.onBackPressed теперь зовёт window.jnvSysBackV1 вместо закрытия программы).
+    (function () {
+        var HOME_KEY = 'jnvHomeModuleV1';
+        var HOMES = [
+            ['', '🏠 Главный экран (аудиоплеер)'],
+            ['video', '🎬 Видеоплеер'],
+            ['youtube', '▶️ YouTube', 'openYoutubeModalV185'],
+            ['ytstudio', '▶️ YouTube-студия', 'openYoutubeStudioModalV230'],
+            ['radio', '📻 Радиоэфир', 'openFlacRadioModalV91'],
+            ['sc', '☁️ SoundCloud', 'openSoundCloudModalV92'],
+            ['torrent', '🧲 Торрент-студия', 'openTorrentHubPreviewModalV91'],
+            ['spaces', '🌌 Spaces', 'openSpacesStudioModalV264'],
+            ['ost', '🎮 OST / архив', 'openKhinsiderModalV88'],
+            ['folders', '📁 Папки', 'openFolderManagerModalV62']
+        ];
+        function homeGet() { try { return localStorage.getItem(HOME_KEY) || ''; } catch (e) { return ''; } }
+        function goDesktop() {
+            try { if (window.AndroidBridge && window.AndroidBridge.goDesktopV1) { window.AndroidBridge.goDesktopV1(); return true; } } catch (e) {}
+            return false;
+        }
+        function openHome() {
+            var h = homeGet();
+            if (h === 'video') {
+                if (S.open && S.mini) { try { setMini(false); } catch (e) {} }
+                return;
+            }
+            for (var i = 0; i < HOMES.length; i++) {
+                if (HOMES[i][0] === h && HOMES[i][2]) {
+                    var f = window[HOMES[i][2]];
+                    if (typeof f === 'function') { try { f(); } catch (e) {} }
+                    return;
+                }
+            }
+        }
+        function nothingToClose() {
+            if (S.open && !S.mini) return false;
+            try { if (window.jennyNavHasOpenV1 && window.jennyNavHasOpenV1()) return false; } catch (e) { return false; }
+            return true;
+        }
+        var n = window.jennyNavV423;
+        if (typeof n === 'function') {
+            var wn = function (cmd) {
+                if (cmd === 'back' && nothingToClose() && goDesktop()) return;
+                if (cmd === 'home') {
+                    if (S.open && !S.mini) { try { setMini(true); } catch (e) {} }
+                    var r = n.apply(this, arguments);
+                    openHome();
+                    return r;
+                }
+                return n.apply(this, arguments);
+            };
+            try { Object.keys(n).forEach(function (k) { wn[k] = n[k]; }); } catch (e) {}
+            window.jennyNavV423 = wn;
+        }
+        // кнопка «назад» Android: то же, что «назад» в панели. Возвращает true, если обработали.
+        window.jnvSysBackV1 = function () {
+            try { if (typeof window.jennyNavV423 === 'function') { window.jennyNavV423('back'); return true; } } catch (e) {}
+            return false;
+        };
+        // выбор домашнего экрана — в настройках, сразу под кнопками «загрузить / сохранить»
+        setInterval(function () {
+            var m = document.getElementById('settingsModal');
+            if (!m || document.getElementById('jnvHomeSelV1')) return;
+            var c = m.querySelector('.container'); if (!c) return;
+            var box = document.createElement('div');
+            box.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0 0 15px 0';
+            var lb = document.createElement('div'); lb.textContent = '🏠 Кнопка «домой» открывает:'; lb.style.cssText = 'flex:1;font-weight:bold';
+            var sel = document.createElement('select'); sel.id = 'jnvHomeSelV1';
+            sel.style.cssText = 'flex:1;padding:8px;border-radius:8px';
+            HOMES.forEach(function (h) { var o = document.createElement('option'); o.value = h[0]; o.textContent = h[1]; sel.appendChild(o); });
+            sel.value = homeGet();
+            sel.addEventListener('change', function () { try { localStorage.setItem(HOME_KEY, sel.value); } catch (e) {} });
+            box.appendChild(lb); box.appendChild(sel);
+            var first = c.firstElementChild;
+            if (first && first.nextSibling) c.insertBefore(box, first.nextSibling); else c.appendChild(box);
+        }, 1000);
+    })();
 })();

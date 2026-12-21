@@ -651,4 +651,10 @@
             setTimeout(check, 1800);
         } catch (e) {}
     }, true);
+
+    // [FIX-NAV-BACK-HOME-V1] для «назад»: есть ли что закрывать (список или окно). Если нечего — плеер уходит
+    // на рабочий стол телефона с плавающим плеером (логика в ui_video_native_v1.js).
+    window.jennyNavHasOpenV1 = function() {
+        try { return !!document.getElementById(SHEET_ID) || openWindows().length > 0; } catch (e) { return true; }
+    };
 })();
