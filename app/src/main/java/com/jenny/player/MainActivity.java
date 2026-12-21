@@ -1776,6 +1776,7 @@ public class MainActivity extends AppCompatActivity {
                 getWindow().setAttributes(lp);
             }
         } catch (Throwable ignored) {}
+        applyAllowedRefreshV1(); // [FIX-REFRESH-ALLOWED-V1]
         instance = this;
 
         handleIncomingTorrentIntent(getIntent());
@@ -2606,6 +2607,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        applyAllowedRefreshV1(); // [FIX-REFRESH-ALLOWED-V1] пользователь мог поменять частоту в настройках
         // [FIX-APP-ONSCREEN-V1] 21.12.2026, пользователь: «плеер сам может нативно видеть, открыт он или нет — встрой».
         // Разрешений не нужно: Android сам сообщает приложению, когда оно на экране. Передаём это странице —
         // оценщик «Авто» дорисовки не считает секунды, когда плеера не видно.
@@ -2667,6 +2669,36 @@ public class MainActivity extends AppCompatActivity {
             }, 180);
         }
         startPythonServer();
+    }
+
+    // [FIX-REFRESH-ALLOWED-V1] 21.12.2026, на телефоне (Poco F9 Ultra): «120 всегда везде, а в плеере всегда 60».
+    // V166_120HZ_UNLOCK выше выбирает САМЫЙ быстрый режим экрана — здесь это 185 Гц — и окно просит его «ровно».
+    // В настройках же разрешено не больше 120 (peak_refresh_rate=120): система не может дать 185 и отдаёт окну 60.
+    // Теперь просим самый быстрый режим из РАЗРЕШЁННЫХ системой (не выше peak_refresh_rate; нет настройки — 120).
+    private void applyAllowedRefreshV1() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 23) return;
+            float cap = 0f;
+            try { cap = Settings.System.getFloat(getContentResolver(), "peak_refresh_rate"); } catch (Throwable ignored) {}
+            if (cap <= 1f) cap = 120f;
+            android.view.Display display = getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode cur = display.getMode();
+            android.view.Display.Mode best = null;
+            for (android.view.Display.Mode m : display.getSupportedModes()) {
+                if (cur != null && (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight())) continue;
+                if (m.getRefreshRate() > cap + 0.5f) continue;
+                if (best == null || m.getRefreshRate() > best.getRefreshRate()) best = m;
+            }
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (best != null) {
+                lp.preferredDisplayModeId = best.getModeId();
+                lp.preferredRefreshRate = best.getRefreshRate();
+            } else {
+                lp.preferredDisplayModeId = 0;
+                lp.preferredRefreshRate = cap;
+            }
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {}
     }
 
     @Override
