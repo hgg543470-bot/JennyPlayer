@@ -8469,7 +8469,12 @@
         '#bottomPlayerDock #deckBControlsRowV216 .jenny-sq-btn-v216:active svg{transform:scale(.9)}',
         // полоса: фон и рамки едва заметны, заливка прогресса бледнее; текст остаётся чётким
         '#bottomPlayerDock #leftTimeBlockDeckB,#bottomPlayerDock #rightTimeBlockDeckB,#bottomPlayerDock #seekZoneDeckB{background:rgba(255,255,255,.035)!important;border-color:rgba(255,255,255,.10)!important}',
-        '#bottomPlayerDock #progressFillDeckB{background:rgba(115,65,190,.28)!important}'
+        '#bottomPlayerDock #progressFillDeckB{background:rgba(115,65,190,.28)!important}',
+        // [FIX-DECKB-OPACITY-15-V1] 21.12.2026, пользователь: «уменьши прозрачность кнопок и шкалы… проц на 15».
+        // Значки и так непрозрачные (100%); полоса, рамки и заливка прогресса — на 15 пунктов плотнее.
+        // Те же правила попадают и в деку внутри плеера (её стиль копируется из этого).
+        '#bottomPlayerDock #leftTimeBlockDeckB,#bottomPlayerDock #rightTimeBlockDeckB,#bottomPlayerDock #seekZoneDeckB{background:rgba(255,255,255,.185)!important;border-color:rgba(255,255,255,.25)!important}',
+        '#bottomPlayerDock #progressFillDeckB{background:rgba(115,65,190,.43)!important}'
     ].join('');
     document.head.appendChild(st);
 })();
