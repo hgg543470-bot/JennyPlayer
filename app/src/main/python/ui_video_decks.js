@@ -8456,7 +8456,8 @@
     st.id = 'jennyDeckBSlimV1';
     st.textContent = [
         '#bottomPlayerDock #deckBProgressRow{height:24px!important;min-height:0!important}',
-        '#bottomPlayerDock #leftTimeBlockDeckB,#bottomPlayerDock #rightTimeBlockDeckB,#bottomPlayerDock #seekZoneDeckB{height:24px!important;min-height:0!important;box-sizing:border-box!important}',
+        // [FIX-DECKB-BAR-30-V1] 21.12.2026 пользователь: «увеличь высоту на 25%» — было 24px
+        '#bottomPlayerDock #leftTimeBlockDeckB,#bottomPlayerDock #rightTimeBlockDeckB,#bottomPlayerDock #seekZoneDeckB{height:30px!important;min-height:0!important;box-sizing:border-box!important}',
         '#bottomPlayerDock #durationTimeDeckB{display:none!important}',
         '#bottomPlayerDock #seekZoneDeckB>div:not(#progressFillDeckB){flex-direction:row!important;gap:8px!important;height:100%!important}',
         '#bottomPlayerDock #nowPlayingDeckB{width:auto!important;min-width:0!important;flex:0 1 auto!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;line-height:22px!important}',
@@ -8473,7 +8474,8 @@
         // [FIX-DECKB-OPACITY-15-V1] 21.12.2026, пользователь: «уменьши прозрачность кнопок и шкалы… проц на 15».
         // Значки и так непрозрачные (100%); полоса, рамки и заливка прогресса — на 15 пунктов плотнее.
         // Те же правила попадают и в деку внутри плеера (её стиль копируется из этого).
-        '#bottomPlayerDock #leftTimeBlockDeckB,#bottomPlayerDock #rightTimeBlockDeckB,#bottomPlayerDock #seekZoneDeckB{background:rgba(255,255,255,.185)!important;border-color:rgba(255,255,255,.25)!important}',
+        // [FIX-DECKB-BAR-30-V1] пользователь: «серый фон убери пусть будет прозрачный» — было rgba(255,255,255,.185)
+        '#bottomPlayerDock #leftTimeBlockDeckB,#bottomPlayerDock #rightTimeBlockDeckB,#bottomPlayerDock #seekZoneDeckB{background:transparent!important;border-color:rgba(255,255,255,.25)!important}',
         '#bottomPlayerDock #progressFillDeckB{background:rgba(115,65,190,.43)!important}'
     ].join('');
     document.head.appendChild(st);
