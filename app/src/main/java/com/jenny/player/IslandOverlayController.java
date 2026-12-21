@@ -476,6 +476,36 @@ public class IslandOverlayController {
                 path.lineTo(ox + 9.8f * s, oy + 15.2f * s);
                 path.close();
                 canvas.drawPath(path, fillPaint);
+            } else if ("ost".equals(sourceType)) { // [FIX-ISLAND-MODULES-V1] геймпад
+                rectF.set(ox + 2.5f * s, oy + 7.0f * s, ox + 21.5f * s, oy + 18.0f * s);
+                canvas.drawRoundRect(rectF, 5.0f * s, 5.0f * s, strokePaint);
+                canvas.drawLine(ox + 7.0f * s, oy + 10.5f * s, ox + 7.0f * s, oy + 14.5f * s, strokePaint);
+                canvas.drawLine(ox + 5.0f * s, oy + 12.5f * s, ox + 9.0f * s, oy + 12.5f * s, strokePaint);
+                canvas.drawCircle(ox + 15.5f * s, oy + 11.5f * s, 1.1f * s, fillPaint);
+                canvas.drawCircle(ox + 18.0f * s, oy + 13.8f * s, 1.1f * s, fillPaint);
+            } else if ("torrent".equals(sourceType)) { // [FIX-ISLAND-MODULES-V1] магнит
+                path.reset();
+                path.moveTo(ox + 5.0f * s, oy + 4.0f * s);
+                path.lineTo(ox + 5.0f * s, oy + 12.0f * s);
+                rectF.set(ox + 5.0f * s, oy + 5.0f * s, ox + 19.0f * s, oy + 19.0f * s);
+                path.arcTo(rectF, 180f, -180f, false);
+                path.lineTo(ox + 19.0f * s, oy + 4.0f * s);
+                canvas.drawPath(path, strokePaint);
+                canvas.drawLine(ox + 3.5f * s, oy + 7.0f * s, ox + 6.5f * s, oy + 7.0f * s, strokePaint);
+                canvas.drawLine(ox + 17.5f * s, oy + 7.0f * s, ox + 20.5f * s, oy + 7.0f * s, strokePaint);
+            } else if ("archive".equals(sourceType)) { // [FIX-ISLAND-MODULES-V1] коробка архива
+                rectF.set(ox + 3.0f * s, oy + 4.5f * s, ox + 21.0f * s, oy + 9.0f * s);
+                canvas.drawRoundRect(rectF, 1.5f * s, 1.5f * s, strokePaint);
+                rectF.set(ox + 4.5f * s, oy + 9.0f * s, ox + 19.5f * s, oy + 20.0f * s);
+                canvas.drawRoundRect(rectF, 1.5f * s, 1.5f * s, strokePaint);
+                canvas.drawLine(ox + 9.5f * s, oy + 13.0f * s, ox + 14.5f * s, oy + 13.0f * s, strokePaint);
+            } else if ("spaces".equals(sourceType)) { // [FIX-ISLAND-MODULES-V1] планета с кольцом
+                canvas.drawCircle(ox + 12.0f * s, oy + 12.0f * s, 5.0f * s, strokePaint);
+                rectF.set(ox + 2.0f * s, oy + 8.5f * s, ox + 22.0f * s, oy + 15.5f * s);
+                canvas.save();
+                canvas.rotate(-20f, ox + 12.0f * s, oy + 12.0f * s);
+                canvas.drawOval(rectF, strokePaint);
+                canvas.restore();
             } else {
                 canvas.drawCircle(ox + 6.5f * s, oy + 17.5f * s, 2.5f * s, fillPaint);
                 canvas.drawCircle(ox + 16.5f * s, oy + 15.5f * s, 2.5f * s, fillPaint);
@@ -1354,10 +1384,13 @@ public class IslandOverlayController {
         modeBtnSoundCloud = createSourceIconButton("soundcloud", COLOR_ICON_SOUNDCLOUD);
         modeBtnYoutube = createSourceIconButton("youtube", COLOR_ICON_YOUTUBE);
 
-        rowModes.addView(modeBtnMusic, new LinearLayout.LayoutParams(U(40), LinearLayout.LayoutParams.MATCH_PARENT));
-        rowModes.addView(modeBtnRadio, new LinearLayout.LayoutParams(U(40), LinearLayout.LayoutParams.MATCH_PARENT));
-        rowModes.addView(modeBtnSoundCloud, new LinearLayout.LayoutParams(U(40), LinearLayout.LayoutParams.MATCH_PARENT));
-        rowModes.addView(modeBtnYoutube, new LinearLayout.LayoutParams(U(40), LinearLayout.LayoutParams.MATCH_PARENT));
+        // [FIX-ISLAND-MODULES-V1] пользователь: «верхнюю строку забей модулями, которые плюсиком прожаты в шапке плейера, динамически».
+        // Четыре постоянных значка выше создаются как раньше, но в ряд теперь ставится список из страницы (setModulesV1).
+        modulesRowV1 = new LinearLayout(context);
+        modulesRowV1.setOrientation(LinearLayout.HORIZONTAL);
+        modulesRowV1.setGravity(Gravity.CENTER_VERTICAL);
+        rowModes.addView(modulesRowV1, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f));
+        rebuildModulesRowV1();
 
         // Посередине (вместо надписи «Музыка 32-бит»): векторный значок со стрелочкой открытия проигрывателя,
         // а вся центральная пустая область является широкой зоной тапа для входа в приложение!
@@ -1368,7 +1401,14 @@ public class IslandOverlayController {
                 openMainActivityFromIsland();
             }
         });
-        rowModes.addView(openAppZoneBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f));
+        // [FIX-ISLAND-MODULES-V1] кнопка разворота играющего модуля переехала в нижний ряд, на место «+10с»
+        openAppZoneBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openMainActivityFromIsland();
+                MainActivity.evalJs("if(window.handleIslandCommandV245) window.handleIslandCommandV245('open_playing','');");
+            }
+        });
 
         // Справа на своём месте: кнопка сворачивания в маленькую плашку (▲), без рамки
         collapseBtn = new ActionIconView(context, ICON_CHEVRON_UP, 0xFFD2A8FF, 0.58f);
@@ -1604,15 +1644,71 @@ public class IslandOverlayController {
             }
         });
 
-        rowTransport.addView(btnRew10, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f));
+        // [FIX-ISLAND-MODULES-V1] пользователь: «с островка убери -+10с» — кнопки создаются как раньше, но в ряд не ставятся
         rowTransport.addView(btnPrev, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f));
         rowTransport.addView(btnPlayPause, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.15f));
         rowTransport.addView(btnNext, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f));
-        rowTransport.addView(btnFwd10, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f));
+        rowTransport.addView(openAppZoneBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f)); // [FIX-ISLAND-MODULES-V1] на месте «+10с»
 
         card.addView(rowTransport, rowTransLp);
 
         return card;
+    }
+
+    // ===== [FIX-ISLAND-MODULES-V1] динамический верхний ряд модулей =====
+    private LinearLayout modulesRowV1;
+    private final java.util.List<SourceIconView> dynModBtnsV1 = new java.util.ArrayList<>();
+    private String modulesCsvV1 = "music,radio,soundcloud,youtube";
+
+    private static int moduleColorV1(String key) {
+        if ("radio".equals(key)) return COLOR_ICON_RADIO;
+        if ("soundcloud".equals(key)) return COLOR_ICON_SOUNDCLOUD;
+        if ("youtube".equals(key)) return COLOR_ICON_YOUTUBE;
+        if ("ost".equals(key)) return 0xFF3FB950;
+        if ("torrent".equals(key)) return 0xFFD2A8FF;
+        if ("archive".equals(key)) return 0xFF79C0FF;
+        if ("spaces".equals(key)) return 0xFF58A6FF;
+        return COLOR_ICON_MUSIC;
+    }
+
+    private void rebuildModulesRowV1() {
+        if (modulesRowV1 == null) return;
+        modulesRowV1.removeAllViews();
+        dynModBtnsV1.clear();
+        for (String raw : modulesCsvV1.split(",")) {
+            final String key = raw.trim();
+            if (key.isEmpty()) continue;
+            SourceIconView iv;
+            if ("music".equals(key) || "radio".equals(key) || "soundcloud".equals(key) || "youtube".equals(key)) {
+                iv = createSourceIconButton(key, moduleColorV1(key));
+            } else {
+                // модуль без своего режима на плашке (торрент, OST, архив, Spaces) — открываем его в плеере
+                iv = new SourceIconView(context, key, moduleColorV1(key), true, 0.62f);
+                iv.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openMainActivityFromIsland();
+                        MainActivity.evalJs("if(window.handleIslandCommandV245) window.handleIslandCommandV245('open_module','" + key + "');");
+                    }
+                });
+            }
+            iv.setTag(key);
+            dynModBtnsV1.add(iv);
+            modulesRowV1.addView(iv, new LinearLayout.LayoutParams(U(40), LinearLayout.LayoutParams.MATCH_PARENT));
+        }
+        try { refreshUi(); } catch (Throwable ignored) {}
+    }
+
+    public void setModulesV1(final String csv) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                String c = (csv == null || csv.trim().isEmpty()) ? "music" : csv.trim();
+                if (c.equals(modulesCsvV1)) return;
+                modulesCsvV1 = c;
+                rebuildModulesRowV1();
+            }
+        });
     }
 
     private SourceIconView createSourceIconButton(final String modeKey, int signatureColor) {
@@ -1715,6 +1811,7 @@ public class IslandOverlayController {
         if (modeBtnRadio != null) modeBtnRadio.updateTabVisualState("radio".equals(m));
         if (modeBtnSoundCloud != null) modeBtnSoundCloud.updateTabVisualState("soundcloud".equals(m));
         if (modeBtnYoutube != null) modeBtnYoutube.updateTabVisualState("youtube".equals(m));
+        for (SourceIconView dv : dynModBtnsV1) { try { dv.updateTabVisualState(m != null && m.equals(dv.getTag())); } catch (Throwable ignored) {} } // [FIX-ISLAND-MODULES-V1]
 
         // 2. Фон и мягкое размытое свечение главной рамки
         if (expandedPlateCard != null) {

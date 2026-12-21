@@ -2689,4 +2689,86 @@
             if (first && first.nextSibling) c.insertBefore(box, first.nextSibling); else c.appendChild(box);
         }, 1000);
     })();
+    // [FIX-ISLAND-MODULES-V1] 21.12.2026 пользователь: «верхнюю строку [островка] забей модулями, которые плюсиком
+    // прожаты в шапке плейера, динамически. плюсик снял — он пропал сразу. если он играет — уведомление: невозможно,
+    // сейчас играет». Плашку рисует IslandOverlayController.java; сюда — передача списка и проверка «играет».
+    (function () {
+        function pinned() { try { return (window.getPinnedSourcesV91 && window.getPinnedSourcesV91()) || []; } catch (e) { return []; } }
+        var lastCsv = null;
+        function send(force) {
+            var list = ['music'];
+            pinned().forEach(function (id) { if (id && list.indexOf(id) < 0) list.push(id); });
+            var csv = list.join(',');
+            if (!force && csv === lastCsv) return;
+            lastCsv = csv;
+            try { if (window.AndroidBridge && window.AndroidBridge.setIslandModulesV1) window.AndroidBridge.setIslandModulesV1(csv); } catch (e) {}
+        }
+        window.jnvIslandModulesSendV1 = send;
+        function srcUrl() {
+            var u = '';
+            try { var p = window.player || document.getElementById('player'); if (p) u += ' ' + (p.currentSrc || p.src || ''); } catch (e) {}
+            try { var v = document.getElementById('jnvVidV1'); if (v) u += ' ' + (v.currentSrc || ''); } catch (e) {}
+            return u;
+        }
+        function playingModule(id) {
+            var sn = {};
+            try { sn = window.getActiveSourcesSnapshotV243() || {}; } catch (e) {}
+            var mode = window._islandActiveModeV245 || 'music';
+            if (id === 'radio') return !!sn.radioPlaying;
+            if (id === 'soundcloud') return !!sn.extPlaying && mode === 'soundcloud';
+            if (id === 'youtube') return mode === 'youtube' && !!(sn.anyPlaying);
+            var decks = !!(sn.deckAPlaying || sn.deckBPlaying || (S.open && !(document.getElementById('jnvVidV1') || {}).paused));
+            if (id === 'torrent') return decks && (/torrent/i.test(srcUrl()) || !!(sn.stVid && sn.stVid.torHash));
+            if (id === 'ost') return decks && /khinsider|ost/i.test(srcUrl());
+            return false;
+        }
+        window.jnvIslandModulePlayingV1 = playingModule;
+        function hookPin() {
+            var f = window.togglePinSourceV91;
+            if (typeof f !== 'function' || f._islandModV1) return;
+            var w = function (srcId, ev) {
+                try {
+                    if (pinned().indexOf(srcId) >= 0 && playingModule(srcId)) {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        if (ev && ev.preventDefault) ev.preventDefault();
+                        if (typeof window.showToast === 'function') window.showToast('⛔ Невозможно — сейчас играет');
+                        return;
+                    }
+                } catch (e) {}
+                var r = f.apply(this, arguments);
+                send(false);
+                return r;
+            };
+            try { Object.keys(f).forEach(function (k) { w[k] = f[k]; }); } catch (e) {}
+            w._islandModV1 = true;
+            window.togglePinSourceV91 = w;
+        }
+        function hookCmd() {
+            var h = window.handleIslandCommandV245;
+            if (typeof h !== 'function' || h._islandModV1) return;
+            var w = function (cmd, arg) {
+                if (cmd === 'open_module') {
+                    try { if (window.triggerSourceActionV91) window.triggerSourceActionV91(arg); } catch (e) {}
+                    return;
+                }
+                if (cmd === 'open_playing') {
+                    // развернуть играющий модуль: видео — плеер на весь экран, иначе — окно модуля
+                    try {
+                        if (S.open && S.mini) { setMini(false); return; }
+                        var m = window._islandActiveModeV245 || 'music';
+                        if (m !== 'music' && window.triggerSourceActionV91) window.triggerSourceActionV91(m);
+                    } catch (e) {}
+                    return;
+                }
+                return h.apply(this, arguments);
+            };
+            try { Object.keys(h).forEach(function (k) { w[k] = h[k]; }); } catch (e) {}
+            w._islandModV1 = true;
+            window.handleIslandCommandV245 = w;
+        }
+        hookPin(); hookCmd(); send(true);
+        // старые модули могут переопределить функции позже; плюсик могут поменять и другим путём — сверяем раз в 2 с
+        setInterval(function () { hookPin(); hookCmd(); send(false); }, 2000);
+        setTimeout(function () { send(true); }, 5000);
+    })();
 })();

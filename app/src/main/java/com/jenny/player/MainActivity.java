@@ -2368,6 +2368,12 @@ public class MainActivity extends AppCompatActivity {
             PlaybackService.setIslandBgTransparencyStatic(transparencyPct);
         }
 
+        // [FIX-ISLAND-MODULES-V1] страница передаёт модули верхнего ряда плашки: "music,radio,ost,…"
+        @JavascriptInterface
+        public void setIslandModulesV1(String csv) {
+            PlaybackService.setIslandModulesStatic(csv);
+        }
+
         @JavascriptInterface
         public void setIslandBgImage(String imageSpec) {
             PlaybackService.setIslandBgImageStatic(imageSpec);

@@ -77,6 +77,17 @@ public class PlaybackService extends Service {
         }
     }
 
+    // [FIX-ISLAND-MODULES-V1] список модулей для верхнего ряда плашки (прикреплённые плюсиком в шапке)
+    private static volatile String sIslandModulesV1 = null;
+    public static void setIslandModulesStatic(String csv) {
+        sIslandModulesV1 = csv;
+        PlaybackService inst = sInstance;
+        if (inst != null && inst.islandOverlay != null) {
+            inst.islandOverlay.setModulesV1(csv);
+        }
+    }
+    public static String getIslandModulesStatic() { return sIslandModulesV1; }
+
     public static void setIslandBgImageStatic(String imageSpec) {
         PlaybackService inst = sInstance;
         if (inst != null && inst.islandOverlay != null) {
@@ -160,6 +171,7 @@ public class PlaybackService extends Service {
 
         islandOverlay = new IslandOverlayController(this);
         islandOverlay.setAppInForeground(sLastAppInForeground);
+        if (sIslandModulesV1 != null) islandOverlay.setModulesV1(sIslandModulesV1); // [FIX-ISLAND-MODULES-V1]
 
         mediaSession = new MediaSession(this, "JennyPlayerSession");
         mediaSession.setCallback(new MediaSession.Callback() {
