@@ -2359,4 +2359,31 @@
     });
     setInterval(function () { try { iconsPaint(); } catch (e) {} }, 300);
     // ================= END [FIX-VIDEO-NATIVE-ICONS-V1] =================
+    // ================= [FIX-DECKB-LANDPHONE-V1] Телефон повёрнут боком — как во весь экран =================
+    // 21.12.2026, пользователь: «когда будет ок, скопируешь стиль полностью в режим при обычном телефонном повороте
+    // экрана». Когда сам телефон лежит боком (экран шире, чем выше), плеер занимает весь экран, а полоса и кнопки
+    // Деки Б переезжают внутрь него вниз — как в режиме «во весь экран». Картинка тут не поворачивается (телефон
+    // уже повернул её сам), поэтому полоса обычная, горизонтальная. Повернули обратно — всё на прежние места.
+    function landPhone() { return !!(S.open && !S.mini && !S.rot && !S.full && innerWidth > innerHeight); }
+    window.jnvLandPhoneV1 = landPhone;
+    var dbLayoutPrevLP = dbLayout;
+    dbLayout = function () {
+        var r = root();
+        if (r && landPhone()) { r.style.bottom = '0px'; r.style.zIndex = '2147483100'; return; }
+        return dbLayoutPrevLP.apply(this, arguments);
+    };
+    // старый таймер возвращает деку на место, если нет поворота / весь экран — при повороте телефона не даём
+    var dhMoveOutPrevLP = dhMoveOut;
+    dhMoveOut = function () { if (landPhone()) return; return dhMoveOutPrevLP.apply(this, arguments); };
+    function lpTick() {
+        if (landPhone()) {
+            var h = document.getElementById('jnvDeckHostV1');
+            var off = DH_IDS.some(function (id) { var e = document.getElementById(id); return e && (!h || e.parentNode !== h); });
+            if (!DH.moved || off) dhMoveIn();
+            dbLayout();
+        }
+    }
+    setInterval(lpTick, 250);
+    window.addEventListener('resize', function () { lpTick(); try { dbLayout(); } catch (e) {} });
+    // ================= END [FIX-DECKB-LANDPHONE-V1] =================
 })();
