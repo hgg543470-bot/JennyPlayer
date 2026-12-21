@@ -70,6 +70,34 @@
         return stripLeadingEmojisV247(window._lastExternalTitleV243 || 'SoundCloud');
     }
 
+    // [FIX-ISLAND-OST-V1] пользователь: «ост включил трек дум — свернул, на островке соундклоуд». OST (Khinsider/архив) и SoundCloud
+    // играют через один и тот же внешний проигрыватель, и островок всё внешнее считал SoundCloud. Различаем:
+    // у трека SoundCloud есть отметка _scTrackIndexV250 или он есть в списке SoundCloud; у OST — нет.
+    function isOstAudV1(aud) {
+        if (!aud || !aud._pagePath) return false;
+        if (aud._scTrackIndexV250 !== undefined || aud._scTotalDurSecV250 !== undefined) return false;
+        try {
+            if (Array.isArray(window._scDedicatedTracksV96) && window._scDedicatedTracksV96.some(function(x) { return x && x.page_path === aud._pagePath; })) return false;
+        } catch (e) {}
+        return true;
+    }
+    window.isOstAudV1 = isOstAudV1;
+    function ostTitleV1(aud) {
+        try {
+            var alb = window._khStateV88 && window._khStateV88.currentAlbum;
+            var list = alb && (alb.tracks || alb.songs || []);
+            if (Array.isArray(list)) {
+                var t = list.find(function(x) { return x && x.page_path === aud._pagePath; });
+                if (t && (t.title || t.name)) return stripLeadingEmojisV247(t.title || t.name);
+            }
+        } catch (e) {}
+        try {
+            var u = decodeURIComponent(String(aud.currentSrc || aud.src || '').split('?')[0].split('/').pop() || '');
+            if (u) return u.replace(/\.[a-z0-9]{2,5}$/i, '');
+        } catch (e2) {}
+        return 'OST';
+    }
+
     // -------------------------------------------------------------------------
     // 1. ИСПРАВЛЕНИЕ ЧАСОВ WEBAUDIO И АВТОПЕРЕХОДА В КОНЦЕ ПЕСНИ (БЕЗ ЗАЦИКЛИВАНИЯ КОНЦА)
     // -------------------------------------------------------------------------
@@ -1238,8 +1266,9 @@
                     : (isFinite(snap.extAud.currentTime) ? snap.extAud.currentTime : 0);
             }
         } else if (activeMode === 'soundcloud' && snap.extPlaying && !isYtExt) {
-            titleParts.push(resolveCurrentScTitleV245());
-            if (!window._islandExportStatusV247) subParts.push('SoundCloud');
+            var ostNowV1 = isOstAudV1(snap.extAud); // [FIX-ISLAND-OST-V1]
+            titleParts.push(ostNowV1 ? ostTitleV1(snap.extAud) : resolveCurrentScTitleV245());
+            if (!window._islandExportStatusV247) subParts.push(ostNowV1 ? 'OST' : 'SoundCloud');
             durSec = (typeof window.getEffectiveScTotalDurSecV250 === 'function')
                 ? window.getEffectiveScTotalDurSecV250(snap.extAud)
                 : (isFinite(snap.extAud.duration) ? snap.extAud.duration : 0);
@@ -1319,8 +1348,9 @@
                 titleParts.push(stripLeadingEmojisV247(window.resolveCurrentRadioTitleV243()));
                 if (!window._islandExportStatusV247) subParts.push('Радиоэфир на паузе');
             } else if (activeMode === 'soundcloud') {
-                titleParts.push(resolveCurrentScTitleV245());
-                if (!window._islandExportStatusV247) subParts.push('SoundCloud на паузе');
+                var ostPauseV1 = isOstAudV1(snap.extAud); // [FIX-ISLAND-OST-V1]
+                titleParts.push(ostPauseV1 ? ostTitleV1(snap.extAud) : resolveCurrentScTitleV245());
+                if (!window._islandExportStatusV247) subParts.push(ostPauseV1 ? 'OST на паузе' : 'SoundCloud на паузе');
                 if (snap.extAud) {
                     durSec = (typeof window.getEffectiveScTotalDurSecV250 === 'function')
                         ? window.getEffectiveScTotalDurSecV250(snap.extAud)
@@ -1397,7 +1427,8 @@
 
         try {
             if (typeof window.AndroidBridge.updateIslandExtraState === 'function') {
-                window.AndroidBridge.updateIslandExtraState(isFav, activeMode, extraRaw);
+                // [FIX-ISLAND-OST-V1] плашке показываем «ost» (значок и цвет OST); внутри страницы режим остаётся внешним проигрывателем
+                window.AndroidBridge.updateIslandExtraState(isFav, (activeMode === 'soundcloud' && isOstAudV1(snap.extAud)) ? 'ost' : activeMode, extraRaw);
             }
             if (typeof window.AndroidBridge.updateMediaStateFull === 'function') {
                 window.AndroidBridge.updateMediaStateFull(finalTitle, finalSub, isActuallyPlaying, posSec, durSec, spd);

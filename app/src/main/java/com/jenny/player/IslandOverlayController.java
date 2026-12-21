@@ -1798,6 +1798,12 @@ public class IslandOverlayController {
             secondary = 0xFFD9531E;
             darkTint = 0x261209;
             dimBorder = 0xFF7A3E1D;
+        } else if ("ost".equals(m)) { // [FIX-ISLAND-OST-V1] зелёная плашка OST вместо оранжевой SoundCloud
+            primary = 0xFF3FB950;
+            bright = 0xFF56D364;
+            secondary = 0xFF238636;
+            darkTint = 0x0B1F10;
+            dimBorder = 0xFF2E6B3A;
         } else if ("youtube".equals(m)) {
             primary = COLOR_ICON_YOUTUBE;    // #FF5555
             bright = 0xFFFF8888;

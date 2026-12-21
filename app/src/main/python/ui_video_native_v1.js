@@ -2715,11 +2715,12 @@
             try { sn = window.getActiveSourcesSnapshotV243() || {}; } catch (e) {}
             var mode = window._islandActiveModeV245 || 'music';
             if (id === 'radio') return !!sn.radioPlaying;
-            if (id === 'soundcloud') return !!sn.extPlaying && mode === 'soundcloud';
+            var ostExt = !!(sn.extPlaying && window.isOstAudV1 && window.isOstAudV1(sn.extAud)); // [FIX-ISLAND-OST-V1]
+            if (id === 'soundcloud') return !!sn.extPlaying && mode === 'soundcloud' && !ostExt;
             if (id === 'youtube') return mode === 'youtube' && !!(sn.anyPlaying);
             var decks = !!(sn.deckAPlaying || sn.deckBPlaying || (S.open && !(document.getElementById('jnvVidV1') || {}).paused));
             if (id === 'torrent') return decks && (/torrent/i.test(srcUrl()) || !!(sn.stVid && sn.stVid.torHash));
-            if (id === 'ost') return decks && /khinsider|ost/i.test(srcUrl());
+            if (id === 'ost') return ostExt || (decks && /khinsider|ost/i.test(srcUrl()));
             return false;
         }
         window.jnvIslandModulePlayingV1 = playingModule;
@@ -2756,6 +2757,7 @@
                     try {
                         if (S.open && S.mini) { setMini(false); return; }
                         var m = window._islandActiveModeV245 || 'music';
+                        try { var sx = window.getActiveSourcesSnapshotV243(); if (m === 'soundcloud' && window.isOstAudV1 && window.isOstAudV1(sx.extAud)) m = 'ost'; } catch (e2) {} // [FIX-ISLAND-OST-V1]
                         if (m !== 'music' && window.triggerSourceActionV91) window.triggerSourceActionV91(m);
                     } catch (e) {}
                     return;
