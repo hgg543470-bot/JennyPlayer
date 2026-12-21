@@ -1428,7 +1428,8 @@
         try {
             if (typeof window.AndroidBridge.updateIslandExtraState === 'function') {
                 // [FIX-ISLAND-OST-V1] плашке показываем «ost» (значок и цвет OST); внутри страницы режим остаётся внешним проигрывателем
-                window.AndroidBridge.updateIslandExtraState(isFav, (activeMode === 'soundcloud' && isOstAudV1(snap.extAud)) ? 'ost' : activeMode, extraRaw);
+                // [FIX-ISLAND-VIDEO-V1] играет только видео (Дека Б) — на плашке подсвечиваем значок видео
+                window.AndroidBridge.updateIslandExtraState(isFav, (activeMode === 'soundcloud' && isOstAudV1(snap.extAud)) ? 'ost' : ((activeMode === 'music' && snap.deckBPlaying && !snap.deckAPlaying) ? 'video' : activeMode), extraRaw);
             }
             if (typeof window.AndroidBridge.updateMediaStateFull === 'function') {
                 window.AndroidBridge.updateMediaStateFull(finalTitle, finalSub, isActuallyPlaying, posSec, durSec, spd);

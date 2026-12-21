@@ -2696,7 +2696,7 @@
         function pinned() { try { return (window.getPinnedSourcesV91 && window.getPinnedSourcesV91()) || []; } catch (e) { return []; } }
         var lastCsv = null;
         function send(force) {
-            var list = ['music'];
+            var list = ['music', 'video']; // [FIX-ISLAND-VIDEO-V1] пользователь: «добавь туда деку б, ну типа видео режим»
             pinned().forEach(function (id) { if (id && list.indexOf(id) < 0) list.push(id); });
             var csv = list.join(',');
             if (!force && csv === lastCsv) return;
@@ -2748,6 +2748,13 @@
             var h = window.handleIslandCommandV245;
             if (typeof h !== 'function' || h._islandModV1) return;
             var w = function (cmd, arg) {
+                if (cmd === 'open_module' && arg === 'video') { // [FIX-ISLAND-VIDEO-V1]
+                    try {
+                        if (S.open) { if (S.mini) setMini(false); }
+                        else if (typeof window.showToast === 'function') window.showToast('🎬 Видео сейчас не открыто — выбери его в Деке Б');
+                    } catch (e) {}
+                    return;
+                }
                 if (cmd === 'open_module') {
                     try { if (window.triggerSourceActionV91) window.triggerSourceActionV91(arg); } catch (e) {}
                     return;

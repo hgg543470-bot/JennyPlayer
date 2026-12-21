@@ -499,6 +499,16 @@ public class IslandOverlayController {
                 rectF.set(ox + 4.5f * s, oy + 9.0f * s, ox + 19.5f * s, oy + 20.0f * s);
                 canvas.drawRoundRect(rectF, 1.5f * s, 1.5f * s, strokePaint);
                 canvas.drawLine(ox + 9.5f * s, oy + 13.0f * s, ox + 14.5f * s, oy + 13.0f * s, strokePaint);
+            } else if ("video".equals(sourceType)) { // [FIX-ISLAND-VIDEO-V1] экран с треугольником «плей»
+                rectF.set(ox + 2.5f * s, oy + 5.0f * s, ox + 21.5f * s, oy + 17.5f * s);
+                canvas.drawRoundRect(rectF, 2.5f * s, 2.5f * s, strokePaint);
+                path.reset();
+                path.moveTo(ox + 10.0f * s, oy + 8.5f * s);
+                path.lineTo(ox + 15.0f * s, oy + 11.25f * s);
+                path.lineTo(ox + 10.0f * s, oy + 14.0f * s);
+                path.close();
+                canvas.drawPath(path, fillPaint);
+                canvas.drawLine(ox + 8.0f * s, oy + 20.5f * s, ox + 16.0f * s, oy + 20.5f * s, strokePaint);
             } else if ("spaces".equals(sourceType)) { // [FIX-ISLAND-MODULES-V1] планета с кольцом
                 canvas.drawCircle(ox + 12.0f * s, oy + 12.0f * s, 5.0f * s, strokePaint);
                 rectF.set(ox + 2.0f * s, oy + 8.5f * s, ox + 22.0f * s, oy + 15.5f * s);
@@ -1668,6 +1678,7 @@ public class IslandOverlayController {
         if ("torrent".equals(key)) return 0xFFD2A8FF;
         if ("archive".equals(key)) return 0xFF79C0FF;
         if ("spaces".equals(key)) return 0xFF58A6FF;
+        if ("video".equals(key)) return 0xFFE3B341; // [FIX-ISLAND-VIDEO-V1]
         return COLOR_ICON_MUSIC;
     }
 
