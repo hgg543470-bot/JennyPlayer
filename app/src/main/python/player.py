@@ -9926,13 +9926,18 @@ def _make_rev_ram_key_v223(src_str, seg_end, seg_dur, audio_idx, no_audio):
     return f"{src_str}|e={e_q:.1f}|d={d_q:.1f}|a={int(audio_idx)}|na={int(bool(no_audio))}"
 
 
-def _find_matching_ram_job_v223(src_str, seg_end, audio_idx, no_audio):
+def _find_matching_ram_job_v223(src_str, seg_end, audio_idx, no_audio, seg_dur=None):
     """Ищет в RAM готовый или уже рендерящийся сегмент для данной точки (с допуском ±0.8 сек по границе)."""
+    # [FIX-REV-CHUNK-MATCH-V1] 21.12.2026: сверяем и длину куска. Раньше на запрос «15 с до точки X» отдавался
+    # готовый кусок «4 с до X» (или заготовка на 18 с) — плеер считал, что играет 15 с, а играл другое:
+    # время на экране шло своим ходом, картинка и звук — своим, куски повторялись внахлёст.
     e_q = round(float(seg_end), 1)
     with _REV_RAM_LOCK_V223:
         for k, job in _REV_RAM_JOBS_V223.items():
             if job.get("src") == src_str and job.get("aidx") == int(audio_idx) and job.get("no_audio") == bool(no_audio):
                 if abs(float(job.get("seg_end", -999)) - e_q) <= 0.85:
+                    if seg_dur is not None and abs(float(job.get("seg_dur", -999)) - float(seg_dur)) > 0.85:
+                        continue
                     return k, job
     return None, None
 
@@ -10057,7 +10062,7 @@ def _render_reverse_segment_in_ram_v223(src, pos_sec, win_sec, audio_idx, no_aud
 
     _prune_rev_ram_cache_v223(keep_src=src, keep_aidx=audio_idx)
 
-    match_k, existing = _find_matching_ram_job_v223(src, seg_end, audio_idx, no_audio)
+    match_k, existing = _find_matching_ram_job_v223(src, seg_end, audio_idx, no_audio, seg_dur=seg_dur)  # [FIX-REV-CHUNK-MATCH-V1]
     if existing is not None:
         if existing.get("done") and existing.get("data"):
             existing["ts"] = time.time()
@@ -10144,6 +10149,11 @@ def api_video_reverse_precache_blob_v223():
     except Exception:
         spd = 1.0
     no_audio = str(request.query.get('no_audio') or '0') == '1'
+    # [FIX-REV-CHUNK-MATCH-V1] плеер говорит, какой длины кусок попросит следующим, — заготавливаем именно его
+    try:
+        nwin_q = float(request.query.get('nwin') or 0.0)
+    except Exception:
+        nwin_q = 0.0
 
     mp4_bytes = _render_reverse_segment_in_ram_v223(src, pos_sec, win_sec, audio_idx, no_audio, spd=spd)
     if mp4_bytes and len(mp4_bytes) >= 1024:
@@ -10151,6 +10161,8 @@ def api_video_reverse_precache_blob_v223():
         next_pos_pre = round(pos_sec - win_sec, 1)
         if next_pos_pre > 0.4:
             next_win_pre = round(min(next_pos_pre, max(18.0, min(55.0, 16.0 * max(1.0, spd)))), 1)
+            if nwin_q > 0.5:
+                next_win_pre = round(min(next_pos_pre, nwin_q), 1)
             def _bg_prewarm():
                 try:
                     _render_reverse_segment_in_ram_v223(src, next_pos_pre, next_win_pre, audio_idx, no_audio, spd=spd)
@@ -10200,7 +10212,7 @@ def api_video_reverse_remux_v223():
 
     # 1. Если этот кусок уже сгенерирован в RAM (или заканчивает рендериться в фоне прямо сейчас) —
     # НЕ убиваем его, а дожидаемся и отдаём прямо из оперативной памяти!
-    _, existing = _find_matching_ram_job_v223(src, seg_end, audio_idx, no_audio)
+    _, existing = _find_matching_ram_job_v223(src, seg_end, audio_idx, no_audio, seg_dur=seg_dur)  # [FIX-REV-CHUNK-MATCH-V1]
     if existing is not None:
         if not existing.get("done"):
             ev = existing.get("event")

@@ -3182,6 +3182,14 @@ public class MainActivity extends AppCompatActivity {
             if (totalLen <= 0L) {
                 return null;
             }
+            // [FIX-DIRECT-MEDIA-2GB-V1] 21.12.2026, на телефоне: видео 5,5 ГБ (.webm) — перемотка на 1:53 висела ~30 с,
+            // потом ошибка «data source error», и плеер садился делать копию. WebView узнаёт размер отданного здесь потока
+            // через available() — это int, не больше ~2,1 ГБ; любой запрос дальше 2,1 ГБ от начала файла он считает
+            // «за пределами» и сразу обрывает (ERR_FAILED, повторы 30 с). Файлы больше 2 ГБ отдаёт Python-сервер — у него
+            // Range работает с любого места (замер: 0,013 с на запрос в конце файла 5,5 ГБ).
+            if (totalLen >= (long) Integer.MAX_VALUE) {
+                return null;
+            }
 
             if ((low.endsWith(".opus") || low.endsWith(".ogg")) && hasJennyRevTrailerV238(matched, totalLen)) {
                 return null;

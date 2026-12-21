@@ -377,6 +377,7 @@
         S.revAnchor = Math.max(0, fromSec);
         S.revNextEnd = S.revAnchor;
         S.revFirst = true;
+        S.revStep = 0; // [FIX-REV-RAMP-V1]
         try { vid().pause(); } catch (e) {}
         if (S.revAnchor < 0.3) { stopRev(true); return; }
         msg('⏪ Готовлю обратный ход…', false, 250);
@@ -389,14 +390,22 @@
         var end = S.revNextEnd;
         if (end <= 0.15) return;
         // первый кусочек короткий — чтобы обратный ход начался быстро; дальше длиннее
-        var win = Math.min(end, S.revFirst ? 4 : 15);
+        // [FIX-REV-RAMP-V1] 21.12.2026, на телефоне: «2 с задом наперёд — и пишет „готовлю следующий кусок“».
+        // Было 4 с, потом сразу 15: кусок 4 с собирался за ~1,1 с, а 15 с — за ~4–5 с, т.е. дольше, чем играл первый.
+        // Теперь куски растут постепенно (3, 5, 8, 13, 18 с): каждый следующий успевает собраться, пока играет
+        // предыдущий. И серверу говорим длину следующего куска (nwin) — он заготавливает именно его.
+        var RAMP = [3, 5, 8, 13, 18], k = Math.max(1, S.spd);
+        var step = S.revStep || 0;
+        var win = Math.min(end, RAMP[Math.min(step, RAMP.length - 1)] * k);
+        S.revStep = step + 1;
         S.revFirst = false;
         S.revNextEnd = Math.max(0, end - win);
+        var nwin = Math.min(S.revNextEnd, RAMP[Math.min(step + 1, RAMP.length - 1)] * k);
         var sess = S.revSession;
         S.revFetching = true;
         var ctrl = new AbortController();
         S.revCtrl = ctrl;
-        fetch(revUrl(end, win), { signal: ctrl.signal }).then(function (r) {
+        fetch(revUrl(end, win) + '&nwin=' + nwin.toFixed(1), { signal: ctrl.signal }).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.blob();
         }).then(function (blob) {
