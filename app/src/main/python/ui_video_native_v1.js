@@ -1480,8 +1480,11 @@
         function geom() { var r = el.getBoundingClientRect(); return { top: r.top + 22, h: Math.max(10, r.height - 44) }; }
         // [FIX-VIDEO-NATIVE-SUBS-V1] в повёрнутом виде «вверх» у ползунка — это вправо на экране
         function geomRot() { var r = el.getBoundingClientRect(); return { left: r.left + 22, w: Math.max(10, r.width - 44) }; }
+        function isRotated() { var r = el.getBoundingClientRect(); return S.rot && r.width > r.height; }
         function paint(v) {
-            var g = geom(), r = el.getBoundingClientRect(), f = (v - o.min) / (o.max - o.min);
+            // [FIX-MIX-SLIDER-GEOM-V1] рисуем в собственных размерах ползунка (offsetHeight), а не экранных: в повёрнутом
+            // плеере экранная высота — это его ширина (52 px), и ручка вставала не под пальцем
+            var g = { h: Math.max(10, el.offsetHeight - 44) }, f = (v - o.min) / (o.max - o.min);
             var y = 22 + (1 - f) * g.h;
             el.querySelector('.kn').style.top = y + 'px';
             var base = o.center ? 22 + (1 - (0 - o.min) / (o.max - o.min)) * g.h : 22 + g.h;
@@ -1492,7 +1495,8 @@
         }
         function fromY(cy, cx) {
             var g = geom(), f = 1 - (cy - g.top) / g.h;
-            if (S.rot) { var gr = geomRot(); f = (cx - gr.left) / gr.w; }
+            // [FIX-MIX-SLIDER-GEOM-V1] повёрнутый слой: «вверх» по ползунку — это вправо по экрану
+            if (isRotated()) { var gr = geomRot(); f = (cx - gr.left) / gr.w; }
             f = Math.max(0, Math.min(1, f));
             var v = o.min + f * (o.max - o.min);
             return Math.round(v / (o.step || 1)) * (o.step || 1);
@@ -2257,4 +2261,102 @@
         }, true);
     });
     // ================= END [FIX-DECKB-LANDSCAPE-V1] =================
+    // ================= [FIX-VIDEO-NATIVE-ICONS-V1] Кнопки плеера — как у Деки Б =================
+    // 21.12.2026, пользователь: «перенеси генерацию вверх; во всех режимах саму кнопку стилизуй под нижние в размер
+    // и визуал… остальные тоже»; «▶/⏸ — чтобы работала корректно, а не как сейчас всегда отображается ▶».
+    //  • все кнопки плеера — значки без рамок и заливки, 29 px в кнопке 34 px, цвет — как у кнопок Деки Б;
+    //  • «⚡ Дорисовка» — наверху: молния и маленькая подпись режима (выкл — молния бледная); сам список прежний,
+    //    он лежит прозрачным поверх значка и открывается тем же нажатием;
+    //  • ▶/⏸ Деки Б рисовал старый код по старому видеоплееру (он выключен) — пока открыт новый плеер, значок берётся из него.
+    var IC = {
+        close: '<path d="M6 6l12 12M18 6L6 18"/>',
+        contain: '<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="7.5" y="8.5" width="9" height="7" rx="1"/>',
+        cover: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
+        fill: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h10M7 12l2.5-2.5M7 12l2.5 2.5M17 12l-2.5-2.5M17 12l-2.5 2.5"/>',
+        full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+        unfull: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+        rot: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3.5V9h-5.5"/>',
+        mini: '<rect x="2.5" y="4.5" width="19" height="15" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor" stroke="none"/>',
+        menu: '<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
+        bolt: '<path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12z"/>'
+    };
+    function svgI(k) { return '<svg viewBox="0 0 24 24" width="29" height="29" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + IC[k] + '</svg>'; }
+    (function () {
+        var st = document.createElement('style');
+        st.textContent = [
+            '#jnvRootV1 .jnv-top .jnv-b,#jnvRootV1 .jnv-bot>.jnv-row .jnv-b{background:transparent!important;border:none!important;box-shadow:none!important;' +
+                'width:38px;height:34px;min-width:38px;padding:0!important;display:inline-flex;align-items:center;justify-content:center;color:var(--jnvIc,#d2a8ff)!important;border-radius:8px}',
+            '#jnvRootV1 .jnv-top .jnv-b svg,#jnvRootV1 .jnv-bot>.jnv-row .jnv-b svg{width:29px;height:29px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.75))}',
+            '#jnvRootV1 .jnv-top .jnv-b.on{color:#e3b341!important}',
+            '#jnvRootV1 .jnv-top .jnv-b:active svg,#jnvRootV1 .jnv-bot>.jnv-row .jnv-b:active svg{transform:scale(.9)}',
+            '#jnvRootV1 #jnvSpdV1{font-size:15px!important;font-weight:800!important;text-shadow:0 1px 2px rgba(0,0,0,.75);width:auto!important;padding:0 6px!important}',
+            '#jnvFgWrapV1{position:relative;flex-shrink:0}',
+            '#jnvFgWrapV1 .jnv-b{pointer-events:none}',
+            '#jnvFgWrapV1.off .jnv-b svg{opacity:.45}',
+            '#jnvFgWrapV1 .fgl{position:absolute;right:0;bottom:1px;font-size:9px;font-weight:800;color:#fff;background:rgba(0,0,0,.55);border-radius:4px;padding:0 3px;line-height:12px;pointer-events:none}',
+            '#jnvFgWrapV1 select{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;opacity:0!important;margin:0!important;padding:0!important;border:none!important}'
+        ].join('');
+        document.head.appendChild(st);
+    })();
+    var FGL = { off: '', auto: 'А', '120': '120', x2: '×2' };
+    function iconsPaint() {
+        var r = root(); if (!r) return;
+        if (!r._jnvIconsV1) {
+            r._jnvIconsV1 = true;
+
+            // молния дорисовки — наверх, перед кнопкой «Целиком»
+            var sel = document.getElementById('jnvFgSelV1'), fit = document.getElementById('jnvFitV1');
+            if (sel && fit && !document.getElementById('jnvFgWrapV1')) {
+                var w = document.createElement('span'); w.id = 'jnvFgWrapV1'; // молния
+                w.innerHTML = '<span class="jnv-b" title="Дорисовка кадров">' + svgI('bolt') + '</span><span class="fgl"></span>';
+                fit.parentNode.insertBefore(w, fit);
+                w.appendChild(sel);
+            }
+        }
+        ['close', 'rot', 'mini', 'menu'].forEach(function (k) {
+            var b = r.querySelector('.jnv-top [data-a="' + k + '"]');
+            if (b && !b.querySelector('svg')) { b.innerHTML = svgI(k); b.setAttribute('data-ic', k); }
+        });
+        // цвет — как у кнопок Деки Б (берём с живой кнопки, чтобы совпадал с темой)
+        var ref = document.getElementById('btnFavDeckBV216');
+        if (ref) { var c = getComputedStyle(ref).color; if (c && r._jnvIcC !== c) { r._jnvIcC = c; r.style.setProperty('--jnvIc', c); } }
+        var fb = document.getElementById('jnvFitV1');
+        if (fb) { var k = S.fit === 'cover' ? 'cover' : (S.fit === 'fill' ? 'fill' : 'contain'); if (fb.getAttribute('data-ic') !== k || !fb.querySelector('svg')) { fb.innerHTML = svgI(k); fb.setAttribute('data-ic', k); fb.title = k === 'cover' ? 'Обрезка' : (k === 'fill' ? 'Растянуть' : 'Целиком'); } }
+        var ub = document.getElementById('jnvFullBtnV1');
+        if (ub) { var k2 = S.full ? 'unfull' : 'full'; if (ub.getAttribute('data-ic') !== k2 || !ub.querySelector('svg')) { ub.innerHTML = svgI(k2); ub.setAttribute('data-ic', k2); } }
+        var fw = document.getElementById('jnvFgWrapV1'), fs = document.getElementById('jnvFgSelV1');
+        if (fw && fs) { var lab = FGL[fs.value] !== undefined ? FGL[fs.value] : ''; var l = fw.querySelector('.fgl'); if (l.textContent !== lab) l.textContent = lab; l.style.display = lab ? '' : 'none'; fw.classList.toggle('off', fs.value === 'off'); }
+        // ▶/⏸ Деки Б — по новому плееру
+        if (S.open) {
+            var pb = document.getElementById('playPauseBtnDeckBV216');
+            var want = isPlaying() ? 'pause' : 'play';
+            if (pb && pb.getAttribute('data-jnv-pp') !== want) {
+                pb.setAttribute('data-jnv-pp', want);
+                pb.innerHTML = want === 'pause'
+                    ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
+                    : '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+            }
+        }
+    }
+    var _syncBtnsIconsV1 = syncBtns;
+    syncBtns = function () { _syncBtnsIconsV1(); try { iconsPaint(); } catch (e) {} };
+    (function () {
+        function hook() {
+            var f = window.syncDeckBPlayBtnIconV216;
+            if (typeof f !== 'function' || f._jnvPPV1) return;
+            var w = function () {
+                if (S.open) { var pb = document.getElementById('playPauseBtnDeckBV216'); if (pb) pb.removeAttribute('data-jnv-pp'); iconsPaint(); return; }
+                var pb2 = document.getElementById('playPauseBtnDeckBV216'); if (pb2) pb2.removeAttribute('data-jnv-pp');
+                return f.apply(this, arguments);
+            };
+            w._jnvPPV1 = true;
+            window.syncDeckBPlayBtnIconV216 = w;
+        }
+        hook(); setInterval(hook, 2000);
+    })();
+    ['play', 'playing', 'pause', 'ended'].forEach(function (tp) {
+        document.addEventListener(tp, function (ev) { var id = ev.target && ev.target.id; if (id && /^jnv(Vid|RevA|RevB)V1$/.test(id)) { try { iconsPaint(); } catch (e) {} } }, true);
+    });
+    setInterval(function () { try { iconsPaint(); } catch (e) {} }, 300);
+    // ================= END [FIX-VIDEO-NATIVE-ICONS-V1] =================
 })();
