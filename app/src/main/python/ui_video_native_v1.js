@@ -2446,4 +2446,87 @@
     }
     hookBackMini(); setInterval(hookBackMini, 1500);
     // ================= END [FIX-VIDEO-NATIVE-BACKMINI-V1] =================
+    // ================= [FIX-FRAMEGEN-AUTO-FAIR-V1] «Авто» дорисовки: не путать заминки приложения со слабым телефоном =================
+    // 21.12.2026, пользователь: «включил авто — написало „телефон слабоват“; Poco F9 Ultra, 16 ГБ, троттлинга нет».
+    // Замер на телефоне: 120 к/с держатся ровно, но строго раз в 5 с экран проседает до 108–113 и даёт 3–6 заминок.
+    // Профиль показал виновника — таймер ui_video.js (setInterval …5003): syncDiscoveredVideosIntoPlaylistV134(false)
+    // каждые 5 с перерисовывает список и полоску плейлистов главного экрана (50–100 мс), хотя их закрывает видео.
+    // Оценщик же считал «плохой» секунду уже с 3 заминками из 120, а 3 плохие из 15 — «не тянет»: помеха раз в 5 с
+    // ровно и даёт 3 из 15. Удвоение он мерил по тем же цифрам экрана — и оно «проваливалось» так же → «слабоват».
+    //  1) пока видео открыто НЕ в окошке, плановая проверка списка (вызов без force) откладывается и делается
+    //     один раз после закрытия/сворачивания. Ручные обновления (force=true) — как раньше. Старый таймер не тронут.
+    //  2) оценщик: плохая секунда — заминок ≥ 5% кадров экрана (при 120 Гц — 6) или частота ниже 85% от лучшей
+    //     за последние 10 с (не «за всё время»); ступень проваливается при ≥ 5 плохих из 15 (треть, а не пятая часть);
+    //     «выкл» больше не запоминается навсегда — в следующий раз проверка заново; в сообщении — цифры.
+    var SYNC_DEFER = { pending: false, lastMini: 0 };
+    // в окошке список виден — но пока там играет видео, проверяем не чаще раза в 30 с (на телефоне окошко тоже дёргалось)
+    function syncCovered() {
+        if (!S.open) return false;
+        if (!S.mini) return true;
+        if (!isPlaying()) return false;
+        if (Date.now() - SYNC_DEFER.lastMini > 30000) { SYNC_DEFER.lastMini = Date.now(); return false; }
+        return true;
+    }
+    function hookSyncDefer() {
+        var f = window.syncDiscoveredVideosIntoPlaylistV134;
+        if (typeof f !== 'function' || f._jnvDeferV1) return;
+        var w = function (forceScan) {
+            if (!forceScan && syncCovered()) { SYNC_DEFER.pending = true; return Promise.resolve(); }
+            return f.apply(this, arguments);
+        };
+        try { Object.keys(f).forEach(function (k) { w[k] = f[k]; }); } catch (e) {}
+        w._jnvDeferV1 = true;
+        window.syncDiscoveredVideosIntoPlaylistV134 = w;
+    }
+    hookSyncDefer(); setInterval(hookSyncDefer, 1500);
+    setInterval(function () {
+        if (SYNC_DEFER.pending && !syncCovered()) {
+            SYNC_DEFER.pending = false;
+            try { window.syncDiscoveredVideosIntoPlaylistV134(false); } catch (e) {}
+        }
+    }, 1000);
+    window.jnvSyncDeferStateV1 = SYNC_DEFER;
+
+    var FGHZ = [];
+    fgAuto = function () {
+        var st = FG.stats, v = vid();
+        if (st.screenHz > FG.peakHz) FG.peakHz = st.screenHz;
+        FGHZ.push(st.screenHz); if (FGHZ.length > 10) FGHZ.shift();
+        var A = FG.auto;
+        if (FG.mode !== 'auto' || !A || FG.level === 'off') return;
+        var usable = S.open && !S.rev && v && !v.paused && !v.seeking && v.readyState >= 3 &&
+                     document.visibilityState === 'visible' && performance.now() > FG.quietUntil && st.out > 0;
+        if (!usable) return;
+        var best = Math.max.apply(null, FGHZ.concat([60]));
+        var missLim = Math.max(3, Math.ceil(st.screenHz * 0.05));
+        var bad = (st.miss >= missLim) || (best >= 50 && st.screenHz < best * 0.85);
+        A.log = A.log || []; A.log.push(st.screenHz + '/' + st.miss); if (A.log.length > 15) A.log.shift();
+        if (A.phase === 'test') {
+            A.sec++; if (bad) A.bad++;
+            if (A.sec < 15) return;
+            if (A.bad >= 5) {
+                if (FG.level === '120') { A.sec = 0; A.bad = 0; fgSetLevel('x2'); msg('⚡ 120 не держится ровно (' + A.log.slice(-3).join(' ') + ' Гц/заминки) — пробую удвоение', false, 0); setTimeout(function () { msg(''); }, 2600); return; }
+                fgSetLevel('off'); A.phase = 'done';
+                try { localStorage.removeItem(FG_AUTO_KEY + fgBucket()); } catch (e) {} // не навсегда: в следующий раз проверим заново
+                msg('📱 Дорисовка сейчас идёт неровно (экран ' + st.screenHz + ' Гц, заминок ' + st.miss + ' за секунду) — выключил. В следующий раз проверю снова.', false, 0);
+                setTimeout(function () { msg(''); }, 6000);
+                return;
+            }
+            A.phase = 'done';
+            try { localStorage.setItem(FG_AUTO_KEY + fgBucket(), FG.level); } catch (e) {}
+            return;
+        }
+        // уже решено: вверх не лезем; если долго плохо (8 из 12 с) — на ступень ниже (только на этот раз)
+        A.recent.push(bad ? 1 : 0); if (A.recent.length > 12) A.recent.shift();
+        var sum = A.recent.reduce(function (x, y) { return x + y; }, 0);
+        if (A.recent.length >= 12 && sum >= 8) {
+            var nx = (FG.level === '120') ? 'x2' : 'off';
+            A.recent = [];
+            fgSetLevel(nx);
+            if (nx === 'off') { msg('📱 Дорисовка пошла неровно (экран ' + st.screenHz + ' Гц, заминок ' + st.miss + ') — выключил на это видео.', false, 0); setTimeout(function () { msg(''); }, 6000); }
+        }
+    };
+    // старое решение «выкл», запомненное прежним строгим оценщиком, больше не держим
+    try { ['sd', '720', '1080'].forEach(function (b) { if (localStorage.getItem(FG_AUTO_KEY + b) === 'off') localStorage.removeItem(FG_AUTO_KEY + b); }); } catch (e) {}
+    // ================= END [FIX-FRAMEGEN-AUTO-FAIR-V1] =================
 })();
