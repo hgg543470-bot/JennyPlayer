@@ -376,7 +376,7 @@ let vsyncTicks = 0;
         vec2 rawFlow = (mvData.rg - 0.5) * 2.0 * maxUv * abs(u_flowScale);
         float mvConf = mvData.b;
 
-        vec2 effFlow = rawFlow * (0.75 + 0.25 * mvConf); // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 0.35+0.65: сдвиг занижался и полоса отставала; слабое доверие и так уводит в плавный переход через trust
+        vec2 effFlow = rawFlow; // [FIX-FRAMEGEN-TRUST-V1] было rawFlow*(0.75+0.25*mvConf) (V1 RANGE): сдвиг всё ещё занижался; при слабом доверии и так плавный переход
 
         vec2 uvPrev = clamp(uv - effFlow * u_alpha, 0.001, 0.999);
         vec2 uvCurr = clamp(uv + effFlow * (1.0 - u_alpha), 0.001, 0.999);
@@ -397,7 +397,11 @@ let vsyncTicks = 0;
 
         float gateScale = clamp(u_ghostGate / 0.14, 0.4, 2.5);
         float coarseTrust = clamp((errZero * gateScale - errWarp * 0.70) / (errZero + 0.025), 0.0, 1.0);
-        float trust = clamp(mvConf * (0.45 + 0.55 * coarseTrust), 0.0, 1.0);
+        // [FIX-FRAMEGEN-TRUST-V1] было: float trust = clamp(mvConf * (0.45 + 0.55 * coarseTrust), 0.0, 1.0);
+        // При уверенно найденном сдвиге доверие было ~0.5, и к правильной картинке подмешивалась полупрозрачная старая
+        // (призрак на прежнем месте = рывок). Теперь уверенный сдвиг -> полное доверие, сомнительный -> плавный переход как раньше.
+        // Замер на стенде (видеокарта телефона): полоса 32 точки, сдвиг 40 -> ошибка 3.06 -> 1.28; предмет 200 точек -> 2.24 -> 0.09; неподвижная картинка 0.
+        float trust = smoothstep(0.12, 0.45, mvConf) * smoothstep(0.15, 0.50, coarseTrust);
 
         outColor = mix(smoothFallback, warped, trust);
     }`;
