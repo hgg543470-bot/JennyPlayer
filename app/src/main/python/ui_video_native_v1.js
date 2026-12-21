@@ -2325,7 +2325,16 @@
         var ub = document.getElementById('jnvFullBtnV1');
         if (ub) { var k2 = S.full ? 'unfull' : 'full'; if (ub.getAttribute('data-ic') !== k2 || !ub.querySelector('svg')) { ub.innerHTML = svgI(k2); ub.setAttribute('data-ic', k2); } }
         var fw = document.getElementById('jnvFgWrapV1'), fs = document.getElementById('jnvFgSelV1');
-        if (fw && fs) { var lab = FGL[fs.value] !== undefined ? FGL[fs.value] : ''; var l = fw.querySelector('.fgl'); if (l.textContent !== lab) l.textContent = lab; l.style.display = lab ? '' : 'none'; fw.classList.toggle('off', fs.value === 'off'); }
+        if (fw && fs) {
+            // [FIX-FRAMEGEN-LIVE-LABEL-V1] пользователь: «120 написано всегда — живой счётчик не работает?». Подпись
+            // показывала только режим. Теперь — живое число кадров в секунду на экране (А — авто, ×2 — удвоение);
+            // авто выключило дорисовку — «А✕», молния бледная.
+            var lab = '', on = FG.level !== 'off' && S.open;
+            if (on) lab = (FG.mode === 'auto' ? 'А' : '') + (FG.level === 'x2' ? '×2 ' : '') + (FG.stats.out > 0 ? FG.stats.out : '…');
+            else if (FG.mode === 'auto') lab = 'А✕';
+            var l = fw.querySelector('.fgl'); if (l.textContent !== lab) l.textContent = lab; l.style.display = lab ? '' : 'none';
+            fw.classList.toggle('off', !on);
+        }
         // ▶/⏸ Деки Б — по новому плееру
         if (S.open) {
             var pb = document.getElementById('playPauseBtnDeckBV216');
@@ -2496,12 +2505,19 @@
         FGHZ.push(st.screenHz); if (FGHZ.length > 10) FGHZ.shift();
         var A = FG.auto;
         if (FG.mode !== 'auto' || !A || FG.level === 'off') return;
+        // [FIX-FRAMEGEN-AUTO-AWAY-V1] на телефоне (#563): ушли в другое приложение / шторку / погас экран — видео
+        // играет дальше, а страница этого не узнаёт (visibilityState остаётся visible), экран для неё обновляется 3–12
+        // раз в секунду. Такие секунды считались «плохими» → «телефон слабоват». Теперь: экран ниже 40 Гц или
+        // «картинка в картинке» — секунда не в счёт (и не попадает в «лучшую частоту»).
+        var away = st.screenHz < 40 || (document.body && document.body.classList.contains('jnv-pip'));
+        if (away) { FGHZ.pop(); return; }
         var usable = S.open && !S.rev && v && !v.paused && !v.seeking && v.readyState >= 3 &&
                      document.visibilityState === 'visible' && performance.now() > FG.quietUntil && st.out > 0;
         if (!usable) return;
         var best = Math.max.apply(null, FGHZ.concat([60]));
         var missLim = Math.max(3, Math.ceil(st.screenHz * 0.05));
-        var bad = (st.miss >= missLim) || (best >= 50 && st.screenHz < best * 0.85);
+        // + сама дорисовка не успела: выдала меньше 80% кадров экрана (это и есть настоящая нагрузка на телефон)
+        var bad = (st.miss >= missLim) || (best >= 50 && st.screenHz < best * 0.85) || (st.out < st.screenHz * 0.8);
         A.log = A.log || []; A.log.push(st.screenHz + '/' + st.miss); if (A.log.length > 15) A.log.shift();
         if (A.phase === 'test') {
             A.sec++; if (bad) A.bad++;
