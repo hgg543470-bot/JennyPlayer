@@ -52,11 +52,11 @@ window._jennyExp120HzEnabledV205 = (localStorage.getItem('jenny_exp_120hz_v205')
         dupThresh:    parseFloat(localStorage.getItem('jt190_dupThresh')    || '10'),
         targetFps:    parseFloat(localStorage.getItem('jt190_targetFps')    || '120'),
         interpFrames: parseFloat(localStorage.getItem('jt190_interpFrames') || '0'),
-        flowScale:    parseFloat(localStorage.getItem('jt190_flowScale')    || '0.85'),
+        flowScale:    parseFloat(localStorage.getItem('jt190_flowScale')    || '1.0'), // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 0.85
         ghostGate:    parseFloat(localStorage.getItem('jt190_ghostGate')    || '0.12'),
         detailGuard:  parseFloat(localStorage.getItem('jt190_detailGuard')  || '0.45'),
         bridgeSpread: parseFloat(localStorage.getItem('jt190_bridgeSpread') || '0.35'),
-        searchRadius: parseFloat(localStorage.getItem('jt190_searchRadius') || '15.0'),
+        searchRadius: parseFloat(localStorage.getItem('jt190_searchRadius') || '64.0'), // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 15
         inkGuard:     parseFloat(localStorage.getItem('jt190_inkGuard')     || '0.50'),
         pllSmooth:    parseFloat(localStorage.getItem('jt190_pllSmooth')    || '0.85')
     };
@@ -166,7 +166,7 @@ let vsyncTicks = 0;
 
     void main() {
         vec2 uv = clamp(v_uv, 0.003, 0.997);
-        float maxRad = clamp(u_searchRadius, 8.0, 48.0);
+        float maxRad = clamp(u_searchRadius, 8.0, 96.0); // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 48: при 24 к/с полоса сдвигается на 40+ точек за кадр, поиск не дотягивался и кадр уходил в просвечивание
         vec2 maxUv = u_texel * maxRad;
         vec2 pStep = u_texel * 16.0;
 
@@ -181,9 +181,10 @@ let vsyncTicks = 0;
             vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
             vec2(0.707, 0.707), vec2(-0.707, 0.707), vec2(0.707, -0.707), vec2(-0.707, -0.707)
         );
-        const float scales[3] = float[3](0.55, 0.28, 0.14);
+        // [FIX-FRAMEGEN-MOTION-RANGE-V1] добавлен 4-й, более мелкий шаг (было 3), чтобы большой радиус не терял точность
+        const float scales[4] = float[4](0.55, 0.28, 0.14, 0.07);
 
-        for (int s = 0; s < 3; s++) {
+        for (int s = 0; s < 4; s++) {
             vec2 baseFlow = bestFlow;
             vec2 stepUv = maxUv * scales[s];
             for (int i = 0; i < 8; i++) {
@@ -253,7 +254,7 @@ let vsyncTicks = 0;
 
     void main() {
         vec2 uv = clamp(v_uv, 0.003, 0.997);
-        float maxRad = clamp(u_searchRadius, 8.0, 48.0);
+        float maxRad = clamp(u_searchRadius, 8.0, 96.0); // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 48: при 24 к/с полоса сдвигается на 40+ точек за кадр, поиск не дотягивался и кадр уходил в просвечивание
         vec2 maxUv = u_texel * maxRad;
         vec2 pStep = u_texel * 7.5;
 
@@ -275,9 +276,10 @@ let vsyncTicks = 0;
             vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
             vec2(0.707, 0.707), vec2(-0.707, 0.707), vec2(0.707, -0.707), vec2(-0.707, -0.707)
         );
-        const float scales[2] = float[2](0.18, 0.08);
+        // [FIX-FRAMEGEN-MOTION-RANGE-V1] добавлены шаги 0.04 и 0.02 (было 2 шага): последний шаг был ~4 точки, полоса дрожала туда-сюда
+        const float scales[4] = float[4](0.18, 0.08, 0.04, 0.02);
 
-        for (int s = 0; s < 2; s++) {
+        for (int s = 0; s < 4; s++) {
             vec2 baseFlow = bestFlow;
             vec2 stepUv = maxUv * scales[s];
             for (int i = 0; i < 8; i++) {
@@ -367,14 +369,14 @@ let vsyncTicks = 0;
         vec4 cCurr = textureLod(u_currTex, uv, 0.0);
         vec4 smoothFallback = mix(cPrev, cCurr, u_alpha);
 
-        float maxRad = clamp(u_searchRadius, 8.0, 48.0);
+        float maxRad = clamp(u_searchRadius, 8.0, 96.0); // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 48: при 24 к/с полоса сдвигается на 40+ точек за кадр, поиск не дотягивался и кадр уходил в просвечивание
         vec2 maxUv = u_texel * maxRad;
 
         vec4 mvData = texture(u_mvTex, clamp(uv, 0.002, 0.998));
         vec2 rawFlow = (mvData.rg - 0.5) * 2.0 * maxUv * abs(u_flowScale);
         float mvConf = mvData.b;
 
-        vec2 effFlow = rawFlow * (0.35 + 0.65 * mvConf);
+        vec2 effFlow = rawFlow * (0.75 + 0.25 * mvConf); // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 0.35+0.65: сдвиг занижался и полоса отставала; слабое доверие и так уводит в плавный переход через trust
 
         vec2 uvPrev = clamp(uv - effFlow * u_alpha, 0.001, 0.999);
         vec2 uvCurr = clamp(uv + effFlow * (1.0 - u_alpha), 0.001, 0.999);
@@ -1529,11 +1531,11 @@ let vsyncTicks = 0;
     var TUNER_SPECS = [
         { key: 'dupThresh',    label: 'Дубль ±Y (0=Выкл)',    min: 0.0, max: 255.0, def: 0.0,   fmt: 0, color: '#ff9100' },
         { key: 'targetFps',    label: 'Целевой FPS (0=Авто)', min: 0.0, max: 180.0, def: 120.0, fmt: 0, color: '#ffea00' },
-        { key: 'flowScale',    label: 'Сдвиг (Scale)',        min: 0.0, max: 2.50,  def: 0.85,  fmt: 2, color: '#00ff9d' },
+        { key: 'flowScale',    label: 'Сдвиг (Scale)',        min: 0.0, max: 2.50,  def: 1.0, /* [FIX-FRAMEGEN-MOTION-RANGE-V1] было 0.85 */  fmt: 2, color: '#00ff9d' },
         { key: 'ghostGate',    label: 'Шлейф (Gate)',         min: 0.02, max: 0.45, def: 0.12,  fmt: 2, color: '#ff5252' },
         { key: 'detailGuard',  label: 'Детали (Guard)',       min: 0.0, max: 1.00,  def: 0.45,  fmt: 2, color: '#00e5ff' },
         { key: 'bridgeSpread', label: 'Мост (Bridge)',        min: 0.0, max: 1.00,  def: 0.35,  fmt: 2, color: '#e040fb' },
-        { key: 'searchRadius', label: 'Радар (Rad px)',       min: 4.0, max: 48.0,  def: 15.0,  fmt: 1, color: '#ffd740' },
+        { key: 'searchRadius', label: 'Радар (Rad px)',       min: 4.0, max: 96.0,  def: 64.0, /* [FIX-FRAMEGEN-MOTION-RANGE-V1] было max 48, def 15 */  fmt: 1, color: '#ffd740' },
         { key: 'inkGuard',     label: 'Контур (Ink)',         min: 0.0, max: 1.00,  def: 0.50,  fmt: 2, color: '#69f0ae' },
         { key: 'pllSmooth',    label: 'Ритм (PLL)',           min: 0.10, max: 0.95, def: 0.85,  fmt: 2, color: '#40c4ff' }
     ];
@@ -2479,16 +2481,16 @@ let vsyncTicks = 0;
         var defs = {
             dupThresh: 0.0,
             targetFps: 120.0,
-            flowScale: 0.85,
+            flowScale: 1.0, // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 0.85
             ghostGate: 0.12,
             detailGuard: 0.45,
             bridgeSpread: 0.35,
-            searchRadius: 15.0,
+            searchRadius: 64.0, // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 15
             inkGuard: 0.50,
             pllSmooth: 0.85
         };
         var mins = { dupThresh: 0, targetFps: 0, flowScale: 0, ghostGate: 0.02, detailGuard: 0, bridgeSpread: 0, searchRadius: 4, inkGuard: 0, pllSmooth: 0.10 };
-        var maxs = { dupThresh: 255, targetFps: 180, flowScale: 2.50, ghostGate: 0.45, detailGuard: 1.0, bridgeSpread: 1.0, searchRadius: 48, inkGuard: 1.0, pllSmooth: 0.95 };
+        var maxs = { dupThresh: 255, targetFps: 180, flowScale: 2.50, ghostGate: 0.45, detailGuard: 1.0, bridgeSpread: 1.0, searchRadius: 96, inkGuard: 1.0, pllSmooth: 0.95 }; // [FIX-FRAMEGEN-MOTION-RANGE-V1] было 48
         var fmts = { dupThresh: 0, targetFps: 0, flowScale: 2, ghostGate: 2, detailGuard: 2, bridgeSpread: 2, searchRadius: 1, inkGuard: 2, pllSmooth: 2 };
 
         window._jennyTunerV190 = window._jennyTunerV190 || {};
@@ -2619,4 +2621,20 @@ let vsyncTicks = 0;
     } catch (e) {}
     window._jennyVideoUserAvTrimSecV367 = savedTrim;
     window._jennyAvSyncEdgeExpandedV368 = false;
+})();
+
+// [FIX-FRAMEGEN-MOTION-RANGE-V1] разовый перенос настроек: у старых установок в памяти лежат
+// прежние значения по умолчанию (радар 15, сдвиг 0.85). При них быстрое движение (40+ точек за кадр
+// при 24 к/с) не находилось, и промежуточные кадры были просвечиванием двух картинок.
+// Значения, которые пользователь сам поставил иначе, не трогаем.
+(function () {
+    try {
+        if (localStorage.getItem('jt190_motionRangeV1') === '1') return;
+        var t = window._jennyTunerV190 || {};
+        var r = parseFloat(localStorage.getItem('jt190_searchRadius'));
+        if (!isFinite(r) || r <= 15.0) { t.searchRadius = 64.0; localStorage.setItem('jt190_searchRadius', '64'); }
+        var f = parseFloat(localStorage.getItem('jt190_flowScale'));
+        if (!isFinite(f) || Math.abs(f - 0.85) < 0.001) { t.flowScale = 1.0; localStorage.setItem('jt190_flowScale', '1'); }
+        localStorage.setItem('jt190_motionRangeV1', '1');
+    } catch (e) {}
 })();
