@@ -1005,6 +1005,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        // [FIX-APP-ONSCREEN-V1] странице плеера: окно получило / потеряло фокус (шторка, диалог, другое окно сверху)
+        evalJs("if(window.jnvAppStateV1) window.jnvAppStateV1('" + (hasFocus ? "focus" : "blur") + "');");
         if (hasFocus && isDesktopOverlayActiveV132) {
             if (android.os.SystemClock.uptimeMillis() < overlayGrantProtectionUntilMsV153) {
                 moveTaskToBack(true);
@@ -2604,6 +2606,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // [FIX-APP-ONSCREEN-V1] 21.12.2026, пользователь: «плеер сам может нативно видеть, открыт он или нет — встрой».
+        // Разрешений не нужно: Android сам сообщает приложению, когда оно на экране. Передаём это странице —
+        // оценщик «Авто» дорисовки не считает секунды, когда плеера не видно.
+        evalJs("if(window.jnvAppStateV1) window.jnvAppStateV1('resume');");
         applyVideoSystemUiLockV132();
         boolean granted = (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) || Settings.canDrawOverlays(this);
 
@@ -2666,12 +2672,14 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        evalJs("if(window.jnvAppStateV1) window.jnvAppStateV1('pause');"); // [FIX-APP-ONSCREEN-V1]
         PlaybackService.setAppInForegroundStatic(false);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        evalJs("if(window.jnvAppStateV1) window.jnvAppStateV1('stop');"); // [FIX-APP-ONSCREEN-V1]
         PlaybackService.setAppInForegroundStatic(false);
         // [FIX-VIDEO-NATIVE-PIP-V1] окно «картинка в картинке» закрыли крестиком (или смахнули) — ставим видео на паузу
         // при закрытии система сначала выходит из режима окна, а потом останавливает приложение — отсюда запас 2 с

@@ -2498,6 +2498,20 @@
     }, 1000);
     window.jnvSyncDeferStateV1 = SYNC_DEFER;
 
+    // [FIX-APP-ONSCREEN-V1] прямой сигнал от Android (MainActivity: onResume/onPause/onStop/фокус окна).
+    // Пока сигналов не было (старая сборка, стенд) — считаем, что на экране; после возвращения 3 с не в счёт.
+    var APPST = { resumed: true, focused: true, at: 0, log: [] };
+    window.jnvAppStateV1 = function (ev) {
+        if (ev === 'resume') APPST.resumed = true;
+        else if (ev === 'pause' || ev === 'stop') APPST.resumed = false;
+        else if (ev === 'focus') APPST.focused = true;
+        else if (ev === 'blur') APPST.focused = false;
+        APPST.at = performance.now();
+        APPST.log.push(Math.round(APPST.at / 1000) + ':' + ev); if (APPST.log.length > 20) APPST.log.shift();
+        if (APPST.resumed && APPST.focused) { try { fgQuiet(3000); } catch (e) {} }
+    };
+    window.jnvAppStateInfoV1 = APPST;
+    function appOnScreen() { return APPST.resumed && APPST.focused && performance.now() - APPST.at > 3000; }
     var FGHZ = [];
     fgAuto = function () {
         var st = FG.stats, v = vid();
@@ -2509,7 +2523,8 @@
         // играет дальше, а страница этого не узнаёт (visibilityState остаётся visible), экран для неё обновляется 3–12
         // раз в секунду. Такие секунды считались «плохими» → «телефон слабоват». Теперь: экран ниже 40 Гц или
         // «картинка в картинке» — секунда не в счёт (и не попадает в «лучшую частоту»).
-        var away = st.screenHz < 40 || (document.body && document.body.classList.contains('jnv-pip'));
+        var away = st.screenHz < 40 || (document.body && document.body.classList.contains('jnv-pip')) ||
+                   !appOnScreen(); // [FIX-APP-ONSCREEN-V1] прямой сигнал от Android
         if (away) { FGHZ.pop(); return; }
         var usable = S.open && !S.rev && v && !v.paused && !v.seeking && v.readyState >= 3 &&
                      document.visibilityState === 'visible' && performance.now() > FG.quietUntil && st.out > 0;
