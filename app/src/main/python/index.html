@@ -82,6 +82,52 @@
         window.syncPocoUltraViewportScaleV264(false);
     })();
     </script>
+    <script>
+    // [FIX-LANDSCAPE-SCALE-V1] 21.12.2026, пользователь: «штатный поворот слишком увеличивает интерфейс, не только
+    // в видео, но и во всём UI». Страница всегда шириной 412 точек; когда телефон лежит боком, Android растягивал эти
+    // 412 точек на длинную сторону — всё становилось вдвое крупнее. Теперь боком ширина страницы во столько же раз
+    // больше, во сколько длинная сторона экрана больше короткой, — масштаб тот же, что при обычном положении.
+    // Прямо — всё как раньше (зовём прежнюю функцию без изменений).
+    (function () {
+        var prev = window.syncPocoUltraViewportScaleV264;
+        if (typeof prev !== 'function') return;
+        function isLand() {
+            try { if (screen.orientation && screen.orientation.type) return screen.orientation.type.indexOf('landscape') === 0; } catch (e) {}
+            return (screen.width || 0) > (screen.height || 0);
+        }
+        window.syncPocoUltraViewportScaleV264 = function (forceDesktopOverlay) {
+            var vp = document.getElementById('jennyViewportMetaV264') || document.querySelector('meta[name="viewport"]');
+            if (!vp) return prev.apply(this, arguments);
+            // прежняя функция ставит ширину 412 — боком это сразу перебивалось бы обратно, и страница перестраивалась
+            // без остановки. Поэтому её ответ перехватываем, а на страницу ставим одно итоговое значение.
+            var cur = vp.getAttribute('content') || '', got = null, r;
+            vp.setAttribute = function (n, v) { if (String(n).toLowerCase() === 'content') { got = String(v); return; } return Element.prototype.setAttribute.apply(vp, arguments); };
+            try { r = prev.apply(this, arguments); } finally { try { delete vp.setAttribute; } catch (e) {} }
+            try {
+                var c = got !== null ? got : cur;
+                var fin = function () { if ((vp.getAttribute('content') || '') !== c) vp.setAttribute('content', c); };
+                if (/device-width/.test(c)) { fin(); return r; } // режим «рабочий стол» — свой масштаб, не трогаем
+                var m = /width=(\d+)/.exec(c); if (!m) { fin(); return r; }
+                var refW = +m[1];
+                if (isLand()) {
+                    var sw = Math.min(screen.width || 412, screen.height || 915), sh = Math.max(screen.width || 412, screen.height || 915);
+                    var w = Math.round(refW * sh / Math.max(1, sw));
+                    var want = c.replace(/width=\d+/, 'width=' + w);
+                    window._jennyLandScaleV1 = w;
+                    c = want;
+                } else window._jennyLandScaleV1 = 0;
+                fin();
+            } catch (e) {}
+            return r;
+        };
+        var t = 0;
+        function resync() { clearTimeout(t); t = setTimeout(function () { try { window.syncPocoUltraViewportScaleV264(); } catch (e) {} }, 60); }
+        try { screen.orientation.addEventListener('change', resync); } catch (e) {}
+        window.addEventListener('orientationchange', resync);
+        window.addEventListener('resize', resync);
+        window.syncPocoUltraViewportScaleV264(false);
+    })();
+    </script>
     <title>🎧🅹🅴🅽🅽🆈́🆂 🅿🅻🅰🆈🅴🆁🎧</title>
     <link rel="stylesheet" href="/style.css?v=372">
     <link rel="stylesheet" href="/deck_b_modals.css?v=372">
