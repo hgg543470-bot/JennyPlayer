@@ -688,7 +688,8 @@
             opts = opts || {};
             var s = String(streamUrl || '');
             var isYt = Boolean(opts.isYoutube) || s.indexOf('/api/youtube/') !== -1 || /\[YT\]|YouTube/i.test(String(titleStr || ''));
-            if ((OLD_SHUT || !S.forceOld) && !S.inWrapper && getMode() === 'native' && !isYt) {
+            // [FIX-YT-NATIVE-V1] пользователь: «ютуб аудио и видео — в отдельном плеере в стиле нашего видеоплеера»: раньше здесь было `&& !isYt`
+            if ((OLD_SHUT || !S.forceOld) && !S.inWrapper && getMode() === 'native' && (!isYt || window._jnvYtNativeOffV1 !== true)) {
                 openNative(s, titleStr, opts);
                 return Promise.resolve(true);
             }
@@ -2779,5 +2780,199 @@
         // старые модули могут переопределить функции позже; плюсик могут поменять и другим путём — сверяем раз в 2 с
         setInterval(function () { hookPin(); hookCmd(); send(false); }, 2000);
         setTimeout(function () { send(true); }, 5000);
+    })();
+    // [FIX-YT-NATIVE-V1] 21.12.2026 пользователь: «давай порядок сделаем в ютуб — аудио и видео в отдельном плеере
+    // (наш плеер), стилизуй его в стиле нашего видеоплеера; кнопка экспорта в хфлак — это мало, по умолчанию опус,
+    // он же первый в выпадающем списке (MP3 / M4A, xFLAC, Opus, любые исходные форматы); островок должен показывать
+    // ютуб, когда играет этот плеер». Раньше: звук YouTube — в Деке А, видео — в старом плеере Деки Б.
+    // Теперь оба открываются в нашем плеере (видео — картинкой, звук — с обложкой ролика). Выключатель для отката:
+    // window._jnvYtNativeOffV1 = true (тогда всё как раньше).
+    (function () {
+        function ytOn() { return window._jnvYtNativeOffV1 !== true && getMode() === 'native'; }
+        function isYtOpen() { return S.open && S.opts && S.opts.isYoutube; }
+        window.jnvIsYtOpenV1 = function () { return !!isYtOpen(); };
+
+        // --- звук YouTube из списка: в наш плеер (с обложкой), а не в Деку А
+        var prevPlayYt = window.playYtStudioItemByIndexV252;
+        if (typeof prevPlayYt === 'function' && !prevPlayYt._jnvYtV1) {
+            var wp = async function (idx, btnEl) {
+                if (!ytOn()) return prevPlayYt.apply(this, arguments);
+                var st = window._ytStudioStateV252 || {};
+                var items = st.results || [];
+                if (idx < 0 || idx >= items.length) return;
+                var item = items[idx];
+                if (isYtOpen() && S.opts.ytId === item.id) { togglePlay(); poke(); return; }
+                st.currentIdx = idx;
+                window._lastYtTrackIdxV252 = idx;
+                window._lastYtVideoIdV252 = item.id;
+                window._lastYtTrackMetaV252 = item;
+                window._islandActiveModeV245 = 'youtube';
+                window._islandExplicitModeTsV245 = Date.now();
+                window._lastActiveMediaSourceV243 = 'youtube';
+                var old = btnEl ? btnEl.innerText : '';
+                if (btnEl) btnEl.innerText = '⏳ Открываю…';
+                try {
+                    var pr = await fetch('/api/youtube/prepare_deck_a', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ id: item.id, limit_mb: (window.getYtPreloadLimitMbV253 ? window.getYtPreloadLimitMbV253() : 60), audio_pref: (window.getYtAudioStreamPrefV255 ? window.getYtAudioStreamPrefV255() : '') })
+                    });
+                    var j = await pr.json();
+                    if (!j || j.status !== 'ok' || !j.stream_url) throw new Error((j && j.error) || 'Не удалось подготовить звук');
+                    var thumb = item.thumbnail || ('https://i.ytimg.com/vi/' + item.id + '/hqdefault.jpg');
+                    openNative(j.stream_url, '[YT] ' + (item.title || item.id), { isYoutube: true, ytId: item.id, ytIdx: idx, audioOnly: true, poster: thumb, duration: Number(j.duration || item.duration || 0) });
+                } catch (e) {
+                    if (typeof window.showToast === 'function') window.showToast('❌ YouTube: ' + (e.message || e));
+                } finally { if (btnEl) btnEl.innerText = old || '▶ Слушать'; }
+            };
+            try { Object.keys(prevPlayYt).forEach(function (k) { wp[k] = prevPlayYt[k]; }); } catch (e) {}
+            wp._jnvYtV1 = true;
+            window.playYtStudioItemByIndexV252 = wp;
+        }
+
+        // --- обложка для звука, флаги для островка, ⏮/⏭ по списку YouTube
+        var prevOpenNative = openNative;
+        openNative = function (url, title, opts) {
+            var r = prevOpenNative.apply(this, arguments);
+            try {
+                var v = vid(), o = opts || {};
+                if (v) v.poster = o.audioOnly && o.poster ? o.poster : '';
+                var stg = document.getElementById('jnvStageV1');
+                if (stg) stg.style.background = (o.audioOnly && o.poster) ? ('#000 center/contain no-repeat url("' + o.poster + '")') : '';
+                if (o.isYoutube) {
+                    if (o.ytId) window._lastYtVideoIdV252 = o.ytId;
+                    window._isYoutubeDeckBActiveV262 = true;
+                    window._islandActiveModeV245 = 'youtube';
+                    window._islandExplicitModeTsV245 = Date.now();
+                }
+                ytSaveSync();
+            } catch (e) {}
+            return r;
+        };
+        var prevAdj = playAdjacent;
+        playAdjacent = function (dir, auto) {
+            if (isYtOpen() && typeof S.opts.ytIdx === 'number' && window.playYtStudioItemByIndexV252) {
+                var items = ((window._ytStudioStateV252 || {}).results || []);
+                var n = S.opts.ytIdx + dir;
+                if (n >= 0 && n < items.length) { window.playYtStudioItemByIndexV252(n); return; }
+                if (auto) return;
+                if (typeof window.showToast === 'function') window.showToast(dir > 0 ? 'Это последний в списке YouTube' : 'Это первый в списке YouTube');
+                return;
+            }
+            return prevAdj.apply(this, arguments);
+        };
+
+        // --- кнопка «сохранить» (значок + выпадающий список, Opus первым) — только для YouTube
+        var SAVE_IC = '<svg viewBox="0 0 24 24" width="29" height="29" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 19h14"/></svg>';
+        var fmtFor = '';
+        function ytId() {
+            if (!isYtOpen()) return '';
+            if (S.opts.ytId) return S.opts.ytId;
+            var m = String(S.src || '').match(/[?&]v=([A-Za-z0-9_-]{11})/);
+            return (m && m[1]) || window._lastYtVideoIdV252 || '';
+        }
+        function ytSaveSync() {
+            var r = root(); if (!r) return;
+            var w = document.getElementById('jnvYtSaveWrapV1');
+            if (!w) {
+                var fit = document.getElementById('jnvFgWrapV1') || document.getElementById('jnvFitV1');
+                if (!fit) return;
+                w = document.createElement('span'); w.id = 'jnvYtSaveWrapV1';
+                w.style.cssText = 'position:relative;flex-shrink:0';
+                w.innerHTML = '<span class="jnv-b" title="Сохранить трек">' + SAVE_IC + '</span>';
+                var sel = document.createElement('select'); sel.id = 'jnvYtSaveSelV1';
+                sel.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;padding:0;border:none';
+                w.appendChild(sel);
+                fit.parentNode.insertBefore(w, fit);
+                sel.addEventListener('change', function () { var f = sel.value; sel.value = ''; if (f) doSave(f); });
+                w.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); });
+            }
+            var on = !!isYtOpen();
+            w.style.display = on ? '' : 'none';
+            var id = ytId();
+            if (on && id && fmtFor !== id) { fmtFor = id; loadFormats(id); }
+        }
+        function fillSel(items) {
+            var sel = document.getElementById('jnvYtSaveSelV1'); if (!sel) return;
+            sel.innerHTML = '';
+            var ph = document.createElement('option'); ph.value = ''; ph.textContent = '💾 Сохранить трек как…'; ph.disabled = true; sel.appendChild(ph);
+            items.forEach(function (it) { var o = document.createElement('option'); o.value = it.fmt; o.textContent = it.label; sel.appendChild(o); });
+            sel.value = '';
+        }
+        function loadFormats(id) {
+            fillSel([{ fmt: 'opus', label: '🎧 Opus (оригинал YouTube)' }, { fmt: 'm4a', label: '🎵 M4A (AAC)' }, { fmt: 'mp3', label: '🎶 MP3 320 кбит/с' }, { fmt: 'xflac', label: '🧬 xFLAC' }]);
+            fetch('/api/youtube/formats_v1?v=' + encodeURIComponent(id)).then(function (r) { return r.json(); }).then(function (j) {
+                if (j && j.items && fmtFor === id) fillSel(j.items);
+            }).catch(function () {});
+        }
+        var saving = false;
+        function doSave(fmt) {
+            var id = ytId(); if (!id) return;
+            if (saving) { if (typeof window.showToast === 'function') window.showToast('⏳ Уже сохраняю…'); return; }
+            saving = true;
+            var title = String(S.title || '').replace(/^\[YT[^\]]*\]\s*/, '').replace(/\s*\[\d+p\]\.mp4$/, '');
+            if (typeof window.showToast === 'function') window.showToast('💾 Сохраняю: ' + fmt.replace('orig:', 'дорожка '));
+            var req = fmt === 'xflac'
+                ? fetch('/api/youtube/save_xflac', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, title: title, audio_format: 'xflac', xflac_mode: 0 }) })
+                : fetch('/api/youtube/save_fmt_v1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, fmt: fmt, title: title }) });
+            req.then(function (r) { return r.json(); }).then(function (j) {
+                if (j && j.status === 'ok') {
+                    if (typeof window.showToast === 'function') window.showToast('✅ Сохранено: ' + (j.name || j.filename || 'в папку музыки'));
+                    try { if (typeof window.loadTracks === 'function') window.loadTracks(); } catch (e) {}
+                } else if (typeof window.showToast === 'function') window.showToast('❌ Не сохранилось: ' + ((j && j.error) || 'ошибка'));
+            }).catch(function (e) {
+                if (typeof window.showToast === 'function') window.showToast('❌ Не сохранилось: ' + (e.message || e));
+            }).then(function () { saving = false; });
+        }
+
+        // --- островок: наш плеер играет — для островка это «Дека Б» (видео) или YouTube
+        var prevSnap = window.getActiveSourcesSnapshotV243;
+        if (typeof prevSnap === 'function' && !prevSnap._jnvYtV1) {
+            var ws = function () {
+                var o = prevSnap.apply(this, arguments) || {};
+                try {
+                    if (S.open && !o.deckBPlaying && isPlaying()) {
+                        o.deckBPlaying = true; o.anyPlaying = true; o.vid = vid();
+                        // название и адрес — из нашего плеера (островок читает их отсюда); копия, старое состояние не трогаем
+                        var sv = {}; try { Object.keys(o.stVid || {}).forEach(function (k) { sv[k] = o.stVid[k]; }); } catch (e2) {}
+                        sv.active = true; sv.currentTitle = S.title || ''; sv.currentUrl = S.src || '';
+                        o.stVid = sv;
+                    }
+                    if (S.open) window._isYoutubeDeckBActiveV262 = !!isYtOpen();
+                } catch (e) {}
+                return o;
+            };
+            try { Object.keys(prevSnap).forEach(function (k) { ws[k] = prevSnap[k]; }); } catch (e) {}
+            ws._jnvYtV1 = true;
+            window.getActiveSourcesSnapshotV243 = ws;
+        }
+        // кнопки островка управляют нашим плеером, пока он открыт и музыка в Деке А не играет
+        function hookIslandCmd() {
+            var h = window.handleIslandCommandV245;
+            if (typeof h !== 'function' || h._jnvYtCmdV1) return;
+            var w = function (cmd, arg) {
+                try {
+                    var deckA = (typeof window.isDeckAActuallyPlayingV232 === 'function') && window.isDeckAActuallyPlayingV232();
+                    var m = window._islandActiveModeV245;
+                    if (S.open && !deckA && (m === 'youtube' || m === 'music' || isYtOpen())) {
+                        if (cmd === 'toggle') { togglePlay(); return; }
+                        if (cmd === 'prev') { playAdjacent(-1, false); return; }
+                        if (cmd === 'next') { playAdjacent(1, false); return; }
+                        if (cmd === 'seek') { var t = parseFloat(arg); if (isFinite(t)) seekTo(t); return; }
+                    }
+                } catch (e) {}
+                return h.apply(this, arguments);
+            };
+            try { Object.keys(h).forEach(function (k) { w[k] = h[k]; }); } catch (e) {}
+            w._jnvYtCmdV1 = true;
+            window.handleIslandCommandV245 = w;
+        }
+        hookIslandCmd();
+        setInterval(function () {
+            hookIslandCmd();
+            try { if (S.open) ytSaveSync(); } catch (e) {}
+            if (S.open && isPlaying() && typeof window.syncPermanentForegroundNotificationV212 === 'function') {
+                try { window.syncPermanentForegroundNotificationV212(false); } catch (e) {}
+            }
+        }, 1000);
     })();
 })();

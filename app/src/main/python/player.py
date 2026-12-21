@@ -44,6 +44,10 @@ try:
 except Exception:
     pass
 try:
+    import ytfmt_routes  # [FIX-YT-SAVE-FMT-V1] YouTube-плеер: сохранить трек в Opus / M4A / MP3 / исходной дорожке
+except Exception:
+    pass
+try:
     import claude_search_loader  # [FIX-CLAUDE-SEARCH-V1] ядро поиска «🤖 Claude Search 5.2» (Python, правится без пересборки)
 except Exception:
     pass
