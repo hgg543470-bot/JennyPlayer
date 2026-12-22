@@ -19,6 +19,10 @@ import shutil
 import subprocess
 import traceback
 import bottle
+try:
+    import gloger_routes  # [FIX-GLOGER-RADIO-V1] модуль мини-плеера Глогер Радио
+except Exception:
+    pass
 from bottle import hook, route, run, get, post, response, static_file, request
 
 bottle.BaseRequest.MEMFILE_MAX = 150 * 1024 * 1024
@@ -247,6 +251,7 @@ JENNY_BUNDLE_PLAYER = [
     'ui_shade_v243.js',       # Шторка, поздняя часть (V243–V244): итоговое уведомление, отметка касаний, безопасные отступы
     'ui_deck_a_guard.js',     # Дека А: защита паузы (V370)
     'ui_island_overlay.js',   # [FIX-ISLAND-OVERLAY] Полноразмерный кастомный оверлей Dynamic Island (V245)
+    'ui_gloger_v1.js',        # [FIX-GLOGER-RADIO-V1] мини-плеер Глогер Радио в шапке
 ]
 
 
